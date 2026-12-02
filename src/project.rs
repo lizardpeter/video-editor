@@ -102,6 +102,7 @@ impl Project {
     }
 }
 pub fn project_root(path:&Path)->&Path{path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."))}
+#[cfg(not(feature="native-media"))]
 pub fn probe(path:&Path,kind:Option<MediaKind>)->Result<Asset>{
     let path=path.canonicalize()?;
     let out=crate::media::command("ffprobe")?.args(["-v","error","-show_format","-show_streams","-of","json"]).arg(&path).output().context("Start ffprobe")?;
@@ -122,4 +123,15 @@ mod tests {
     use super::*;
     #[test]fn ntsc(){assert_eq!(Rate{num:30000,den:1001}.frame_tick(1).unwrap(),8008)}
     #[test]fn transactions(){let mut p=Project::new(1920,1080,Rate{num:30,den:1},240000);let asset=Asset{path:"x.mp4".into(),kind:MediaKind::Video,duration:240000,has_audio:false};assert!(p.apply(&[Edit::AddAsset{id:"a".into(),asset:asset.clone()},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240001,0)}]).is_err());assert!(p.assets.is_empty());p.apply(&[Edit::AddAsset{id:"a".into(),asset},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)}]).unwrap();assert_eq!(p.active_clips(239999).len(),1);assert!(p.active_clips(240000).is_empty());}
+}
+
+#[cfg(feature="native-media")]
+pub fn probe(path:&Path,kind:Option<MediaKind>)->Result<Asset>{
+    let path=path.canonicalize()?;
+    let info=crate::native_media::probe(&path)?;
+    let ext=path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
+    let kind=kind.unwrap_or(if info.video&&matches!(ext.as_str(),"png"|"jpg"|"jpeg"|"webp"|"bmp"){MediaKind::Image}else if info.video{MediaKind::Video}else{MediaKind::Audio});
+    if (kind==MediaKind::Audio&&!info.audio)||(kind!=MediaKind::Audio&&!info.video){bail!("Asset stream type mismatch")}
+    let duration=if kind==MediaKind::Image{TICKS_PER_SECOND*5}else{i64::try_from(i128::from(info.duration_us.context("Missing duration")?)*i128::from(TICKS_PER_SECOND)/1_000_000)?};
+    Ok(Asset{path,kind,duration,has_audio:info.audio})
 }

@@ -35,3 +35,18 @@ Time unit: 240,000 ticks per second. Agents can apply JSON batches with `apply p
 ```
 
 Caption timings can come from TTS or forced alignment. Reference rendering uses centisecond ASS timings and linear/hold position curves only. CSS Bézier and spring curve evaluation are available in the core.
+
+## Native FFmpeg SDK and font library
+
+```sh
+bash scripts/build-native-ffmpeg.sh target/ffmpeg-sdk
+export PKG_CONFIG_PATH="$PWD/target/ffmpeg-sdk/lib/pkgconfig"
+export LD_LIBRARY_PATH="$PWD/target/ffmpeg-sdk/lib"
+cargo build --release --features native-media,desktop
+target/release/video-editor media-info /path/to/video.mp4
+target/release/video-editor decode-frame /path/to/video.mp4 frame.ppm --frame 15
+target/release/video-editor font-import /path/to/font.ttf
+target/release/video-editor font-list
+```
+
+The native-media feature uses the pinned LGPL FFmpeg SDK for probing and sequential frame decoding, independent of CLI subprocesses. The temporary FFmpeg command renderer is still used for preview/export. Native hardware frames, seeking, encoding and composition are upcoming. See [font library](docs/fonts.md).

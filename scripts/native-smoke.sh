@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(pwd)"
+bin="$root/target/release/video-editor"
+ff="$root/target/release/media/ffmpeg"
+mkdir -p native-smoke
+cd native-smoke
+"$ff" -v error -n -f lavfi -i testsrc2=size=160x90:rate=30 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 1 -c:v libx264 -c:a aac input.mp4
+sha256sum input.mp4 > input.sha256
+# Native probe and decode use the library directly.
+"$bin" media-info input.mp4 > info.json
+"$bin" decode-frame input.mp4 frame.ppm --frame 15 > decoded.json
+"$bin" new project.json --width 160 --height 90 --seconds 1
+"$bin" import project.json input input.mp4
+python3 - <<'PY'
+import json
+i=json.load(open('info.json')); d=json.load(open('decoded.json'))
+assert i['video'] and i['audio'] and i['width']==160 and i['height']==90
+assert d['width']==160 and d['height']==90 and abs(d['pts_us']-500000)<1000
+assert open('frame.ppm','rb').read().startswith(b'P6\n160 90\n255\n')
+PY
+sha256sum -c input.sha256
+if "$bin" decode-frame input.mp4 input.mp4; then exit 1; fi
+sha256sum -c input.sha256

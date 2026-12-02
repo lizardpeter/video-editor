@@ -4,3 +4,7 @@ pub mod render;
 pub use project::*;
 
 pub mod media;
+
+pub mod fonts;
+#[cfg(feature="native-media")]
+pub mod native_media;

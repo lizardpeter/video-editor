@@ -29,3 +29,29 @@ jobs:
         with:
           name: media-smoke-test
           path: smoke-output/
+  native-media:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y build-essential nasm pkg-config libx264-dev libass-dev
+      - uses: actions/cache@v4
+        with:
+          path: target/ffmpeg-sdk
+          key: native-ffmpeg-9.1-${{ hashFiles('scripts/build-native-ffmpeg.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: target/release/media
+          key: ffmpeg-9.1-linux-${{ hashFiles('scripts/build-ffmpeg.sh') }}
+      - run: if [ ! -f target/ffmpeg-sdk/lib/pkgconfig/libavformat.pc ]; then bash scripts/build-native-ffmpeg.sh; fi
+      - run: if [ ! -x target/release/media/ffmpeg ]; then bash scripts/build-ffmpeg.sh target/release/media; fi
+      - run: |
+          export PKG_CONFIG_PATH="$PWD/target/ffmpeg-sdk/lib/pkgconfig"
+          export LD_LIBRARY_PATH="$PWD/target/ffmpeg-sdk/lib"
+          cargo test --features native-media
+          cargo build --release --features native-media
+          bash scripts/native-smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-media-smoke
+          path: native-smoke/

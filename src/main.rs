@@ -7,6 +7,13 @@ use video_editor::{Project,Rate,Edit,Clip,probe,TICKS_PER_SECOND,render};
 struct Args{#[command(subcommand)] command:Commands}
 #[derive(Subcommand)]
 enum Commands{
+    FontImport{file:PathBuf},
+    FontList,
+    FontShape{id:String,text:String},
+    #[cfg(feature="native-media")]
+    MediaInfo{file:PathBuf},
+    #[cfg(feature="native-media")]
+    DecodeFrame{file:PathBuf,output:PathBuf,#[arg(long,default_value_t=0)]frame:u64},
     New{project:PathBuf,#[arg(long,default_value_t=1920)]width:u32,#[arg(long,default_value_t=1080)]height:u32,#[arg(long,default_value_t=30)]fps:u32,#[arg(long,default_value_t=10)]seconds:i64},
     Validate{project:PathBuf},
     Inspect{project:PathBuf,#[arg(long)]frame:Option<u64>},
@@ -18,6 +25,21 @@ enum Commands{
 }
 fn main()->Result<()>{
     match Args::parse().command{
+        Commands::FontImport{file}=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.import(&file)?)?),
+        Commands::FontList=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.list()?)?),
+        Commands::FontShape{id,text}=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.shape(&id,&text)?)?),
+        #[cfg(feature="native-media")]
+        Commands::MediaInfo{file}=>println!("{}",serde_json::to_string_pretty(&video_editor::native_media::probe(&file)?)?),
+        #[cfg(feature="native-media")]
+        Commands::DecodeFrame{file,output,frame}=>{
+            use std::io::Write;
+            let mut d=video_editor::native_media::Decoder::open(&file)?;
+            let mut index=0;let f=loop{let f=d.next_frame()?.ok_or_else(||anyhow::anyhow!("Frame outside source"))?;if index==frame{break f}index+=1;};
+            let mut out=fs::OpenOptions::new().write(true).create_new(true).open(output)?;
+            write!(out,"P6\n{} {}\n255\n",f.width(),f.height())?;
+            let rgb:Vec<u8>=f.rgba().chunks_exact(4).flat_map(|p|[p[0],p[1],p[2]]).collect();out.write_all(&rgb)?;
+            println!("{}",serde_json::json!({"width":f.width(),"height":f.height(),"pts_us":f.pts_us()}));
+        },
         Commands::New{project,width,height,fps,seconds}=>{anyhow::ensure!(!project.exists(),"Project already exists");let duration=seconds.checked_mul(TICKS_PER_SECOND).ok_or_else(||anyhow::anyhow!("Duration overflow"))?;Project::new(width,height,Rate{num:fps,den:1},duration).save(&project)?;},
         Commands::Validate{project}=>{Project::load(&project)?;println!("{}",serde_json::json!({"valid":true}));},
         Commands::Inspect{project,frame}=>{let p=Project::load(&project)?;if let Some(f)=frame{let t=p.fps.frame_tick(f)?;println!("{}",serde_json::to_string_pretty(&serde_json::json!({"tick":t,"clips":p.active_clips(t).iter().map(|c|serde_json::json!({"id":c.id,"source_tick":c.source_in+t-c.start,"x":c.x.sample(t-c.start),"y":c.y.sample(t-c.start)})).collect::<Vec<_>>() }))?)}else{println!("{}",serde_json::to_string_pretty(&p)?)}},

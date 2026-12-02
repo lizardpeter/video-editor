@@ -17,3 +17,6 @@ Optional isolated browser process for HTML/CSS/JS and Three.js, never required f
 Typed transactions, machine-readable errors/schema, CLI inspect and render, stable IDs and revision checks. TTS adapters produce audio references and word/phoneme timestamps; align existing narration when model timings are absent. Captions should support word-level highlights and animation, wrapping and presets.
 
 Next: CI smoke tests and packaging; native libav integration; Vulkan render graph and playback; rich animation, text and web scenes.
+
+## Implementation milestone: direct media I/O
+The optional native-media build uses a C ABI shim against pinned FFmpeg 9.1 shared libraries; native import metadata and sequential video decoding are implemented with ownership-safe Rust wrappers. The portable font library validates and hashes exact font bytes, and shapes a text run with Rustybuzz. Native glyph rasterization and project font references remain separate from the temporary ASS renderer.

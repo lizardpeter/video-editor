@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+version=9.1
+prefix="$(mkdir -p "${1:-target/ffmpeg-sdk}" && cd "${1:-target/ffmpeg-sdk}" && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+curl --fail --location --retry 3 "https://ffmpeg.org/releases/ffmpeg-$version.tar.xz" -o "$work/ffmpeg.tar.xz"
+tar -xf "$work/ffmpeg.tar.xz" -C "$work"
+cd "$work/ffmpeg-$version"
+./configure --prefix="$prefix" --disable-programs --disable-doc --disable-debug --disable-network --disable-autodetect --disable-avdevice --disable-avfilter --disable-static --enable-shared
+make -j "$(getconf _NPROCESSORS_ONLN)"
+make install
+cp COPYING.LGPLv2.1 COPYING.LGPLv3 "$prefix/"
