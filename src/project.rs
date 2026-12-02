@@ -69,6 +69,7 @@ pub enum Edit {
     SetKeyframe {id:String,property:Property,key:Keyframe},
     RemoveKeyframe {id:String,property:Property,tick:i64},
     AddCaption {caption:Caption},
+    SetCaptionFont {id:String,font_id:String},
 }
 impl Project {
     pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,assets:BTreeMap::new(),clips:vec![],captions:vec![]}}
@@ -111,6 +112,7 @@ impl Project {
                 Edit::SetKeyframe{id,property,key}=>property.curve(p.clip_mut(id)?).set_key(key.clone()),
                 Edit::RemoveKeyframe{id,property,tick}=>{if !property.curve(p.clip_mut(id)?).remove_key(*tick){bail!("No keyframe at tick {tick}")}},
                 Edit::AddCaption{caption}=>p.captions.push(caption.clone()),
+                Edit::SetCaptionFont{id,font_id}=>p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.font_id=Some(font_id.clone()),
             }
         }
         p.validate()?; *self=p; Ok(())

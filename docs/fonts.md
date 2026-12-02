@@ -11,3 +11,5 @@ video-editor font-default <font-id>
 The SHA-256 byte identity is the font ID. Duplicate files are deduplicated, invalid files skipped with diagnostics, and missing explicit IDs fail. Old .font files remain readable. A default preference is optional; without one the library chooses the lowest SHA-256 ID deterministically. Projects should specify font IDs to ensure identical rendering. Selecting a default does not install or copy any font. No system font lookup. Rustybuzz shaping and fontdue rasterization support timed highlighted captions; collections, variable axes and full bidi paragraph layout remain future work.
 
 The supplied Futura Condensed Extra Bold is available immediately without any command or button. The pinned Noto Sans test fixture script places a raw TTF into the runtime folder. Copyright notices remain intact.
+
+Both desktop and browser caption inspectors provide a font selector for every caption. Desktop discovery refreshes every two seconds while the editor is open. Agents can select a font by its ID using `{"op":"set_caption_font","id":"caption-1","font_id":"<sha256>"}`.

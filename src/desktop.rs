@@ -26,12 +26,12 @@ fn preview_worker()->mpsc::Sender<PreviewRequest>{
         }
     });tx
 }
-struct Editor {#[cfg(feature="native-media")]preview_tx:mpsc::Sender<PreviewRequest>,playing:Option<(std::time::Instant,u64)>,displayed:Option<u64>,requested:Option<u64>,acceleration:Acceleration,p:Project,path:PathBuf,selected:Option<String>,frame:u64,media:String,output:String,status:String,undo:Vec<Project>,redo:Vec<Project>,texture:Option<egui::TextureHandle>,pending:Option<Receiver<Job>>,disk:Option<Vec<u8>>}
+struct Editor {fonts:Vec<video_editor::fonts::FontInfo>,font_scan:std::time::Instant,#[cfg(feature="native-media")]preview_tx:mpsc::Sender<PreviewRequest>,playing:Option<(std::time::Instant,u64)>,displayed:Option<u64>,requested:Option<u64>,acceleration:Acceleration,p:Project,path:PathBuf,selected:Option<String>,frame:u64,media:String,output:String,status:String,undo:Vec<Project>,redo:Vec<Project>,texture:Option<egui::TextureHandle>,pending:Option<Receiver<Job>>,disk:Option<Vec<u8>>}
 impl Editor {
     fn new(path:PathBuf)->anyhow::Result<Self>{
         let disk=if path.exists(){Some(std::fs::read(&path)?)}else{None};
         let p=if disk.is_some(){Project::load(&path)?}else{Project::new(1920,1080,Rate{num:30,den:1},10*TICKS_PER_SECOND)};
-        Ok(Self{#[cfg(feature="native-media")]preview_tx:preview_worker(),playing:None,displayed:None,requested:None,acceleration:Acceleration::Auto,p,path,selected:None,frame:0,media:String::new(),output:"output.mp4".into(),status:"Ready".into(),undo:vec![],redo:vec![],texture:None,pending:None,disk})
+        Ok(Self{fonts:video_editor::fonts::Library::portable()?.list()?,font_scan:std::time::Instant::now(),#[cfg(feature="native-media")]preview_tx:preview_worker(),playing:None,displayed:None,requested:None,acceleration:Acceleration::Auto,p,path,selected:None,frame:0,media:String::new(),output:"output.mp4".into(),status:"Ready".into(),undo:vec![],redo:vec![],texture:None,pending:None,disk})
     }
     fn edit(&mut self,ops:&[Edit]){let before=self.p.clone();match self.p.apply(ops){Ok(())=>{self.undo.push(before);self.redo.clear();self.texture=None;self.requested=None;self.displayed=None;self.status="Edited".into()},Err(e)=>self.status=e.to_string()}}
     fn save(&mut self){if std::fs::read(&self.path).ok()!=self.disk{self.status="External edit detected; reload before saving".into();return}match self.p.save(&self.path){Ok(())=>{self.disk=std::fs::read(&self.path).ok();self.status="Saved".into()},Err(e)=>self.status=e.to_string()}}
@@ -54,6 +54,11 @@ impl eframe::App for Editor {
         let done=self.pending.as_ref().and_then(|r|match r.try_recv(){Ok(v)=>Some(v),Err(mpsc::TryRecvError::Disconnected)=>Some(Job::Export(Err("Worker disconnected".into()))),_=>None});
         if let Some(job)=done{self.pending=None;match job{Job::Preview(frame,Ok(img))=>{self.displayed=Some(frame);self.texture=Some(ctx.load_texture("preview",img,egui::TextureOptions::LINEAR));self.status="Preview ready".into()},Job::Export(Ok(()))=>self.status="Export complete".into(),Job::Preview(_,Err(e))|Job::Export(Err(e))=>{self.status=e;self.playing=None;}}}
         let idle=self.pending.is_none();
+        if self.font_scan.elapsed()>=std::time::Duration::from_secs(2){
+            self.font_scan=std::time::Instant::now();
+            if let Ok(fonts)=video_editor::fonts::Library::portable().and_then(|lib|lib.list()) {self.fonts=fonts;}
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs(2));
         let max=((i128::from(self.p.duration)*i128::from(self.p.fps.num)-1)/(i128::from(TICKS_PER_SECOND)*i128::from(self.p.fps.den))).min(i128::from(u64::MAX)) as u64;
         if let Some((start,base))=self.playing{
             let elapsed=start.elapsed().as_secs_f64()*self.p.fps.num as f64/self.p.fps.den as f64;
@@ -87,6 +92,18 @@ impl eframe::App for Editor {
                 if transform{use video_editor::animation::Curve;let mut x=c.scale_x.clone();let mut y=c.scale_y.clone();let mut o=c.opacity.clone();if x.keys.is_empty(){x=Curve::constant(sx)}if y.keys.is_empty(){y=Curve::constant(sy)}if o.keys.is_empty(){o=Curve::constant(opacity)}self.edit(&[Edit::SetTransform{id:c.id.clone(),scale_x:x,scale_y:y,opacity:o}]);}
                 if ui.button("Remove").clicked(){self.edit(&[Edit::RemoveClip{id:c.id}]);self.selected=None;}});
             }else{ui.label("Select a clip");}
+            ui.separator();ui.heading("Caption fonts");
+            ui.label(format!("{} fonts available",self.fonts.len()));
+            let caps=self.p.captions.clone();
+            for cap in caps{
+                ui.label(&cap.id);
+                let mut selected=cap.font_id.clone();
+                let label=self.fonts.iter().find(|f|Some(&f.id)==selected.as_ref()).map(|f|format!("{} {}",f.family,f.style)).unwrap_or_else(||if selected.is_some(){"Missing font".into()}else{"Default".into()});
+                ui.add_enabled_ui(idle,|ui|{egui::ComboBox::from_id_salt(("caption-font",&cap.id)).selected_text(label).show_ui(ui,|ui|{
+                    for f in &self.fonts{ui.selectable_value(&mut selected,Some(f.id.clone()),format!("{} {}",f.family,f.style));}
+                });});
+                if selected!=cap.font_id{if let Some(font_id)=selected{self.edit(&[Edit::SetCaptionFont{id:cap.id,font_id}]);}}
+            }
         });
         egui::TopBottomPanel::bottom("timeline").resizable(true).default_height(180.0).show(ctx,|ui|{
             ui.heading("Timeline");let max=((i128::from(self.p.duration)*i128::from(self.p.fps.num)-1)/(i128::from(TICKS_PER_SECOND)*i128::from(self.p.fps.den))).min(i128::from(u64::MAX)) as u64;self.frame=self.frame.min(max);

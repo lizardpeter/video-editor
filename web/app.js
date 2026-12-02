@@ -29,7 +29,7 @@ async function importFont(bytes){
   if(library)await library.saveFont(info,bytes);
   fonts.set(info.id,bytes);fontMetadata.set(info.id,info);
   if(!defaultFont){defaultFont=info.id;if(library)await library.set("defaultFont",defaultFont);}
-  drawFonts();request();return info;
+  drawFonts();refresh();request();return info;
 }
 async function restoreLocal(){
   for(const entry of JSON.parse(bundled_fonts())){const bytes=bundled_font_bytes(entry.index);const info=JSON.parse(font_info(bytes));if(info.id!==entry.info.id)throw Error("Bundled font hash mismatch");fonts.set(info.id,bytes);fontMetadata.set(info.id,info);bundledIds.add(info.id);}
@@ -74,7 +74,7 @@ function refresh(){
     $("timeline").append(row);
   }
   const c=p.clips.find(c=>c.id===selected);$("inspect").replaceChildren();
-  if(!c){$("inspect").textContent="Select a clip";return;}
+  if(!c){$("inspect").textContent="Select a clip";drawCaptionFonts();return;}
   const field=(name,value,apply)=>{const l=document.createElement("label");l.className="field";l.textContent=name;const input=document.createElement("input");input.type="number";input.step="0.01";input.value=value;input.onchange=()=>{try{apply(Number(input.value));}catch(e){status(String(e));}};l.append(input);$("inspect").append(l);};
   field("Start (s)",c.start/T,v=>edit([{op:"move_clip",id:c.id,start:Math.round(v*T),track:c.track}]));
   field("Length (s)",c.duration/T,v=>edit([{op:"trim_clip",id:c.id,source_in:c.source_in,duration:Math.round(v*T)}]));
@@ -85,6 +85,18 @@ function refresh(){
     field(property,c[property].keys.length?c[property].keys.at(-1).value:c[property].default,v=>edit([{op:"set_keyframe",id:c.id,property,key:{tick:local,value:v,easing:{type:"ease"}}}]));
   }
   $("inspect").append(button("Remove clip",()=>{selected=null;edit([{op:"remove_clip",id:c.id}]);}));
+  drawCaptionFonts();
+}
+function drawCaptionFonts(){
+  for(const cap of model().captions){
+    const label=document.createElement("label");label.className="field";label.textContent=cap.id+" font";
+    const select=document.createElement("select");
+    const current=cap.font_id||defaultFont;
+    if(!fontMetadata.has(current)){const option=document.createElement("option");option.value="";option.textContent="Missing font";select.append(option);}
+    for(const [id,info] of fontMetadata){const option=document.createElement("option");option.value=id;option.textContent=info.family+" "+info.style;select.append(option);}
+    select.value=fontMetadata.has(current)?current:"";
+    select.onchange=()=>{if(select.value)edit([{op:"set_caption_font",id:cap.id,font_id:select.value}]);};label.append(select);$("inspect").append(label);
+  }
 }
 function event(el,name){return new Promise((resolve,reject)=>{const done=()=>{cleanup();resolve();},fail=()=>{cleanup();reject(Error("Media load or seek failed"));};const cleanup=()=>{el.removeEventListener(name,done);el.removeEventListener("error",fail);clearTimeout(timer);};const timer=setTimeout(fail,15000);el.addEventListener(name,done,{once:true});el.addEventListener("error",fail,{once:true});});}
 async function bind(key,file,kind,validate=()=>{}){

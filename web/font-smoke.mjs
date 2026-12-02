@@ -9,7 +9,8 @@ try{
  await page.selectOption("#mode","cpu");
  await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
  await page.waitForFunction(id=>window.editorTest.fontIds().includes(id),id);
- assert.equal(await page.evaluate(()=>window.editorTest.defaultFont()),id);
+ await page.locator("#fonts .asset").filter({hasText:"7b2a2ee8"}).getByRole("button",{name:"Set default",exact:true}).click();
+ await page.waitForFunction(id=>window.editorTest.defaultFont()===id,id);
  await page.evaluate(()=>window.editorTest.apply([{op:"add_caption",caption:{id:"futura-test",words:[{text:"FUTURA",start:0,end:120000},{text:"BOLD",start:120000,end:240000}]}}]));
  assert.equal(await page.evaluate(()=>window.editorTest.getProject().captions[0].font_id),id);
  await page.waitForFunction(()=>{const c=document.getElementById("view"),d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;for(let i=0;i<d.length;i+=4)if(d[i]===255&&d[i+1]===224&&d[i+2]===0)return true;return false;});
