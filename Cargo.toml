@@ -12,7 +12,7 @@ default = ["gpu"]
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 native-media = []
 web = ["dep:wasm-bindgen"]
-desktop = ["dep:eframe"]
+desktop = ["dep:eframe", "dep:cpal"]
 
 [dependencies]
 anyhow = "1"
@@ -31,6 +31,7 @@ rayon = "1.10"
 wgpu = { version = "24", optional = true, default-features = false, features = ["wgsl", "dx12", "metal"] }
 pollster = { version = "0.4", optional = true }
 bytemuck = { version = "1", optional = true }
+cpal = { version = "0.15.3", optional = true }
 eframe = { version = "0.31", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

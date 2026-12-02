@@ -4,18 +4,26 @@ use std::{collections::{BTreeMap,BTreeSet},fs::File,io::{Read,Write,Seek,SeekFro
 use crate::{Project,MediaKind,project_root,audio::{self,Span}};
 pub struct Session{project:Project,files:BTreeMap<String,File>,_cache:tempfile::TempDir}
 impl Session{
-    pub fn new(p:&Project,path:&Path)->Result<Self>{
+    pub fn new(p:&Project,path:&Path)->Result<Self>{Self::new_cancellable(p,path,None)}
+    pub fn new_cancellable(p:&Project,path:&Path,cancel:Option<&std::sync::atomic::AtomicBool>)->Result<Self>{
         p.validate()?;
         let cache=tempfile::tempdir()?;
         let root=project_root(path).canonicalize()?;
         let ids:BTreeSet<_>=p.clips.iter().filter(|c|c.gain>0.0&&{let a=&p.assets[&c.asset];a.kind==MediaKind::Audio||(a.kind==MediaKind::Video&&a.has_audio)}).map(|c|c.asset.clone()).collect();
         let mut files=BTreeMap::new();
         for (i,id) in ids.into_iter().enumerate(){
+            let cancelled=||cancel.is_some_and(|flag|flag.load(std::sync::atomic::Ordering::Acquire));
+            if cancelled(){bail!("Audio preparation cancelled")}
             let source=root.join(&p.assets[&id].path).canonicalize()?;
             let target=cache.path().join(format!("{i}.f32"));
-            let status=crate::media::command("ffmpeg")?.args(["-hide_banner","-loglevel","error","-nostdin","-n","-protocol_whitelist","file","-i"]).arg(source)
+            let mut child=crate::media::command("ffmpeg")?.args(["-hide_banner","-loglevel","error","-nostdin","-n","-protocol_whitelist","file","-i"]).arg(source)
                 .args(["-map","0:a:0","-vn","-sn","-dn","-ac","2","-ar","48000","-f","f32le"]).arg(&target)
-                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).status().context("Decode source audio")?;
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().context("Decode source audio")?;
+            let status=if cancel.is_none(){child.wait()?}else{loop{
+                if cancelled(){let _=child.kill();let _=child.wait();bail!("Audio preparation cancelled")}
+                if let Some(status)=child.try_wait()?{break status;}
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }};
             if !status.success(){bail!("Audio decode failed for asset {id}: {status}")}
             let file=File::open(target)?;if file.metadata()?.len()%8!=0{bail!("Invalid decoded PCM")}
             files.insert(id,file);

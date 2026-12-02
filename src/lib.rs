@@ -21,6 +21,8 @@ pub mod web;
 pub mod audio;
 #[cfg(all(feature="native-media",not(target_arch="wasm32")))]
 pub mod native_audio;
+#[cfg(all(feature="native-media",feature="desktop",not(target_arch="wasm32")))]
+pub mod playback;
 
 pub mod presets;
 pub mod color;

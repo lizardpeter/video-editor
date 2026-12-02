@@ -26,14 +26,42 @@ fn preview_worker()->mpsc::Sender<PreviewRequest>{
         }
     });tx
 }
-struct Editor {generator:video_editor::generator::Generator,presets:video_editor::presets::Catalog,preset_id:String,preset_ms:u32,preset_place:u8,preset_replace:bool,curve_property:video_editor::Property,curve_ease:String,custom_bezier:[f64;4],fonts:Vec<video_editor::fonts::FontInfo>,font_scan:std::time::Instant,#[cfg(feature="native-media")]preview_tx:mpsc::Sender<PreviewRequest>,playing:Option<(std::time::Instant,u64)>,displayed:Option<u64>,requested:Option<u64>,acceleration:Acceleration,p:Project,path:PathBuf,selected:Option<String>,frame:u64,media:String,output:String,status:String,undo:Vec<Project>,redo:Vec<Project>,texture:Option<egui::TextureHandle>,pending:Option<Receiver<Job>>,disk:Option<Vec<u8>>}
+struct Editor {generator:video_editor::generator::Generator,presets:video_editor::presets::Catalog,preset_id:String,preset_ms:u32,preset_place:u8,preset_replace:bool,curve_property:video_editor::Property,curve_ease:String,custom_bezier:[f64;4],fonts:Vec<video_editor::fonts::FontInfo>,font_scan:std::time::Instant,#[cfg(feature="native-media")]preview_tx:mpsc::Sender<PreviewRequest>,playing:Option<(std::time::Instant,u64)>,#[cfg(feature="native-media")]audio_prepare:Option<video_editor::playback::Preparation>,#[cfg(feature="native-media")]audio_playback:Option<video_editor::playback::Playback>,#[cfg(feature="native-media")]audio_cache:Option<video_editor::playback::Prepared>,audio_enabled:bool,displayed:Option<u64>,requested:Option<u64>,acceleration:Acceleration,p:Project,path:PathBuf,selected:Option<String>,frame:u64,media:String,output:String,status:String,undo:Vec<Project>,redo:Vec<Project>,texture:Option<egui::TextureHandle>,pending:Option<Receiver<Job>>,disk:Option<Vec<u8>>}
 impl Editor {
     fn new(path:PathBuf)->anyhow::Result<Self>{
         let disk=if path.exists(){Some(std::fs::read(&path)?)}else{None};
         let p=if disk.is_some(){Project::load(&path)?}else{Project::new(1920,1080,Rate{num:30,den:1},10*TICKS_PER_SECOND)};
-        Ok(Self{generator:Default::default(),presets:video_editor::presets::Catalog::portable()?,preset_id:"pop-in".into(),preset_ms:600,preset_place:0,preset_replace:false,curve_property:video_editor::Property::X,curve_ease:"silk".into(),custom_bezier:[0.2,0.0,0.3,1.0],fonts:video_editor::fonts::Library::portable()?.list()?,font_scan:std::time::Instant::now(),#[cfg(feature="native-media")]preview_tx:preview_worker(),playing:None,displayed:None,requested:None,acceleration:Acceleration::Auto,p,path,selected:None,frame:0,media:String::new(),output:"output.mp4".into(),status:"Ready".into(),undo:vec![],redo:vec![],texture:None,pending:None,disk})
+        Ok(Self{generator:Default::default(),presets:video_editor::presets::Catalog::portable()?,preset_id:"pop-in".into(),preset_ms:600,preset_place:0,preset_replace:false,curve_property:video_editor::Property::X,curve_ease:"silk".into(),custom_bezier:[0.2,0.0,0.3,1.0],fonts:video_editor::fonts::Library::portable()?.list()?,font_scan:std::time::Instant::now(),#[cfg(feature="native-media")]preview_tx:preview_worker(),playing:None,#[cfg(feature="native-media")]audio_prepare:None,#[cfg(feature="native-media")]audio_playback:None,#[cfg(feature="native-media")]audio_cache:None,audio_enabled:cfg!(feature="native-media"),displayed:None,requested:None,acceleration:Acceleration::Auto,p,path,selected:None,frame:0,media:String::new(),output:"output.mp4".into(),status:"Ready".into(),undo:vec![],redo:vec![],texture:None,pending:None,disk})
     }
-    fn edit(&mut self,ops:&[Edit]){let before=self.p.clone();match self.p.apply(ops){Ok(())=>{self.undo.push(before);self.redo.clear();self.texture=None;self.requested=None;self.displayed=None;self.status="Edited".into()},Err(e)=>self.status=e.to_string()}}
+    fn edit(&mut self,ops:&[Edit]){self.invalidate_audio();let before=self.p.clone();match self.p.apply(ops){Ok(())=>{self.undo.push(before);self.redo.clear();self.texture=None;self.requested=None;self.displayed=None;self.status="Edited".into()},Err(e)=>self.status=e.to_string()}}
+    fn is_playing(&self)->bool{
+        #[cfg(feature="native-media")]if self.audio_prepare.is_some()||self.audio_playback.is_some(){return true}
+        self.playing.is_some()
+    }
+    fn stop_playback(&mut self){
+        self.playing=None;
+        #[cfg(feature="native-media")]{self.audio_prepare=None;self.audio_playback=None;}
+    }
+    fn invalidate_audio(&mut self){
+        self.stop_playback();
+        #[cfg(feature="native-media")]{self.audio_cache=None;}
+    }
+    fn start_playback(&mut self){
+        #[cfg(feature="native-media")]
+        if self.audio_enabled&&video_editor::playback::has_audio(&self.p){
+            if let Some(pcm)=self.audio_cache.clone(){self.start_audio_device(pcm);}else{
+                self.audio_prepare=Some(video_editor::playback::Preparation::start(self.p.clone(),self.path.clone()));
+                self.status="Preparing audio mix…".into();
+            }
+            return
+        }
+        self.playing=Some((std::time::Instant::now(),self.frame));
+    }
+    #[cfg(feature="native-media")]
+    fn start_audio_device(&mut self,pcm:video_editor::playback::Prepared){
+        let result=(||->anyhow::Result<_>{let tick=self.p.fps.frame_tick(self.frame)?;let start=video_editor::audio::sample_floor(tick)?;video_editor::playback::Playback::start(pcm,start)})();
+        match result{Ok(p)=>{self.status=format!("Audio playback · {} Hz · {} channels",p.device_rate,p.channels);self.audio_playback=Some(p);},Err(e)=>self.status=format!("Audio playback unavailable: {e:#}. Disable audio for silent preview.")}
+    }
     fn save(&mut self){if std::fs::read(&self.path).ok()!=self.disk{self.status="External edit detected; reload before saving".into();return}match self.p.save(&self.path){Ok(())=>{self.disk=std::fs::read(&self.path).ok();self.status="Saved".into()},Err(e)=>self.status=e.to_string()}}
     fn unique(&self,prefix:&str)->String{(1..).map(|i|format!("{prefix}-{i}")).find(|id|!self.p.assets.contains_key(id)&&!self.p.clips.iter().any(|c|&c.id==id)).unwrap()}
     fn launch(&mut self,ctx:&egui::Context,preview:bool){
@@ -43,7 +71,7 @@ impl Editor {
         if preview {self.requested=Some(frame);}
         #[cfg(feature="native-media")]
         if preview {
-            if self.preview_tx.send(PreviewRequest{project:p,path,mode:acceleration,frame,reply:tx,ctx}).is_err(){self.pending=None;self.status="Preview worker unavailable".into();self.playing=None;}
+            if self.preview_tx.send(PreviewRequest{project:p,path,mode:acceleration,frame,reply:tx,ctx}).is_err(){self.pending=None;self.status="Preview worker unavailable".into();self.stop_playback();}
             return;
         }
         thread::spawn(move||{let job=if preview{Job::Preview(frame,(||->anyhow::Result<egui::ColorImage>{let tmp=tempfile::tempdir()?;let png=tmp.path().join("preview.png");render::preview_with(&p,&path,&png,frame,acceleration)?;let img=image::open(png)?.to_rgba8();Ok(egui::ColorImage::from_rgba_unmultiplied([img.width() as usize,img.height() as usize],img.as_raw()))})().map_err(|e|format!("{e:#}")))}else{Job::Export(render::render_with(&p,&path,&output,acceleration).map_err(|e|format!("{e:#}")))};let _=tx.send(job);ctx.request_repaint();});
@@ -52,7 +80,7 @@ impl Editor {
 impl eframe::App for Editor {
     fn update(&mut self,ctx:&egui::Context,_:&mut eframe::Frame){
         let done=self.pending.as_ref().and_then(|r|match r.try_recv(){Ok(v)=>Some(v),Err(mpsc::TryRecvError::Disconnected)=>Some(Job::Export(Err("Worker disconnected".into()))),_=>None});
-        if let Some(job)=done{self.pending=None;match job{Job::Preview(frame,Ok(img))=>{self.displayed=Some(frame);self.texture=Some(ctx.load_texture("preview",img,egui::TextureOptions::LINEAR));self.status="Preview ready".into()},Job::Export(Ok(()))=>self.status="Export complete".into(),Job::Preview(_,Err(e))|Job::Export(Err(e))=>{self.status=e;self.playing=None;}}}
+        if let Some(job)=done{self.pending=None;match job{Job::Preview(frame,Ok(img))=>{self.displayed=Some(frame);self.texture=Some(ctx.load_texture("preview",img,egui::TextureOptions::LINEAR));self.status="Preview ready".into()},Job::Export(Ok(()))=>self.status="Export complete".into(),Job::Preview(_,Err(e))|Job::Export(Err(e))=>{self.status=e;self.stop_playback();}}}
         let idle=self.pending.is_none();
         if self.font_scan.elapsed()>=std::time::Duration::from_secs(2){
             self.font_scan=std::time::Instant::now();
@@ -60,6 +88,20 @@ impl eframe::App for Editor {
         }
         ctx.request_repaint_after(std::time::Duration::from_secs(2));
         let max=((i128::from(self.p.duration)*i128::from(self.p.fps.num)-1)/(i128::from(TICKS_PER_SECOND)*i128::from(self.p.fps.den))).min(i128::from(u64::MAX)) as u64;
+        #[cfg(feature="native-media")]{
+            if let Some(result)=self.audio_prepare.as_ref().and_then(|p|p.poll()){
+                self.audio_prepare=None;
+                match result{Ok(pcm)=>{self.audio_cache=Some(pcm.clone());self.start_audio_device(pcm);},Err(e)=>self.status=e}
+            }
+            if self.audio_prepare.is_some(){ctx.request_repaint_after(std::time::Duration::from_millis(30));}
+            if let Some(play)=&self.audio_playback{
+                let sample=play.sample();let frames=u128::from(sample)*u128::from(self.p.fps.num)/(48000u128*u128::from(self.p.fps.den));
+                self.frame=(frames.min(u128::from(max))) as u64;
+                let failed=play.failed();let ended=play.ended();
+                if failed||ended{self.stop_playback();if failed{self.status="Audio device disconnected or failed".into();}else{self.frame=max;}}
+                ctx.request_repaint_after(std::time::Duration::from_millis(15));
+            }
+        }
         if let Some((start,base))=self.playing{
             let elapsed=start.elapsed().as_secs_f64()*self.p.fps.num as f64/self.p.fps.den as f64;
             self.frame=base.saturating_add(elapsed.floor() as u64).min(max);
@@ -69,9 +111,9 @@ impl eframe::App for Editor {
         let previous_mode=self.acceleration;
         egui::TopBottomPanel::top("toolbar").show(ctx,|ui|{ui.horizontal(|ui|{
             ui.heading("Video Editor");ui.add_enabled_ui(idle,|ui|{egui::ComboBox::from_id_salt("acceleration").selected_text(format!("{:?}",self.acceleration)).show_ui(ui,|ui|{ui.selectable_value(&mut self.acceleration,Acceleration::Auto,"Auto");ui.selectable_value(&mut self.acceleration,Acceleration::Gpu,"GPU");ui.selectable_value(&mut self.acceleration,Acceleration::Cpu,"CPU");});});if ui.button("Save").clicked(){self.save()}
-            if ui.add_enabled(idle&&!self.undo.is_empty(),egui::Button::new("Undo")).clicked(){if let Some(p)=self.undo.pop(){self.redo.push(std::mem::replace(&mut self.p,p));self.texture=None;self.requested=None;self.displayed=None;}}
-            if ui.add_enabled(idle&&!self.redo.is_empty(),egui::Button::new("Redo")).clicked(){if let Some(p)=self.redo.pop(){self.undo.push(std::mem::replace(&mut self.p,p));self.texture=None;}}
-            ui.text_edit_singleline(&mut self.output);if ui.add_enabled(idle,egui::Button::new("Export MP4")).clicked(){self.playing=None;self.launch(ctx,false)}
+            if ui.add_enabled(idle&&!self.undo.is_empty(),egui::Button::new("Undo")).clicked(){if let Some(p)=self.undo.pop(){self.invalidate_audio();self.redo.push(std::mem::replace(&mut self.p,p));self.texture=None;self.requested=None;self.displayed=None;}}
+            if ui.add_enabled(idle&&!self.redo.is_empty(),egui::Button::new("Redo")).clicked(){if let Some(p)=self.redo.pop(){self.invalidate_audio();self.undo.push(std::mem::replace(&mut self.p,p));self.texture=None;}}
+            ui.text_edit_singleline(&mut self.output);if ui.add_enabled(idle,egui::Button::new("Export MP4")).clicked(){self.stop_playback();self.launch(ctx,false)}
         });});
         egui::SidePanel::left("media").default_width(230.0).show(ctx,|ui|{ui.heading("Media pool");ui.label("Source path (read-only)");ui.text_edit_singleline(&mut self.media);
             ui.collapsing("Generated media",|ui|{
@@ -160,14 +202,14 @@ impl eframe::App for Editor {
         });
         egui::TopBottomPanel::bottom("timeline").resizable(true).default_height(180.0).show(ctx,|ui|{
             ui.heading("Timeline");let max=((i128::from(self.p.duration)*i128::from(self.p.fps.num)-1)/(i128::from(TICKS_PER_SECOND)*i128::from(self.p.fps.den))).min(i128::from(u64::MAX)) as u64;self.frame=self.frame.min(max);
-            if ui.add(egui::Slider::new(&mut self.frame,0..=max).text("Frame")).changed(){self.playing=None;}
+            if ui.add(egui::Slider::new(&mut self.frame,0..=max).text("Frame")).changed(){self.stop_playback();}
             let mut tracks:Vec<_>=self.p.clips.iter().map(|c|c.track).collect();tracks.sort_unstable();tracks.dedup();
             egui::ScrollArea::vertical().show(ui,|ui|{let (r,response)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(20.0),(tracks.len().max(1)*30+8) as f32),Sense::click());let paint=ui.painter_at(r);paint.rect_filled(r,3.0,Color32::from_gray(25));let x=|t:i64|r.left()+r.width()*(t as f64/self.p.duration as f64) as f32;
                 for c in &self.p.clips{let top=r.top()+tracks.binary_search(&c.track).unwrap() as f32*30.0+2.0;let rect=Rect::from_min_max(Pos2::new(x(c.start),top),Pos2::new(x(c.end().unwrap()),top+26.0));paint.rect_filled(rect,3.0,if self.selected.as_ref()==Some(&c.id){Color32::from_rgb(70,145,220)}else{Color32::from_rgb(48,85,124)});paint.with_clip_rect(rect).text(rect.left_center()+Vec2::new(5.0,0.0),egui::Align2::LEFT_CENTER,&c.id,egui::FontId::proportional(12.0),Color32::WHITE);if response.clicked()&&response.interact_pointer_pos().is_some_and(|p|rect.contains(p)){self.selected=Some(c.id.clone());}}
                 let play=x(self.p.fps.frame_tick(self.frame).unwrap_or(0));paint.line_segment([Pos2::new(play,r.top()),Pos2::new(play,r.bottom())],egui::Stroke::new(1.5,Color32::LIGHT_RED));});ui.label(&self.status);
         });
-        egui::CentralPanel::default().show(ctx,|ui|{ui.horizontal(|ui|{ui.heading("Viewer");if ui.button(if self.playing.is_some(){"Pause"}else{"Play (silent)"}).clicked(){if self.playing.is_some(){self.playing=None;}else{if self.frame>=max{self.frame=0;}self.playing=Some((std::time::Instant::now(),self.frame));}}if ui.add_enabled(idle,egui::Button::new("Refresh")).clicked(){self.requested=None;} if let Some(f)=self.displayed{ui.label(format!("Displayed frame {f}"));}});if let Some(t)=&self.texture{let avail=ui.available_size();let sz=t.size_vec2();let k=(avail.x/sz.x).min(avail.y/sz.y).max(0.01);ui.image((t.id(),sz*k));}else{ui.centered_and_justified(|ui|{ui.label("Loading preview…");});}});
-        if previous_mode!=self.acceleration{self.requested=None;self.displayed=None;self.texture=None;}
+        egui::CentralPanel::default().show(ctx,|ui|{ui.horizontal(|ui|{ui.heading("Viewer");if ui.button(if self.is_playing(){"Pause / cancel"}else{"Play"}).clicked(){if self.is_playing(){self.stop_playback();}else{if self.frame>=max{self.frame=0;}self.start_playback();}}if ui.add_enabled(cfg!(feature="native-media"),egui::Checkbox::new(&mut self.audio_enabled,"Audio")).changed(){self.stop_playback();}if ui.add_enabled(idle,egui::Button::new("Refresh")).clicked(){self.requested=None;} if let Some(f)=self.displayed{ui.label(format!("Displayed frame {f}"));}});if let Some(t)=&self.texture{let avail=ui.available_size();let sz=t.size_vec2();let k=(avail.x/sz.x).min(avail.y/sz.y).max(0.01);ui.image((t.id(),sz*k));}else{ui.centered_and_justified(|ui|{ui.label("Loading preview…");});}});
+        if previous_mode!=self.acceleration{self.stop_playback();self.requested=None;self.displayed=None;self.texture=None;}
         if self.pending.is_none()&&self.requested!=Some(self.frame){self.launch(ctx,true);}
     }
 }
