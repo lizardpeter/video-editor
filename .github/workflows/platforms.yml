@@ -20,7 +20,7 @@ jobs:
       - run: cargo build --release --features desktop
       - run: cargo run -- acceleration-info --acceleration cpu
   browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -28,7 +28,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
       - run: cargo install wasm-pack --locked
       - run: wasm-pack build --target web --out-dir web/pkg --no-default-features --features web
       - run: cd web && npm install && npx playwright install --with-deps chromium
@@ -51,6 +51,7 @@ jobs:
             web/style.css
             web/app.js
             web/compositor.js
+            web/storage.js
             web/pkg/
   native-media-macos:
     runs-on: macos-latest

@@ -23,5 +23,10 @@ try{
  await page.getByRole("button",{name:"Insert",exact:true}).click();
  await page.waitForFunction(()=>{const c=document.getElementById("view");return c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data[0]===255;});
  await page.screenshot({path:"web-smoke.png"});
+ await page.evaluate(()=>window.editorTest.flushDraft());
+ await page.reload();await page.waitForSelector('body[data-ready="true"]');
+ assert.equal(await page.evaluate(()=>window.editorTest.getProject().duration),480000);
+ assert.equal(await page.evaluate(()=>Object.keys(window.editorTest.getProject().assets).length),1);
+ await page.getByText("red.png · not linked").waitFor();
  console.log("WASM project transaction, CPU pixels and local media preview passed");
 }finally{await browser.close();}

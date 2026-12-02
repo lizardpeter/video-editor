@@ -1,12 +1,44 @@
 import init,{BrowserProject,composite_cpu,compositor_shader,font_info} from "./pkg/video_editor.js";
 import {BrowserCompositor} from "./compositor.js";
+import {LocalLibrary} from "./storage.js";
 const $=id=>document.getElementById(id), T=240000, media=new Map(),fonts=new Map();
-let engine,comp,frame=0,selected=null,playing=false,epoch=0,busy=false,pending=false,modeChanging=false,projectGeneration=0;
+let engine,comp,library=null,defaultFont=null,fontMetadata=new Map(),saveChain=Promise.resolve(),frame=0,selected=null,playing=false,epoch=0,busy=false,pending=false,modeChanging=false,projectGeneration=0;
 const canvas=$("view"),ctx=canvas.getContext("2d",{alpha:false}),scratch=document.createElement("canvas"),sc=scratch.getContext("2d",{willReadFrequently:true});
 const status=s=>$("status").textContent=s;
 function model(){return JSON.parse(engine.json());}
 function maxFrame(p=model()){return Math.max(0,Math.ceil(p.duration*p.fps.num/(T*p.fps.den))-1);}
-function edit(ops){engine.apply(JSON.stringify(ops));projectGeneration++;refresh();request();}
+function edit(ops){engine.apply(JSON.stringify(ops));projectGeneration++;refresh();request();saveDraft();}
+function saveDraft(){if(!library)return;const json=engine.json();saveChain=saveChain.catch(()=>{}).then(()=>library.set("draft",json)).catch(e=>status("Draft not saved: "+e));}
+function drawFonts(){
+  $("fonts").replaceChildren();
+  for(const [key,info] of fontMetadata){
+    const item=document.createElement("div");item.className="asset";
+    item.textContent=info.family+" · "+info.style+" · "+key.slice(0,8)+(defaultFont===key?" · Default":"");
+    item.append(document.createElement("br"),button("Set default",async()=>{defaultFont=key;if(library)await library.set("defaultFont",key);drawFonts();request();}),
+      button("Remove",async()=>{if(library)await library.removeFont(key);fonts.delete(key);fontMetadata.delete(key);if(defaultFont===key){defaultFont=null;if(library)await library.set("defaultFont",null);}drawFonts();request();}));
+    $("fonts").append(item);
+  }
+}
+async function importFont(bytes){
+  const info=JSON.parse(font_info(bytes));
+  if(library)await library.saveFont(info,bytes);
+  fonts.set(info.id,bytes);fontMetadata.set(info.id,info);
+  if(!defaultFont){defaultFont=info.id;if(library)await library.set("defaultFont",defaultFont);}
+  drawFonts();request();return info;
+}
+async function restoreLocal(){
+  try{
+    library=await LocalLibrary.open();
+    for(const record of await library.fonts()){
+      try{const bytes=new Uint8Array(record.bytes),info=JSON.parse(font_info(bytes));if(info.id!==record.id)throw Error("Font hash mismatch");fonts.set(info.id,bytes);fontMetadata.set(info.id,info);}
+      catch(e){console.warn("Invalid stored font",e);}
+    }
+    const d=await library.get("defaultFont");defaultFont=fonts.has(d)?d:null;
+    const draft=await library.get("draft");
+    if(draft){const restored=new BrowserProject(draft);engine.free();engine=restored;}
+  }catch(e){console.warn("Local storage unavailable",e);status("Local storage unavailable; use manual project save.");}
+  drawFonts();
+}
 function button(text,click){const b=document.createElement("button");b.textContent=text;b.onclick=()=>Promise.resolve().then(click).catch(e=>status(String(e)));return b;}
 function id(prefix){return prefix+"-"+crypto.randomUUID();}
 function updateBackend(){$("backend").textContent=comp.backend+(comp.reason?" · fallback":"");}
@@ -67,7 +99,7 @@ async function render(f,generation){
   const tick=Math.floor(f*T*p.fps.den/p.fps.num);
   for(let i=0;i<p.captions.length;i++){
     const c=p.captions[i];if(tick<c.words[0].start||tick>=c.words.at(-1).end)continue;
-    const font=fonts.get(c.font_id||fonts.keys().next().value);
+    const font=fonts.get(c.font_id||defaultFont);
     if(!font)throw Error("Import caption font "+(c.font_id||"(default)"));
     const bytes=engine.caption_rgba(i,f,font);if(!bytes.length)continue;
     const dv=new DataView(bytes.buffer,bytes.byteOffset,8),w=dv.getUint32(0,true),h=dv.getUint32(4,true);
@@ -81,17 +113,17 @@ function request(){pending=true;if(busy||modeChanging)return;busy=true;(async()=
 function setFrame(f){frame=Math.max(0,Math.min(maxFrame(),f));$("scrub").value=frame;const p=model();$("time").textContent=(frame*p.fps.den/p.fps.num).toFixed(2)+" s";request();}
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 async function boot(){
-  await init();engine=BrowserProject.empty(1280,720,30,10);comp=new BrowserCompositor(composite_cpu,compositor_shader());await comp.init();updateBackend();refresh();request();
+  await init();engine=BrowserProject.empty(1280,720,30,10);await restoreLocal();comp=new BrowserCompositor(composite_cpu,compositor_shader());await comp.init();updateBackend();refresh();request();
   $("mode").onchange=async()=>{modeChanging=true;playing=false;$("play").textContent="Play (silent)";while(busy)await new Promise(r=>setTimeout(r,10));try{await comp.init($("mode").value);}catch(e){status(String(e));}finally{modeChanging=false;updateBackend();request();}};
   $("scrub").oninput=()=>{playing=false;$("play").textContent="Play (silent)";setFrame(Number($("scrub").value));};
   $("play").onclick=()=>{playing=!playing;$("play").textContent=playing?"Pause":"Play (silent)";if(!playing)return;if(frame>=maxFrame())setFrame(0);const base=frame,start=performance.now(),token=++epoch,p=model();function step(now){if(!playing||token!==epoch)return;setFrame(base+Math.floor((now-start)*p.fps.num/(1000*p.fps.den)));if(frame>=maxFrame()){playing=false;$("play").textContent="Play (silent)";return;}requestAnimationFrame(step);}requestAnimationFrame(step);};
   $("import").onchange=async()=>{for(const file of $("import").files){try{const kind=file.type.startsWith("image/")?"image":file.type.startsWith("audio/")?"audio":"video",key=id("asset"),el=await bind(key,file,kind);const duration=kind==="image"?5*T:Math.floor(el.duration*T);edit([{op:"add_asset",id:key,asset:{path:file.name,kind,duration,has_audio:kind==="audio"}}]);}catch(e){status(String(e));}}$("import").value="";};
-  $("font").onchange=async()=>{try{const file=$("font").files[0];if(!file)return;const bytes=new Uint8Array(await file.arrayBuffer()),info=JSON.parse(font_info(bytes));fonts.set(info.id,bytes);const item=document.createElement("p");item.textContent=info.family+" · "+info.style+" · "+info.id.slice(0,8);$("fonts").append(item);request();}catch(e){status(String(e));}};
+  $("font").onchange=async()=>{try{const file=$("font").files[0];if(!file)return;const bytes=new Uint8Array(await file.arrayBuffer());await importFont(bytes);$("font").value="";}catch(e){status(String(e));}};
   $("save").onclick=()=>download(new Blob([engine.json()],{type:"application/json"}),"project.json");
-  $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());playing=false;projectGeneration++;for(const src of media.values())URL.revokeObjectURL(src.url);media.clear();engine.free();engine=replacement;frame=0;selected=null;refresh();request();}catch(e){status(String(e));}};
+  $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());playing=false;projectGeneration++;for(const src of media.values())URL.revokeObjectURL(src.url);media.clear();engine.free();engine=replacement;frame=0;selected=null;refresh();request();saveDraft();}catch(e){status(String(e));}};
   $("png").onclick=()=>canvas.toBlob(b=>{if(b)download(b,"frame-"+frame+".png");},"image/png");
   $("apply").onclick=()=>{try{edit(JSON.parse($("edits").value));status("Transaction applied");}catch(e){status(String(e));}};
-  window.editorTest={getProject:()=>model(),apply:edit,compositor:comp,compositeCPU:composite_cpu};
+  window.editorTest={getProject:()=>model(),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()]};
   document.body.dataset.ready="true";
 }
 boot().catch(e=>status("Engine initialization failed: "+e));
