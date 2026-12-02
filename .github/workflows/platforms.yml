@@ -39,10 +39,13 @@ jobs:
           cd web
           npm test
           node gpu-smoke.mjs
+          node export-smoke.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: browser-smoke
-          path: web/web-smoke.png
+          path: |
+            web/web-smoke.png
+            web/web-export.webm
       - uses: actions/upload-artifact@v4
         with:
           name: browser-editor
@@ -52,6 +55,8 @@ jobs:
             web/app.js
             web/compositor.js
             web/storage.js
+            web/export.js
+            web/webm.js
             web/pkg/
   native-media-macos:
     runs-on: macos-latest

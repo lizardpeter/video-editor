@@ -1,7 +1,9 @@
 import init,{BrowserProject,composite_cpu,compositor_shader,font_info} from "./pkg/video_editor.js";
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
+import {exportVideo} from "./export.js";
 const $=id=>document.getElementById(id), T=240000, media=new Map(),fonts=new Map();
+let exporting=null,displayedFrame=null;
 let engine,comp,library=null,defaultFont=null,fontMetadata=new Map(),saveChain=Promise.resolve(),frame=0,selected=null,playing=false,epoch=0,busy=false,pending=false,modeChanging=false,projectGeneration=0;
 const canvas=$("view"),ctx=canvas.getContext("2d",{alpha:false}),scratch=document.createElement("canvas"),sc=scratch.getContext("2d",{willReadFrequently:true});
 const status=s=>$("status").textContent=s;
@@ -87,12 +89,12 @@ async function read(source,tick){
   if(!w||!h)throw Error("No decoded image");scratch.width=w;scratch.height=h;sc.clearRect(0,0,w,h);sc.drawImage(el,0,0);
   return {src_width:w,src_height:h,rgba:new Uint8Array(sc.getImageData(0,0,w,h).data)};
 }
-async function render(f,generation){
+async function framePixels(f,generation){
   const p=model(),plan=JSON.parse(engine.plan(f)),layers=[];
   for(const clip of plan){
     if(!media.has(clip.asset))throw Error("Relink "+p.assets[clip.asset].path+" before preview");
     const pixels=await read(media.get(clip.asset),clip.source_tick);
-    if(generation!==projectGeneration)return;
+    if(generation!==projectGeneration)throw Error("Project changed during frame rendering");
     const geometry=JSON.parse(engine.geometry(f,clip.clip,pixels.src_width,pixels.src_height));
     if(geometry)layers.push({...pixels,...geometry});
   }
@@ -106,11 +108,33 @@ async function render(f,generation){
     layers.push({src_width:w,src_height:h,rgba:bytes.subarray(8),x:Math.floor((p.width-w)/2),y:p.height-h-Math.floor(p.height/12),width:w,height:h,opacity:255});
   }
   const rgba=await comp.compose(p.width,p.height,layers);
-  if(generation!==projectGeneration)return;
-  canvas.width=p.width;canvas.height=p.height;ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba),p.width,p.height),0,0);updateBackend();status("Frame "+f+" · "+comp.backend);
+  if(generation!==projectGeneration)throw Error("Project changed during frame rendering");
+  return {rgba,width:p.width,height:p.height};
 }
-function request(){pending=true;if(busy||modeChanging)return;busy=true;(async()=>{try{while(pending&&!modeChanging){pending=false;try{await render(frame,projectGeneration);}catch(e){status(String(e));playing=false;$("play").textContent="Play (silent)";}}}finally{busy=false;if(pending&&!modeChanging)request();}})();}
+async function render(f,generation){
+  const {rgba,width,height}=await framePixels(f,generation);
+  if(generation!==projectGeneration)return;
+  canvas.width=width;canvas.height=height;ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba),width,height),0,0);displayedFrame=f;updateBackend();status("Frame "+f+" · "+comp.backend);
+}
+function request(){pending=true;if(busy||modeChanging||exporting)return;busy=true;(async()=>{try{while(pending&&!modeChanging&&!exporting){pending=false;try{await render(frame,projectGeneration);}catch(e){status(String(e));playing=false;$("play").textContent="Play (silent)";}}}finally{busy=false;if(pending&&!modeChanging&&!exporting)request();}})();}
 function setFrame(f){frame=Math.max(0,Math.min(maxFrame(),f));$("scrub").value=frame;const p=model();$("time").textContent=(frame*p.fps.den/p.fps.num).toFixed(2)+" s";request();}
+async function startExport(){
+  if(exporting||modeChanging)return;
+  playing=false;$("play").textContent="Play (silent)";
+  const controller=new AbortController();exporting=controller;
+  $("cancel").hidden=false;
+  // Lock edits and media relinking while exporting. No preview seeks compete with export.
+  $("workspace").inert=true;$("toolbar").inert=true;$("export").disabled=true;
+  try{
+    while(busy)await new Promise(r=>setTimeout(r,10));
+    const p=model(),generation=projectGeneration;
+    const result=await exportVideo({width:p.width,height:p.height,fpsNum:p.fps.num,fpsDen:p.fps.den,frames:maxFrame(p)+1,mode:$("mode").value,signal:controller.signal,
+      render:async f=>(await framePixels(f,generation)).rgba,
+      progress:({frame,frames,codec,preference})=>status("Exporting "+frame+"/"+frames+" · "+codec+" · "+preference)});
+    download(result.blob,"output.webm");status("Silent WebM export complete · "+result.frames+" frames");
+  }catch(e){status(controller.signal.aborted?"Export cancelled":String(e));}
+  finally{exporting=null;$("cancel").hidden=true;$("workspace").inert=false;$("toolbar").inert=false;$("export").disabled=false;}
+}
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 async function boot(){
   await init();engine=BrowserProject.empty(1280,720,30,10);await restoreLocal();comp=new BrowserCompositor(composite_cpu,compositor_shader());await comp.init();updateBackend();refresh();request();
@@ -121,7 +145,9 @@ async function boot(){
   $("font").onchange=async()=>{try{const file=$("font").files[0];if(!file)return;const bytes=new Uint8Array(await file.arrayBuffer());await importFont(bytes);$("font").value="";}catch(e){status(String(e));}};
   $("save").onclick=()=>download(new Blob([engine.json()],{type:"application/json"}),"project.json");
   $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());playing=false;projectGeneration++;for(const src of media.values())URL.revokeObjectURL(src.url);media.clear();engine.free();engine=replacement;frame=0;selected=null;refresh();request();saveDraft();}catch(e){status(String(e));}};
-  $("png").onclick=()=>canvas.toBlob(b=>{if(b)download(b,"frame-"+frame+".png");},"image/png");
+  $("png").onclick=()=>{if(displayedFrame!==frame||busy){status("Wait for the requested preview frame");return;}canvas.toBlob(b=>{if(b)download(b,"frame-"+displayedFrame+".png");},"image/png");};
+  $("export").onclick=startExport;
+  $("cancel").onclick=()=>exporting?.abort();
   $("apply").onclick=()=>{try{edit(JSON.parse($("edits").value));status("Transaction applied");}catch(e){status(String(e));}};
   window.editorTest={getProject:()=>model(),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()]};
   document.body.dataset.ready="true";
