@@ -1,4 +1,4 @@
-import init,{BrowserProject,BrowserAccumulator,composite_cpu,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes,raster_options,generator_options} from "./pkg/video_editor.js";
+import init,{BrowserProject,BrowserAccumulator,audio_peaks,composite_cpu,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes,raster_options,generator_options} from "./pkg/video_editor.js";
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
 import {exportVideo} from "./export.js";
@@ -29,7 +29,7 @@ function renderTimeline(p=model()){mountTimeline($("timeline"),p,selected,{
     preview:(id,kind,desired,track,threshold,playhead,snap)=>JSON.parse(engine.timeline_drag(id,kind,desired,track,threshold,playhead,snap)),
     commit:(op,id)=>{try{selected=id;edit([op]);}catch(e){status(String(e));refresh();}},
     select:id=>{selected=id;document.querySelector("[data-tab=inspect]")?.click();refresh();},stop:stopPlayback,playhead:()=>Math.floor(frame*T*p.fps.den/p.fps.num),snap:()=>$("snap").checked,trackEdit:(track,settings)=>{try{edit([{op:"set_track",track,settings}]);}catch(e){status(String(e));}},
-    seek:tick=>setFrame(Math.round(tick*p.fps.num/(T*p.fps.den))),zoom:Number($("timeline-zoom").value),drop:(key,tick,track)=>{try{const start=$("snap").checked?Math.floor(Math.round(tick*p.fps.num/(T*p.fps.den))*T*p.fps.den/p.fps.num):tick;insertAsset(key,0,null,Math.min(p.duration-1,start),track);}catch(e){status(String(e));}}
+    seek:tick=>setFrame(Math.round(tick*p.fps.num/(T*p.fps.den))),zoom:Number($("timeline-zoom").value),peaks:key=>media.get(key)?.peaks,thumbnail:key=>media.get(key)?.thumb,drop:(key,tick,track)=>{try{const start=$("snap").checked?Math.floor(Math.round(tick*p.fps.num/(T*p.fps.den))*T*p.fps.den/p.fps.num):tick;insertAsset(key,0,null,Math.min(p.duration-1,start),track);}catch(e){status(String(e));}}
   });}
 
 function model(){return JSON.parse(engine.json());}
@@ -102,7 +102,7 @@ function refresh(){
         engine.apply(JSON.stringify([{op:"relink_asset",id:key,asset:{...a,path:file.name,duration}}]));
         clearHistory();projectGeneration++;saveDraft();
       });
-    }refresh();request();}catch(e){status(String(e));}};
+    }refresh();request();if(a.kind==="audio"||a.has_audio)loadPeaks(key);}catch(e){status(String(e));}};
     d.append(document.createElement("br"));if(!a.generator)d.append(button("Relink",()=>relink.click()),relink);d.append(button("Insert",()=>insertAsset(key)),button("Source",()=>sourceViewer?.select(key)));
     $("assets").append(d);
   }
@@ -164,6 +164,11 @@ async function bind(key,file,kind,validate=()=>{}){
     if(media.has(key))URL.revokeObjectURL(media.get(key).url);const record={element,url,kind,file,thumb:thumbnail(element,kind)};media.set(key,record);
     if(kind==="video"&&!record.thumb)element.addEventListener("loadeddata",()=>{if(media.get(key)===record){record.thumb=thumbnail(element,kind);const img=document.querySelector("[data-asset-id=\""+CSS.escape(key)+"\"] .asset-preview");if(img&&record.thumb){const picture=document.createElement("img");picture.src=record.thumb;picture.alt="";img.replaceChildren(picture);}}},{once:true});return element;
   }catch(e){URL.revokeObjectURL(url);throw e;}
+}
+async function loadPeaks(key,decoded=null){
+ const record=media.get(key);if(!record||record.peaks)return;
+ try{const pcm=decoded??await audio.decode(record.file);if(media.get(key)!==record)return;record.peaks={values:audio_peaks(pcm,2048),frames:pcm.length/2};if(!exporting&&!modeChanging&&!document.querySelector(".clip.dragging"))renderTimeline();}
+ catch(e){console.warn("Waveform unavailable",e);}
 }
 async function read(source,tick){
   const el=source.element;
@@ -291,9 +296,9 @@ async function boot(){
   };
   async function importMedia(files){if(importing||exporting)return;importing=true;try{for(const file of files){try{
     const kind=file.type.startsWith("image/")?"image":file.type.startsWith("audio/")?"audio":"video",key=id("asset"),el=await bind(key,file,kind);
-    const duration=kind==="image"?5*T:Math.floor(el.duration*T);let has_audio=kind==="audio";
-    if(kind==="video"){try{await audio.decode(file);has_audio=true;}catch(e){console.warn("Browser could not probe video audio; use native media import for unsupported formats",e);}}
-    edit([{op:"add_asset",id:key,asset:{path:file.name,kind,duration,has_audio}}]);}
+    const duration=kind==="image"?5*T:Math.floor(el.duration*T);let has_audio=kind==="audio",decoded=null;
+    if(kind==="video"){try{decoded=await audio.decode(file);has_audio=true;}catch(e){console.warn("Browser could not probe video audio; use native media import for unsupported formats",e);}}
+    edit([{op:"add_asset",id:key,asset:{path:file.name,kind,duration,has_audio}}]);if(has_audio)loadPeaks(key,decoded);}
     catch(e){status(String(e));}
   }}finally{importing=false;$("import").value="";}}
   $("import").onchange=()=>importMedia([...$("import").files]);

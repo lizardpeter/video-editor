@@ -138,3 +138,6 @@ pub fn scope_rgba(mode:&str,w:u32,h:u32,rgba:&[u8])->std::result::Result<Vec<u8>
 })())}
 #[wasm_bindgen]
 pub fn scope_options()->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::scopes::Scope::ALL.iter().map(|s|serde_json::json!({"id":s,"name":s.label()})).collect::<Vec<_>>())?))())}
+
+#[wasm_bindgen]
+pub fn audio_peaks(pcm:&[f32],bins:u32)->std::result::Result<Vec<f32>,JsValue>{js(crate::audio::peak_envelope(pcm,bins as usize))}

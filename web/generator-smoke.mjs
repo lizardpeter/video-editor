@@ -2,7 +2,7 @@ import {chromium} from "playwright";
 import assert from "node:assert/strict";
 const browser=await chromium.launch({headless:true,args:["--disable-gpu"]});
 try{
- const page=await browser.newPage();page.on("pageerror",e=>console.error(e));
+ const page=await browser.newPage({viewport:{width:1440,height:900}});page.on("pageerror",e=>console.error(e));page.on("console",m=>{if(m.type()==="warning"||m.type()==="error")console.log(m.type()+": "+m.text());});
  await page.goto("http://127.0.0.1:8080/web/");await page.waitForSelector('body[data-ready="true"]');
  await page.selectOption("#mode","cpu");await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
  await page.getByRole("tab",{name:"Generators",exact:true}).click();await page.getByRole("button",{name:"Create generated asset",exact:true}).click();await page.getByRole("tab",{name:"Media",exact:true}).click();await page.getByRole("button",{name:"Insert",exact:true}).click();
@@ -25,6 +25,7 @@ try{
  await page.getByRole("button",{name:"Redo",exact:true}).click();
  await page.waitForFunction(()=>window.editorTest.getProject().clips.length===2);
  const target=page.locator("#timeline .clip").first();await target.scrollIntoViewIfNeeded();const box=await target.boundingBox();assert.ok(box);
+ assert.equal(await page.evaluate(({x,y})=>!!document.elementFromPoint(x,y)?.closest(".clip"),{x:box.x+box.width/2,y:box.y+box.height/2}),true);
  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+80,box.y+box.height/2,{steps:6});await page.mouse.up();
  await page.waitForFunction(()=>window.editorTest.getProject().clips[0].start>0);
  await page.getByRole("tab",{name:"Project",exact:true}).click();await page.locator("#canvas-width").fill("640");await page.locator("#canvas-height").fill("360");await page.getByRole("button",{name:"Apply project format",exact:true}).click();await page.waitForFunction(()=>window.editorTest.getProject().width===640&&window.editorTest.getProject().height===360);

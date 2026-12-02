@@ -6,7 +6,7 @@ export function updateTimelinePlayhead(parent,tick,duration){
  const line=parent.querySelector(".timeline-playhead");const body=parent.querySelector(".ruler-body");
  if(line&&body){const label=body.offsetLeft;line.style.left=(label+body.offsetWidth*Math.max(0,Math.min(1,tick/duration)))+"px";}
 }
-export function mountTimeline(parent,p,selected,{preview,commit,select,stop,playhead,snap,seek,zoom=1,drop,trackEdit}){
+export function mountTimeline(parent,p,selected,{preview,commit,select,stop,playhead,snap,seek,zoom=1,drop,trackEdit,peaks,thumbnail}){
  const scrollLeft=parent.scrollLeft,scrollTop=parent.scrollTop;parent.replaceChildren();
  const inner=node("div","timeline-inner");const labelWidth=134;const contentWidth=Math.max(180,parent.clientWidth-labelWidth);
  inner.style.width=(labelWidth+Math.round(contentWidth*zoom))+"px";parent.append(inner);
@@ -36,10 +36,11 @@ export function mountTimeline(parent,p,selected,{preview,commit,select,stop,play
  if(!tracks.length){const empty=node("div","timeline-empty","Drop media here or insert it from the media pool.");inner.append(empty);bindDrop(empty,0);}
  for(const c of p.clips){
    const row=rows.get(c.track),asset=p.assets[c.asset],el=node("button","clip"+(selected===c.id?" selected":""),asset.path);el.type="button";el.dataset.clipId=c.id;el.dataset.kind=asset.kind;el.dataset.generated=String(!!asset.generator);el.title=asset.path+" · Drag to move; drag either edge to trim. Shift disables snapping.";el.setAttribute("aria-label",asset.path+" clip");
+   const envelope=peaks?.(c.asset);if(envelope)el.append(waveform(envelope,c));else if(asset.kind!=="audio"){const thumb=thumbnail?.(c.asset);if(thumb){const im=node("img","clip-thumb");im.src=thumb;im.alt="";el.prepend(im);}}
    const set=(start,duration)=>{el.style.left=100*start/p.duration+"%";el.style.width=100*duration/p.duration+"%";};set(c.start,c.duration);
    for(const [kind,cls] of [["trim_start","left"],["trim_end","right"]]){const h=node("span","trim-handle "+cls);h.dataset.kind=kind;h.setAttribute("aria-hidden","true");el.append(h);}
    let drag=null;
-   el.onpointerdown=e=>{if(e.button!==0)return;e.stopPropagation();stop();if(p.tracks?.[c.track]?.locked){select(c.id);return;}drag={id:e.pointerId,x:e.clientX,y:e.clientY,kind:e.target.dataset.kind||"move",last:null,moved:false,scroll:parent.scrollLeft};el.setPointerCapture(e.pointerId);};
+   el.onpointerdown=e=>{if(e.button!==0)return;e.stopPropagation();stop();if(p.tracks?.[c.track]?.locked){select(c.id);return;}drag={id:e.pointerId,x:e.clientX,y:e.clientY,kind:e.target.closest(".trim-handle")?.dataset.kind??"move",last:null,moved:false,scroll:parent.scrollLeft};el.setPointerCapture(e.pointerId);};
    el.onpointermove=e=>{
       if(!drag||drag.id!==e.pointerId)return;
       const dx=e.clientX-drag.x+parent.scrollLeft-drag.scroll,dy=e.clientY-drag.y;if(!drag.moved&&Math.hypot(dx,dy)<3)return;drag.moved=true;
@@ -53,4 +54,18 @@ export function mountTimeline(parent,p,selected,{preview,commit,select,stop,play
    el.onpointerup=end;el.onpointercancel=end;el.onclick=e=>{if(e.detail===0)select(c.id);};row.append(el);
  }
  inner.append(node("div","timeline-playhead"));parent.scrollLeft=scrollLeft;parent.scrollTop=scrollTop;updateTimelinePlayhead(parent,playhead(),p.duration);
+}
+
+function waveform(envelope,clip){
+ const c=node("canvas","clip-waveform");c.width=512;c.height=25;c.setAttribute("aria-hidden","true");const ctx=c.getContext("2d");
+ const bins=envelope.values.length/2,frames=envelope.frames;if(!bins||!frames)return c;
+ const from=clip.source_in/5,to=(clip.source_in+clip.duration)/5;
+ ctx.fillStyle="#b1d8be";ctx.globalAlpha=.8;
+ for(let x=0;x<c.width;x++){
+  let a=Math.floor((from+(to-from)*x/c.width)*bins/frames),b=Math.ceil((from+(to-from)*(x+1)/c.width)*bins/frames);
+  if(a>=bins||b<=0)continue;a=Math.max(0,a);b=Math.min(bins,Math.max(a+1,b));
+  let lo=0,hi=0;for(let i=a;i<b;i++){lo=Math.min(lo,envelope.values[2*i]);hi=Math.max(hi,envelope.values[2*i+1]);}
+  const y=(1-hi)*c.height/2,height=Math.max(1,(hi-lo)*c.height/2);ctx.fillRect(x,y,1,height);
+ }
+ return c;
 }

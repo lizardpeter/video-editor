@@ -97,3 +97,21 @@ mod tests{
         assert_eq!(sample_ceil(1).unwrap(),1);assert_eq!(sample_floor(4).unwrap(),0);
     }
 }
+
+/// Peak overview of source stereo PCM. Two floats per time bin (minimum, maximum).
+/// Finite values only; bins partition samples by exact integer boundaries.
+pub fn peak_envelope(pcm:&[f32],max_bins:usize)->Result<Vec<f32>>{
+    if pcm.len()%CHANNELS!=0||max_bins==0||max_bins>16384{bail!("Invalid waveform input")}
+    let frames=pcm.len()/CHANNELS;if frames==0{return Ok(vec![])}
+    let bins=frames.min(max_bins);let mut out=Vec::with_capacity(bins*2);
+    for i in 0..bins{
+        let a=(i as u128*frames as u128/bins as u128) as usize;let b=((i+1) as u128*frames as u128/bins as u128) as usize;
+        let mut lo=0.0_f32;let mut hi=0.0_f32;
+        for &v in &pcm[a*CHANNELS..b*CHANNELS]{if v.is_finite(){lo=lo.min(v.clamp(-1.0,1.0));hi=hi.max(v.clamp(-1.0,1.0));}}
+        out.extend([lo,hi]);
+    }Ok(out)
+}
+#[cfg(test)]mod peak_tests{
+ use super::*;
+ #[test]fn peak_bins_exact_and_finite(){let pcm=[0.25,-0.5,0.1,0.4,2.0,-2.0,f32::NAN,0.0];assert_eq!(peak_envelope(&pcm,2).unwrap(),vec![-0.5,0.4,-1.0,1.0]);assert!(peak_envelope(&pcm,0).is_err());assert!(peak_envelope(&pcm[..7],2).is_err());}
+}
