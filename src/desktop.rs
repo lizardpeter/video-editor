@@ -26,7 +26,7 @@ fn preview_worker()->mpsc::Sender<PreviewRequest>{
         }
     });tx
 }
-struct Editor {timeline_snap:bool,timeline_drag:Option<(String,video_editor::timeline::DragKind)>,generator:video_editor::generator::Generator,presets:video_editor::presets::Catalog,preset_id:String,preset_ms:u32,preset_place:u8,preset_replace:bool,curve_property:video_editor::Property,curve_ease:String,custom_bezier:[f64;4],fonts:Vec<video_editor::fonts::FontInfo>,font_scan:std::time::Instant,#[cfg(feature="native-media")]preview_tx:mpsc::Sender<PreviewRequest>,playing:Option<(std::time::Instant,u64)>,#[cfg(feature="native-media")]audio_prepare:Option<video_editor::playback::Preparation>,#[cfg(feature="native-media")]audio_playback:Option<video_editor::playback::Playback>,#[cfg(feature="native-media")]audio_cache:Option<video_editor::playback::Prepared>,audio_enabled:bool,displayed:Option<u64>,requested:Option<u64>,acceleration:Acceleration,p:Project,path:PathBuf,selected:Option<String>,frame:u64,media:String,output:String,status:String,undo:Vec<Project>,redo:Vec<Project>,texture:Option<egui::TextureHandle>,pending:Option<Receiver<Job>>,disk:Option<Vec<u8>>}
+struct Editor {timeline_snap:bool,timeline_drag:Option<(String,video_editor::timeline::DragKind,Pos2)>,generator:video_editor::generator::Generator,presets:video_editor::presets::Catalog,preset_id:String,preset_ms:u32,preset_place:u8,preset_replace:bool,curve_property:video_editor::Property,curve_ease:String,custom_bezier:[f64;4],fonts:Vec<video_editor::fonts::FontInfo>,font_scan:std::time::Instant,#[cfg(feature="native-media")]preview_tx:mpsc::Sender<PreviewRequest>,playing:Option<(std::time::Instant,u64)>,#[cfg(feature="native-media")]audio_prepare:Option<video_editor::playback::Preparation>,#[cfg(feature="native-media")]audio_playback:Option<video_editor::playback::Playback>,#[cfg(feature="native-media")]audio_cache:Option<video_editor::playback::Prepared>,audio_enabled:bool,displayed:Option<u64>,requested:Option<u64>,acceleration:Acceleration,p:Project,path:PathBuf,selected:Option<String>,frame:u64,media:String,output:String,status:String,undo:Vec<Project>,redo:Vec<Project>,texture:Option<egui::TextureHandle>,pending:Option<Receiver<Job>>,disk:Option<Vec<u8>>}
 impl Editor {
     fn new(path:PathBuf)->anyhow::Result<Self>{
         let disk=if path.exists(){Some(std::fs::read(&path)?)}else{None};
@@ -230,13 +230,13 @@ impl eframe::App for Editor {
                 let duration=self.p.duration;let x=|t:i64|r.left()+r.width()*(t as f64/duration as f64) as f32;
                 let clips=self.p.clips.clone();let playhead=self.p.fps.frame_tick(self.frame).unwrap_or(0);
                 let hit=|pos:Pos2|clips.iter().rev().find_map(|c|{let top=r.top()+tracks.binary_search(&c.track).unwrap() as f32*30.0+2.0;let rect=Rect::from_min_max(Pos2::new(x(c.start),top),Pos2::new(x(c.end().unwrap()),top+26.0));if rect.contains(pos){let edge=(rect.width()/3.0).min(7.0);Some((c.id.clone(),if pos.x-rect.left()<edge{DragKind::TrimStart}else if rect.right()-pos.x<edge{DragKind::TrimEnd}else{DragKind::Move}))}else{None}});
-                if response.drag_started(){if let Some(pos)=response.interact_pointer_pos(){let origin=pos-response.drag_delta();self.timeline_drag=hit(origin);if let Some((id,_))=&self.timeline_drag{self.selected=Some(id.clone());self.stop_playback();}}}
+                if response.drag_started(){self.timeline_drag=None;if idle{if let Some(origin)=ui.input(|i|i.pointer.press_origin()){self.timeline_drag=hit(origin).map(|(id,kind)|(id,kind,origin));if let Some((id,_,_))=&self.timeline_drag{self.selected=Some(id.clone());self.stop_playback();}}}else{self.status="Finish the current render before dragging clips".into();}}
                 if response.clicked(){if let Some(pos)=response.interact_pointer_pos(){if let Some((id,_))=hit(pos){self.selected=Some(id);}}}
                 let mut preview=None;
-                if let Some((id,kind))=self.timeline_drag.clone(){if let Some(c)=clips.iter().find(|c|c.id==id){
+                if let Some((id,kind,origin))=self.timeline_drag.clone(){if let Some(c)=clips.iter().find(|c|c.id==id){
                     let base=if kind==DragKind::TrimEnd{c.end().unwrap()}else{c.start};
-                    let desired=base.saturating_add((response.drag_delta().x as f64*duration as f64/r.width() as f64).round() as i64);
-                    let track=if kind==DragKind::Move{response.interact_pointer_pos().and_then(|p|tracks.get(((p.y-r.top())/30.0).floor().max(0.0) as usize)).copied().unwrap_or(c.track)}else{c.track};
+                    let pos=response.interact_pointer_pos().or_else(||ui.input(|i|i.pointer.latest_pos())).unwrap_or(origin);let desired=base.saturating_add(((pos.x-origin.x) as f64*duration as f64/r.width() as f64).round() as i64);
+                    let track=if kind==DragKind::Move{tracks.get(((pos.y-r.top())/30.0).floor().max(0.0) as usize).copied().unwrap_or(c.track)}else{c.track};
                     let threshold=(8.0*duration as f64/r.width() as f64).round() as i64;
                     let snap=self.timeline_snap&&!ui.input(|i|i.modifiers.shift);
                     if let Ok(v)=video_editor::timeline::drag(&self.p,&id,kind,desired,track,threshold,playhead,snap){preview=Some((id,v));}
@@ -245,13 +245,13 @@ impl eframe::App for Editor {
                     let top=r.top()+tracks.binary_search(&track).unwrap_or(0) as f32*30.0+2.0;let rect=Rect::from_min_max(Pos2::new(x(start),top),Pos2::new(x(end),top+26.0));paint.rect_filled(rect,3.0,if self.selected.as_ref()==Some(&c.id){Color32::from_rgb(70,145,220)}else{Color32::from_rgb(48,85,124)});paint.with_clip_rect(rect).text(rect.left_center()+Vec2::new(8.0,0.0),egui::Align2::LEFT_CENTER,&c.id,egui::FontId::proportional(12.0),Color32::WHITE);
                     let edge=(rect.width()/3.0).min(5.0);for left in [rect.left(),rect.right()-edge]{paint.rect_filled(Rect::from_min_size(Pos2::new(left,rect.top()),Vec2::new(edge,rect.height())),1.0,Color32::from_rgb(110,165,215));}
                 }
-                if response.drag_stopped(){self.timeline_drag=None;if let Some((_,v))=preview{if idle{self.edit(&[v.edit]);}}}
+                if response.drag_stopped(){self.timeline_drag=None;if let Some((_,v))=preview{if idle{self.edit(&[v.edit]);}else{self.status="Timeline drag cancelled: render in progress".into();}}}
                 let play=x(playhead);paint.line_segment([Pos2::new(play,r.top()),Pos2::new(play,r.bottom())],egui::Stroke::new(1.5,Color32::LIGHT_RED));
             });ui.label(&self.status);
         });
         egui::CentralPanel::default().show(ctx,|ui|{ui.horizontal(|ui|{ui.heading("Viewer");if ui.button(if self.is_playing(){"Pause / cancel"}else{"Play"}).clicked(){if self.is_playing(){self.stop_playback();}else{if self.frame>=max{self.frame=0;}self.start_playback();}}if ui.add_enabled(cfg!(feature="native-media"),egui::Checkbox::new(&mut self.audio_enabled,"Audio")).changed(){self.stop_playback();}if ui.add_enabled(idle,egui::Button::new("Refresh")).clicked(){self.requested=None;} if let Some(f)=self.displayed{ui.label(format!("Displayed frame {f}"));}});if let Some(t)=&self.texture{let avail=ui.available_size();let sz=t.size_vec2();let k=(avail.x/sz.x).min(avail.y/sz.y).max(0.01);ui.image((t.id(),sz*k));}else{ui.centered_and_justified(|ui|{ui.label("Loading preview…");});}});
         if previous_mode!=self.acceleration{self.stop_playback();self.requested=None;self.displayed=None;self.texture=None;}
-        if self.pending.is_none()&&self.requested!=Some(self.frame){self.launch(ctx,true);}
+        if self.timeline_drag.is_none()&&self.pending.is_none()&&self.requested!=Some(self.frame){self.launch(ctx,true);}
     }
 }
 fn main()->eframe::Result<()> {
