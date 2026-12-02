@@ -1,0 +1,69 @@
+//! Shared exact shutter sampling and bounded SDR temporal accumulation.
+use anyhow::{bail,ensure,Context,Result};
+use serde::{Serialize,Deserialize};
+use crate::Project;
+pub const MAX_SAMPLES:u8=16;
+const MAX_PIXELS:u64=16*1024*1024;
+#[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(default)]
+pub struct MotionBlur{pub samples:u8,pub shutter_angle:u16}
+impl Default for MotionBlur{fn default()->Self{Self{samples:1,shutter_angle:180}}}
+impl MotionBlur{
+ pub fn enabled(self)->bool{self.samples>1&&self.shutter_angle>0}
+ pub fn validate(self,w:u32,h:u32)->Result<()>{
+  ensure!((1..=MAX_SAMPLES).contains(&self.samples)&&self.shutter_angle<=360,"Invalid shutter settings");
+  if self.enabled(){ensure!(u64::from(w)*u64::from(h)<=MAX_PIXELS,"Temporal blur is limited to 16 Mi pixels");}
+  Ok(())
+ }
+}
+/// Centered shutter. Sample at the center of equally-sized time bins, clamp at
+/// project boundaries, and retain duplicates so edge weights stay correct.
+pub fn frame_ticks(p:&Project,frame:u64)->Result<Vec<i64>>{
+ let tick=p.fps.frame_tick(frame)?;ensure!(tick>=0&&tick<p.duration,"Frame outside project");
+ let settings=p.motion_blur;settings.validate(p.width,p.height)?;
+ if !settings.enabled(){return Ok(vec![tick])}
+ let next=p.fps.frame_tick(frame.checked_add(1).context("Frame overflow")?)?;
+ let span=i128::from(next-tick);let n=i128::from(settings.samples);let angle=i128::from(settings.shutter_angle);
+ Ok((0..n).map(|i|{
+  let offset=(2*i+1-n)*span*angle/(2*n*360);
+  (i128::from(tick)+offset).clamp(0,i128::from(p.duration-1)) as i64
+ }).collect())
+}
+/// All completed compositor frames are opaque RGBA8. Average complete frames in
+/// encoded SDR space; true linear-light/HDR accumulation is a future color pipeline.
+pub struct Accumulator{sum:Vec<u16>,expected:u8,count:u8}
+impl Accumulator{
+ pub fn new(w:u32,h:u32,expected:u8)->Result<Self>{
+  ensure!(w>0&&h>0&&u64::from(w)*u64::from(h)<=MAX_PIXELS,"Invalid temporal canvas");
+  ensure!((2..=MAX_SAMPLES).contains(&expected),"Invalid temporal sample count");
+  let len=usize::try_from(u64::from(w)*u64::from(h)*4)?;
+  let mut sum=Vec::new();sum.try_reserve_exact(len).context("Allocate temporal accumulator")?;sum.resize(len,0);
+  Ok(Self{sum,expected,count:0})
+ }
+ pub fn add(&mut self,rgba:&[u8])->Result<()>{
+  ensure!(rgba.len()==self.sum.len()&&self.count<self.expected,"Invalid temporal frame");
+  #[cfg(not(target_arch="wasm32"))]{use rayon::prelude::*;self.sum.par_iter_mut().zip(rgba.par_iter()).for_each(|(d,&v)|*d+=u16::from(v));}
+  #[cfg(target_arch="wasm32")]for(d,&v)in self.sum.iter_mut().zip(rgba){*d+=u16::from(v);}
+  self.count+=1;Ok(())
+ }
+ pub fn finish(self)->Result<Vec<u8>>{
+  if self.count!=self.expected{bail!("Incomplete temporal frame")}
+  let n=u16::from(self.count);Ok(self.sum.into_iter().map(|v|((v+n/2)/n) as u8).collect())
+ }
+}
+#[cfg(test)]mod tests{
+ use super::*;use crate::Rate;
+ #[test]fn shutter_and_boundary_weights(){
+  let mut p=Project::new(64,64,Rate{num:30,den:1},240000);
+  assert_eq!(frame_ticks(&p,1).unwrap(),vec![8000]);
+  p.motion_blur=MotionBlur{samples:4,shutter_angle:180};
+  assert_eq!(frame_ticks(&p,0).unwrap(),vec![0,0,500,1500]);assert_eq!(frame_ticks(&p,1).unwrap(),vec![6500,7500,8500,9500]);
+  p.fps=Rate{num:30000,den:1001};assert_eq!(frame_ticks(&p,1).unwrap(),vec![6507,7508,8508,9509]);
+  assert!(frame_ticks(&p,100).is_err());p.motion_blur.samples=17;assert!(p.validate().is_err());
+ }
+ #[test]fn rounded_accumulation(){
+  let mut a=Accumulator::new(1,1,4).unwrap();for v in [0,0,16,48]{a.add(&[v,0,0,255]).unwrap();}
+  assert_eq!(a.finish().unwrap(),[16,0,0,255]);
+  let mut a=Accumulator::new(1,1,2).unwrap();assert!(a.add(&[1]).is_err());a.add(&[1,2,3,255]).unwrap();assert!(a.finish().is_err());
+ }
+}

@@ -32,7 +32,9 @@ impl Sample {
     }
 }
 pub fn samples(p:&Project,frame:u64)->Result<Vec<Sample>>{
-    let tick=p.fps.frame_tick(frame)?;
-    if tick>=p.duration{bail!("Frame outside project")}
+    samples_at(p,p.fps.frame_tick(frame)?)
+}
+pub fn samples_at(p:&Project,tick:i64)->Result<Vec<Sample>>{
+    if tick<0||tick>=p.duration{bail!("Time outside project")}
     Ok(p.active_clips(tick).into_iter().filter(|c|p.assets[&c.asset].kind!=MediaKind::Audio).map(|c|Sample::from_clip(c,tick)).collect())
 }

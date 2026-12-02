@@ -17,3 +17,13 @@ use video_editor::{Project,Rate,Asset,Edit,Clip,generator::{Generator,FillKind,S
  let tmp=tempfile::tempdir().unwrap();let mut session=video_editor::native_render::Session::new(&p,&tmp.path().join("p.json"),video_editor::compositor::Acceleration::Cpu).unwrap();
  assert_eq!(session.frame(0).unwrap().get_pixel(32,32).0,[120,80,40,255]);assert_eq!(session.frame(0).unwrap(),session.frame(15).unwrap());
 }
+
+#[cfg(feature="native-media")]
+#[test]fn native_motion_blur_accumulates_exact_shutter_samples(){
+ use video_editor::{Property,animation::{Curve,Keyframe,Easing},temporal::MotionBlur};
+ let mut p=Project::new(64,64,Rate{num:30,den:1},240000);
+ let g=Generator{width:64,height:64,color_a:[255,0,0,255],..Default::default()};
+ p.apply(&[Edit::AddAsset{id:"g".into(),asset:Asset::generated("Red".into(),240000,g)},Edit::AddClip{clip:Clip::new("c".into(),"g".into(),0,0,240000,0)},Edit::SetCurve{id:"c".into(),property:Property::Opacity,curve:Curve{default:0.0,keys:vec![Keyframe{tick:0,value:0.0,easing:Easing::Linear},Keyframe{tick:8000,value:1.0,easing:Easing::Linear}]}},Edit::SetMotionBlur{settings:MotionBlur{samples:4,shutter_angle:180}}]).unwrap();
+ let tmp=tempfile::tempdir().unwrap();let mut s=video_editor::native_render::Session::new(&p,&tmp.path().join("p.json"),video_editor::compositor::Acceleration::Cpu).unwrap();
+ assert_eq!(s.frame(0).unwrap().get_pixel(32,32).0,[16,0,0,255]);let a=s.frame(1).unwrap();assert_eq!(a,s.frame(1).unwrap());
+}

@@ -28,3 +28,4 @@ pub mod presets;
 pub mod color;
 pub mod raster;
 pub mod generator;
+pub mod temporal;

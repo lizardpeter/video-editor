@@ -82,6 +82,7 @@ impl CaptionStyle{
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct Project {
     pub version:u32,pub width:u32,pub height:u32,pub fps:Rate,pub duration:i64,
+    #[serde(default)]pub motion_blur:crate::temporal::MotionBlur,
     #[serde(default)]pub assets:BTreeMap<String,Asset>,
     #[serde(default)]pub clips:Vec<Clip>,
     #[serde(default)]pub captions:Vec<Caption>,
@@ -108,6 +109,7 @@ pub enum Edit {
     TrimClip {id:String,source_in:i64,duration:i64},
     RemoveClip {id:String},
     SetDuration {duration:i64},
+    SetMotionBlur {settings:crate::temporal::MotionBlur},
     SetGain {id:String,gain:f64},
     SetAudioFades {id:String,fade_in:i64,fade_out:i64},
     SetAnchor {id:String,x:f64,y:f64},
@@ -125,11 +127,12 @@ pub enum Edit {
     SetCaptionStyle {id:String,style:CaptionStyle},
 }
 impl Project {
-    pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,assets:BTreeMap::new(),clips:vec![],captions:vec![]}}
+    pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,motion_blur:Default::default(),assets:BTreeMap::new(),clips:vec![],captions:vec![]}}
     pub fn validate(&self)->Result<()> {
         if self.version!=1 {bail!("Unsupported project version {}",self.version)}
         if self.width==0 || self.height==0 || self.width%2!=0 || self.height%2!=0 || self.width>16384 || self.height>16384 {bail!("Canvas must have positive even dimensions at most 16384")}
         if self.fps.num==0 || self.fps.den==0 || self.fps.num as f64/self.fps.den as f64>240.0 || self.duration<=0 {bail!("Invalid frame rate or duration")}
+        self.motion_blur.validate(self.width,self.height)?;
         for (id,a) in &self.assets {if id.is_empty()||a.path.as_os_str().is_empty()||a.duration<=0 {bail!("Invalid asset {id}")}if let Some(g)=&a.generator{if a.kind!=MediaKind::Image||a.has_audio{bail!("Generated asset must be a silent image")};g.validate().with_context(||format!("Invalid generator {id}"))?;}}
         let mut ids=BTreeSet::new();
         for c in &self.clips {
@@ -161,6 +164,7 @@ impl Project {
                 Edit::TrimClip{id,source_in,duration}=>{let c=p.clip_mut(id)?;c.source_in=*source_in;c.duration=*duration;c.fade_in=c.fade_in.min(*duration);c.fade_out=c.fade_out.min(*duration);},
                 Edit::RemoveClip{id}=>{let n=p.clips.len();p.clips.retain(|c|&c.id!=id);if n==p.clips.len(){bail!("Unknown clip {id}")}},
                 Edit::SetDuration{duration}=>p.duration=*duration,
+                Edit::SetMotionBlur{settings}=>p.motion_blur=*settings,
                 Edit::SetGain{id,gain}=>p.clip_mut(id)?.gain=*gain,
                 Edit::SetAudioFades{id,fade_in,fade_out}=>{let c=p.clip_mut(id)?;c.fade_in=*fade_in;c.fade_out=*fade_out;},
                 Edit::SetBlend{id,blend}=>p.clip_mut(id)?.blend=*blend,

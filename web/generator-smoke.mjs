@@ -12,5 +12,8 @@ try{
  await page.getByText("Rectangle / Solid · generated").waitFor();
  await page.waitForFunction(()=>{const c=document.getElementById("view");return c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data[0]===66;});
  const result=await page.evaluate(async()=>{const {BrowserProject,generator_options}=await import("./pkg/video_editor.js");const p=BrowserProject.empty(64,64,30,1),g=JSON.parse(generator_options()).default;g.width=64;g.height=64;g.shape="ellipse";g.color_a=[255,0,0,255];p.apply(JSON.stringify([{op:"add_asset",id:"g",asset:{path:"generated",kind:"image",duration:240000,generator:g}}]));const bytes=p.generated_rgba("g",0);const at=8+4*(32*64+32);return {corner:[...bytes.slice(8,12)],center:[...bytes.slice(at,at+4)]};});assert.deepEqual(result.corner,[0,0,0,0]);assert.deepEqual(result.center,[255,0,0,255]);
- console.log("Generated asset creation, real preview, project reload and shared alpha rendering passed");
+ await page.evaluate(()=>{const e=window.editorTest,c=e.getProject().clips[0];e.apply([{op:"set_curve",id:c.id,property:"opacity",curve:{default:0,keys:[{tick:0,value:0,easing:{type:"linear"}},{tick:8000,value:1,easing:{type:"linear"}}]}},{op:"set_motion_blur",settings:{samples:4,shutter_angle:180}}]);});
+ await page.waitForFunction(()=>{const c=document.getElementById("view");const p=c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data;return p[0]===4&&p[1]===9&&p[2]===16;});
+ assert.equal(await page.locator("#shutter-samples").inputValue(),"4");
+ console.log("Generated asset creation, reload, shared alpha and exact temporal accumulation passed");
 }finally{await browser.close();}

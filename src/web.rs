@@ -5,6 +5,7 @@ use image::RgbaImage;
 use serde::Deserialize;
 use crate::{Project,Rate,Edit,frame_plan,compositor::{Layer,cpu},text::CaptionRaster};
 fn js<T>(r:Result<T>)->std::result::Result<T,JsValue>{r.map_err(|e|JsValue::from_str(&format!("{e:#}")))}
+fn tick_value(tick:f64)->Result<i64>{if !tick.is_finite()||tick<0.0||tick>9007199254740991.0||tick.fract()!=0.0{bail!("Invalid timeline tick")}Ok(tick as i64)}
 fn default_cos()->i32{crate::compositor::ROT_Q}
 #[derive(Deserialize)]
 struct Input{src_width:u32,src_height:u32,x:i32,y:i32,width:u32,height:u32,opacity:u8,#[serde(default="default_cos")]cos_q:i32,#[serde(default)]sin_q:i32,#[serde(default)]color:crate::color::Matrix,#[serde(default)]blend_code:u32,#[serde(default)]raster:crate::raster::Raster}
@@ -23,6 +24,9 @@ impl BrowserProject{
         let catalog:crate::presets::Catalog=serde_json::from_str(catalog)?;
         Ok(serde_json::to_string(&catalog.edits(&self.project,clip,id,offset as i64,length as i64,replace)?)?)
     })())}
+    pub fn frame_ticks(&self,frame:u32)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::temporal::frame_ticks(&self.project,u64::from(frame))?)?))())}
+    pub fn plan_at(&self,tick:f64)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&frame_plan::samples_at(&self.project,tick_value(tick)?)?)?))())}
+    pub fn geometry_at(&self,tick:f64,clip:&str,width:u32,height:u32)->std::result::Result<String,JsValue>{js((||{let sample=frame_plan::samples_at(&self.project,tick_value(tick)?)?.into_iter().find(|s|s.clip==clip).context("Clip is not active")?;Ok(serde_json::to_string(&sample.geometry(self.project.width,self.project.height,width,height)?)?)})())}
     pub fn plan(&self,frame:u32)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&frame_plan::samples(&self.project,u64::from(frame))?)?))())}
     pub fn geometry(&self,frame:u32,clip:&str,width:u32,height:u32)->std::result::Result<String,JsValue>{js((||{let sample=frame_plan::samples(&self.project,u64::from(frame))?.into_iter().find(|s|s.clip==clip).context("Clip is not active")?;Ok(serde_json::to_string(&sample.geometry(self.project.width,self.project.height,width,height)?)?)})())}
     pub fn audio_plan(&self,start:u32,frames:u32)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::audio::plan(&self.project,u64::from(start),u64::from(frames))?)?))())}
@@ -41,9 +45,12 @@ impl BrowserProject{
         let g=self.project.assets.get(asset).and_then(|a|a.generator.as_ref()).context("Unknown generated asset")?;
         let img=g.render(tick as i64)?;let mut out=Vec::with_capacity(8+img.as_raw().len());out.extend(img.width().to_le_bytes());out.extend(img.height().to_le_bytes());out.extend(img.into_raw());Ok(out)
     })())}
-    pub fn caption_rgba(&self,index:u32,frame:u32,font:&[u8])->std::result::Result<Vec<u8>,JsValue>{js((||{
+    pub fn caption_rgba(&self,index:u32,frame:u32,font:&[u8])->std::result::Result<Vec<u8>,JsValue>{
+        let tick=js(self.project.fps.frame_tick(u64::from(frame)))?;self.caption_at(index,tick as f64,font)
+    }
+    pub fn caption_at(&self,index:u32,tick:f64,font:&[u8])->std::result::Result<Vec<u8>,JsValue>{js((||{
         let cap=self.project.captions.get(index as usize).context("Caption index")?;
-        let tick=self.project.fps.frame_tick(u64::from(frame))?;
+        let tick=tick_value(tick)?;
         if tick<cap.words[0].start||tick>=cap.words.last().unwrap().end{return Ok(vec![])}
         let raster=CaptionRaster::from_bytes(cap,font,self.project.width,self.project.height)?;
         let img=raster.render_at(tick);
@@ -107,3 +114,13 @@ pub fn raster_options()->std::result::Result<String,JsValue>{js((||Ok(serde_json
 
 #[wasm_bindgen]
 pub fn generator_options()->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&serde_json::json!({"default":crate::generator::Generator::default(),"shapes":crate::generator::Shape::ALL.iter().map(|m|serde_json::json!({"id":m,"name":m.label()})).collect::<Vec<_>>(),"fills":crate::generator::FillKind::ALL.iter().map(|m|serde_json::json!({"id":m,"name":m.label()})).collect::<Vec<_>>()}))?))())}
+
+#[wasm_bindgen]
+pub struct BrowserAccumulator{inner:Option<crate::temporal::Accumulator>}
+#[wasm_bindgen]
+impl BrowserAccumulator{
+ #[wasm_bindgen(constructor)]
+ pub fn new(w:u32,h:u32,samples:u8)->std::result::Result<BrowserAccumulator,JsValue>{js((||Ok(Self{inner:Some(crate::temporal::Accumulator::new(w,h,samples)?)}))())}
+ pub fn add(&mut self,rgba:&[u8])->std::result::Result<(),JsValue>{js((||self.inner.as_mut().context("Accumulator finished")?.add(rgba))())}
+ pub fn finish(&mut self)->std::result::Result<Vec<u8>,JsValue>{js((||self.inner.take().context("Accumulator finished")?.finish())())}
+}

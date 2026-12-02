@@ -116,6 +116,12 @@ impl eframe::App for Editor {
             ui.text_edit_singleline(&mut self.output);if ui.add_enabled(idle,egui::Button::new("Export MP4")).clicked(){self.stop_playback();self.launch(ctx,false)}
         });});
         egui::SidePanel::left("media").default_width(230.0).show(ctx,|ui|{ui.heading("Media pool");ui.label("Source path (read-only)");ui.text_edit_singleline(&mut self.media);
+            ui.collapsing("Render quality",|ui|{
+                let mut settings=self.p.motion_blur;
+                ui.add_enabled_ui(idle,|ui|{ui.add(egui::Slider::new(&mut settings.samples,1..=16).text("Shutter samples"));ui.add(egui::Slider::new(&mut settings.shutter_angle,0..=360).text("Shutter angle"));});
+                if settings!=self.p.motion_blur{self.edit(&[Edit::SetMotionBlur{settings}]);}
+                ui.label("1 sample disables temporal motion blur. More samples increase render cost.");
+            });
             ui.collapsing("Generated media",|ui|{
                 use video_editor::generator::{Shape,FillKind};
                 egui::ComboBox::from_id_salt("generate-shape").selected_text(self.generator.shape.label()).show_ui(ui,|ui|{for s in Shape::ALL{ui.selectable_value(&mut self.generator.shape,s,s.label());}});

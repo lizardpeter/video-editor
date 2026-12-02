@@ -1,4 +1,4 @@
-import init,{BrowserProject,composite_cpu,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes,raster_options,generator_options} from "./pkg/video_editor.js";
+import init,{BrowserProject,BrowserAccumulator,composite_cpu,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes,raster_options,generator_options} from "./pkg/video_editor.js";
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
 import {exportVideo} from "./export.js";
@@ -55,6 +55,7 @@ function id(prefix){return prefix+"-"+crypto.randomUUID();}
 function updateBackend(){$("backend").textContent=comp.backend+(comp.reason?" · fallback":"");}
 function refresh(){
   const p=model();frame=Math.min(frame,maxFrame(p));$("scrub").max=maxFrame(p);$("scrub").value=frame;
+  $("shutter-samples").value=p.motion_blur.samples;$("shutter-angle").value=p.motion_blur.shutter_angle;
   $("time").textContent=(frame*p.fps.den/p.fps.num).toFixed(2)+" s";
   $("assets").replaceChildren();
   for(const key of generatedCache.keys()){if(!p.assets[key]?.generator)generatedCache.delete(key);}
@@ -133,8 +134,23 @@ async function read(source,tick){
   if(!w||!h)throw Error("No decoded image");scratch.width=w;scratch.height=h;sc.clearRect(0,0,w,h);sc.drawImage(el,0,0);
   return {src_width:w,src_height:h,rgba:new Uint8Array(sc.getImageData(0,0,w,h).data)};
 }
-async function framePixels(f,generation){
-  const p=model(),plan=JSON.parse(engine.plan(f)),layers=[];
+async function framePixels(f,generation,signal){
+  const p=model(),ticks=JSON.parse(engine.frame_ticks(f));
+  if(ticks.length===1)return framePixelsAt(ticks[0],generation,p,signal);
+  const acc=new BrowserAccumulator(p.width,p.height,ticks.length);
+  try{
+    let previous=null,previousTick=null;
+    for(const tick of ticks){
+      signal?.throwIfAborted();if(generation!==projectGeneration)throw Error("Project changed during temporal rendering");
+      if(previousTick!==tick){previous=await framePixelsAt(tick,generation,p,signal);previousTick=tick;}
+      acc.add(previous.rgba);
+    }
+    return {rgba:acc.finish(),width:p.width,height:p.height};
+  }finally{acc.free();}
+}
+async function framePixelsAt(tick,generation,p,signal){
+  signal?.throwIfAborted();if(generation!==projectGeneration)throw Error("Project changed during frame rendering");
+  const plan=JSON.parse(engine.plan_at(tick)),layers=[];
   for(const clip of plan){
     const asset=p.assets[clip.asset];let pixels;
     if(asset.generator){
@@ -146,15 +162,14 @@ async function framePixels(f,generation){
       }
     }else{if(!media.has(clip.asset))throw Error("Relink "+asset.path+" before preview");pixels=await read(media.get(clip.asset),clip.source_tick);}
     if(generation!==projectGeneration)throw Error("Project changed during frame rendering");
-    const geometry=JSON.parse(engine.geometry(f,clip.clip,pixels.src_width,pixels.src_height));
+    signal?.throwIfAborted();const geometry=JSON.parse(engine.geometry_at(tick,clip.clip,pixels.src_width,pixels.src_height));
     if(geometry)layers.push({...pixels,...geometry});
   }
-  const tick=Math.floor(f*T*p.fps.den/p.fps.num);
   for(let i=0;i<p.captions.length;i++){
     const c=p.captions[i];if(tick<c.words[0].start||tick>=c.words.at(-1).end)continue;
     const font=fonts.get(c.font_id||defaultFont);
     if(!font)throw Error("Import caption font "+(c.font_id||"(default)"));
-    const bytes=engine.caption_rgba(i,f,font);if(!bytes.length)continue;
+    const bytes=engine.caption_at(i,tick,font);if(!bytes.length)continue;
     const dv=new DataView(bytes.buffer,bytes.byteOffset,8),w=dv.getUint32(0,true),h=dv.getUint32(4,true);
     layers.push({src_width:w,src_height:h,rgba:bytes.subarray(8),x:Math.floor((p.width-w)/2),y:p.height-h-Math.floor(p.height/12),width:w,height:h,opacity:255});
   }
@@ -182,7 +197,7 @@ async function startExport(){
     const hasAudio=p.clips.some(c=>c.gain>0&&(p.assets[c.asset].has_audio||p.assets[c.asset].kind==="audio"));
     const pcm=hasAudio?await audio.mix(engine,p,media,(n,total)=>status("Mixing audio "+Math.round(n*100/total)+"%"),controller.signal):null;
     const result=await exportVideo({pcm,width:p.width,height:p.height,fpsNum:p.fps.num,fpsDen:p.fps.den,frames:maxFrame(p)+1,mode:$("mode").value,signal:controller.signal,
-      render:async f=>(await framePixels(f,generation)).rgba,
+      render:async f=>(await framePixels(f,generation,controller.signal)).rgba,
       progress:({frame,frames,codec,preference})=>status("Exporting "+frame+"/"+frames+" · "+codec+" · "+preference)});
     download(result.blob,"output.webm");status("WebM export complete · "+result.frames+" frames"+(hasAudio?" · audio":" · silent"));
   }catch(e){status(controller.signal.aborted?"Export cancelled":String(e));}
@@ -196,6 +211,8 @@ async function boot(){
   animationPanel=new AnimationPanel({catalog,engine:()=>engine,edit,status,download,saveCatalog:next=>{if(library)library.set("presetCatalog",next).catch(e=>status(String(e)));refresh();}});
   comp=new BrowserCompositor(composite_cpu,compositor_shader());await comp.init();updateBackend();refresh();request();
   mountGenerator($("generator"),JSON.parse(generator_options()),(g,name)=>{const key=id("generated");edit([{op:"add_asset",id:key,asset:{path:name,kind:"image",duration:5*T,has_audio:false,generator:g}}]);},status);
+  const applyShutter=()=>{try{edit([{op:"set_motion_blur",settings:{samples:Number($("shutter-samples").value),shutter_angle:Number($("shutter-angle").value)}}]);}catch(e){status(String(e));refresh();}};
+  $("shutter-samples").onchange=applyShutter;$("shutter-angle").onchange=applyShutter;
   $("mode").onchange=async()=>{modeChanging=true;stopPlayback();while(busy)await new Promise(r=>setTimeout(r,10));try{await comp.init($("mode").value);}catch(e){status(String(e));}finally{modeChanging=false;updateBackend();request();}};
   $("scrub").oninput=()=>{stopPlayback();setFrame(Number($("scrub").value));refresh();};
   $("play").onclick=async()=>{

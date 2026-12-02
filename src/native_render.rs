@@ -45,8 +45,20 @@ impl Session{
     }
     pub fn backend(&self)->&Backend{self.compositor.backend()}
     pub fn frame(&mut self,frame:u64)->Result<RgbaImage>{
-        let p=&self.project;let tick=p.fps.frame_tick(frame)?;
-        if tick>=p.duration{bail!("Frame outside project")}
+        let ticks=crate::temporal::frame_ticks(&self.project,frame)?;
+        if ticks.len()==1{return self.frame_at(ticks[0])}
+        let (w,h)=(self.project.width,self.project.height);
+        let mut accumulator=crate::temporal::Accumulator::new(w,h,ticks.len() as u8)?;
+        let mut previous:Option<(i64,RgbaImage)>=None;
+        for tick in ticks{
+            if previous.as_ref().is_none_or(|(t,_)|*t!=tick){previous=Some((tick,self.frame_at(tick)?));}
+            accumulator.add(previous.as_ref().unwrap().1.as_raw())?;
+        }
+        RgbaImage::from_raw(w,h,accumulator.finish()?).context("Invalid temporal frame")
+    }
+    pub fn frame_at(&mut self,tick:i64)->Result<RgbaImage>{
+        let p=&self.project;
+        if tick<0||tick>=p.duration{bail!("Time outside project")}
         let active=p.active_clips(tick);
         let ids:BTreeSet<_>=active.iter().map(|c|c.id.as_str()).collect();
         self.sources.retain(|id,_|ids.contains(id.as_str()));
