@@ -18,3 +18,5 @@ video-editor render-frames project.json frames-0 --start 0 --end 120 --accelerat
 video-editor render-frames project.json frames-1 --start 120 --end 240 --acceleration auto
 ```
 End is exclusive. Each new output directory contains globally numbered PNGs and a completion manifest including hash of concatenated raw RGBA frames, dimensions, frame rate, backend, range. Partial failed outputs lack a manifest; use a fresh destination for retries. CPU mode is useful for reproducible runner tests. Distributed assembly and audio muxing are not yet automated.
+
+Clips also support animated `rotation` in degrees, clockwise about the rectangle center. Rotation is sampled on the same keyframe clock and quantized into fixed-point coefficients shared by the CPU and GPU shader. Existing projects default to zero rotation. The reference FFmpeg renderer rejects rotated clips; native-media and browser rendering support them.

@@ -50,7 +50,7 @@ impl Session{
         let active=p.active_clips(tick);
         let ids:BTreeSet<_>=active.iter().map(|c|c.id.as_str()).collect();
         self.sources.retain(|id,_|ids.contains(id.as_str()));
-        let mut images:Vec<(RgbaImage,i32,i32,u32,u32,u8)>=vec![];
+        let mut images:Vec<(RgbaImage,i32,i32,u32,u32,u8,i32,i32)>=vec![];
         for c in active{
             let a=&p.assets[&c.asset];if a.kind==MediaKind::Audio{continue}
             let local=tick-c.start;
@@ -58,15 +58,15 @@ impl Session{
             let f=self.sources.get_mut(&c.id).unwrap().at(c.source_in+local,a.kind==MediaKind::Image)?;
             let img=RgbaImage::from_raw(f.width(),f.height(),f.rgba().to_vec()).context("Invalid frame buffer")?;
             let sample=crate::frame_plan::Sample::from_clip(c,tick);
-            if let Some(g)=sample.geometry(p.width,p.height,img.width(),img.height())?{images.push((img,g.x,g.y,g.width,g.height,g.opacity));}
+            if let Some(g)=sample.geometry(p.width,p.height,img.width(),img.height())?{images.push((img,g.x,g.y,g.width,g.height,g.opacity,g.cos_q,g.sin_q));}
         }
         for (cap,raster) in p.captions.iter().zip(&self.captions){
             if tick<cap.words[0].start||tick>=cap.words.last().unwrap().end{continue}
             let active=cap.words.iter().position(|w|w.start<=tick&&tick<w.end);
             let img=raster.render(active);let (w,h)=img.dimensions();
-            images.push((img,(p.width-w) as i32/2,p.height as i32-h as i32-p.height as i32/12,w,h,255));
+            images.push((img,(p.width-w) as i32/2,p.height as i32-h as i32-p.height as i32/12,w,h,255,crate::compositor::ROT_Q,0));
         }
-        let layers:Vec<_>=images.iter().map(|(image,x,y,width,height,opacity)|Layer{image,x:*x,y:*y,width:*width,height:*height,opacity:*opacity}).collect();
+        let layers:Vec<_>=images.iter().map(|(image,x,y,width,height,opacity,cos_q,sin_q)|Layer{image,x:*x,y:*y,width:*width,height:*height,opacity:*opacity,cos_q:*cos_q,sin_q:*sin_q}).collect();
         self.compositor.compose(p.width,p.height,&layers)
     }
 }

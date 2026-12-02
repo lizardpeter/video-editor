@@ -26,7 +26,7 @@ export class BrowserCompositor {
     if(!Number.isInteger(w)||!Number.isInteger(h)||w<=0||h<=0||w>16384||h>16384)throw Error("Invalid canvas");
     for(const l of layers){
       if(!Number.isInteger(l.src_width)||!Number.isInteger(l.src_height)||l.src_width<1||l.src_height<1||l.src_width>16384||l.src_height>16384||l.rgba.byteLength!==l.src_width*l.src_height*4||
-        !Number.isInteger(l.width)||!Number.isInteger(l.height)||l.width<1||l.height<1||l.width>16384||l.height>16384||!Number.isInteger(l.x)||!Number.isInteger(l.y)||Math.abs(l.x)>1000000||Math.abs(l.y)>1000000||!Number.isInteger(l.opacity)||l.opacity<0||l.opacity>255)throw Error("Invalid layer");
+        !Number.isInteger(l.width)||!Number.isInteger(l.height)||l.width<1||l.height<1||l.width>16384||l.height>16384||!Number.isInteger(l.x)||!Number.isInteger(l.y)||Math.abs(l.x)>1000000||Math.abs(l.y)>1000000||!Number.isInteger(l.opacity)||l.opacity<0||l.opacity>255||!Number.isInteger(l.cos_q??16384)||!Number.isInteger(l.sin_q??0)||Math.abs(l.cos_q??16384)>16384||Math.abs(l.sin_q??0)>16384||((l.cos_q??16384)===0&&(l.sin_q??0)===0))throw Error("Invalid layer");
     }
     if(this.device)try{return await this.gpu(w,h,layers);}catch(e){
       if(this.mode==="gpu")throw e;
@@ -52,7 +52,7 @@ export class BrowserCompositor {
       for(const l of layers){
         if(l.rgba.byteLength>d.limits.maxStorageBufferBindingSize)throw Error("GPU source storage limit");
         const src=buffer(l.rgba.byteLength,GPUBufferUsage.STORAGE,l.rgba);
-        const params=new Uint32Array([w,h,l.src_width,l.src_height,l.x,l.y,l.width,l.height,l.opacity,0,0,0]);
+        const params=new Uint32Array([w,h,l.src_width,l.src_height,l.x,l.y,l.width,l.height,l.opacity,l.cos_q??16384,l.sin_q??0,0]);
         const uniform=buffer(params.byteLength,GPUBufferUsage.UNIFORM,params);
         const bind=d.createBindGroup({layout:p.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:canvas}},{binding:1,resource:{buffer:src}},{binding:2,resource:{buffer:uniform}}]});
         const pass=enc.beginComputePass();pass.setPipeline(p);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(Math.ceil(w/16),Math.ceil(h/16));pass.end();

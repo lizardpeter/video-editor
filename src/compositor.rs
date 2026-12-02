@@ -9,10 +9,16 @@ use serde::Serialize;
 pub enum Acceleration{#[default]Auto,Gpu,Cpu}
 #[derive(Debug,Clone,Serialize)]
 pub struct Backend{pub name:String,pub adapter:Option<String>,pub fallback_reason:Option<String>}
-pub struct Layer<'a>{pub image:&'a RgbaImage,pub x:i32,pub y:i32,pub width:u32,pub height:u32,pub opacity:u8}
+pub struct Layer<'a>{pub image:&'a RgbaImage,pub x:i32,pub y:i32,pub width:u32,pub height:u32,pub opacity:u8,pub cos_q:i32,pub sin_q:i32}
+pub const ROT_Q:i32=16384;
+pub fn rotation_coefficients(degrees:f64)->(i32,i32){
+    if !degrees.is_finite(){return (ROT_Q,0)}
+    let (s,c)=degrees.rem_euclid(360.0).to_radians().sin_cos();
+    ((c*f64::from(ROT_Q)).round() as i32,(s*f64::from(ROT_Q)).round() as i32)
+}
 pub(crate) fn validate(w:u32,h:u32,layers:&[Layer<'_>])->Result<()>{
     if w==0||h==0||w>16384||h>16384{bail!("Invalid canvas")}
-    for l in layers{if l.width==0||l.height==0||l.width>16384||l.height>16384||l.image.width()==0||l.image.height()==0||l.image.width()>16384||l.image.height()>16384||l.x.abs_diff(0)>1_000_000||l.y.abs_diff(0)>1_000_000{bail!("Invalid layer geometry")}}
+    for l in layers{if l.width==0||l.height==0||l.width>16384||l.height>16384||l.image.width()==0||l.image.height()==0||l.image.width()>16384||l.image.height()>16384||l.x.abs_diff(0)>1_000_000||l.y.abs_diff(0)>1_000_000||l.cos_q.unsigned_abs()>ROT_Q as u32||l.sin_q.unsigned_abs()>ROT_Q as u32||(l.cos_q==0&&l.sin_q==0){bail!("Invalid layer geometry")}}
     Ok(())
 }
 pub fn cpu(w:u32,h:u32,layers:&[Layer<'_>])->Result<RgbaImage>{
@@ -20,13 +26,32 @@ pub fn cpu(w:u32,h:u32,layers:&[Layer<'_>])->Result<RgbaImage>{
     let mut img=RgbaImage::from_pixel(w,h,Rgba([0,0,0,255]));
     for l in layers{
         let process=|(y,row):(usize,&mut [u8])|{
-            let dy=y as i64-i64::from(l.y);
-            if dy<0||dy>=i64::from(l.height){return}
-            let sy=(dy as u32*l.image.height())/l.height;
-            let left=l.x.max(0).min(w as i32) as u32;
-            let right=(l.x+i32::try_from(l.width).unwrap()).max(0).min(w as i32) as u32;
+            let dy=y as i32-l.y;
+            let rotated=l.cos_q!=ROT_Q||l.sin_q!=0;
+            let (left,right)=if rotated{
+                let radius=(l.width+l.height) as i32;
+                let cy=2*dy+1-l.height as i32;
+                if cy.abs()>radius{return}
+                (l.x-radius,l.x+l.width as i32+radius)
+            }else{
+                if dy<0||dy>=l.height as i32{return}
+                (l.x,l.x+l.width as i32)
+            };
+            let left=left.clamp(0,w as i32) as u32;
+            let right=right.clamp(0,w as i32) as u32;
             for x in left..right{
-                let sx=((x as i32-l.x) as u32*l.image.width())/l.width;
+                let dx=x as i32-l.x;
+                let (u,v)=if rotated{
+                    // Inverse rotation around the rectangle center. Integer math matches WGSL.
+                    let cx=2*dx+1-l.width as i32;
+                    let cy=2*dy+1-l.height as i32;
+                    if cx.abs()>(l.width+l.height) as i32{continue}
+                    let u=cx*l.cos_q+cy*l.sin_q+l.width as i32*ROT_Q;
+                    let v=-cx*l.sin_q+cy*l.cos_q+l.height as i32*ROT_Q;
+                    if u<0||v<0||u>=2*l.width as i32*ROT_Q||v>=2*l.height as i32*ROT_Q{continue}
+                    ((u/(2*ROT_Q)) as u32,(v/(2*ROT_Q)) as u32)
+                }else{(dx as u32,dy as u32)};
+                let sx=u*l.image.width()/l.width;let sy=v*l.image.height()/l.height;
                 let p=l.image.get_pixel(sx,sy);let a=(u32::from(p[3])*u32::from(l.opacity)+127)/255;let d=&mut row[x as usize*4..x as usize*4+4];
                 for k in 0..3{d[k]=((u32::from(p[k])*a+u32::from(d[k])*(255-a)+127)/255) as u8;}
             }
@@ -132,7 +157,7 @@ mod gpu{
             // All passes share the GPU-resident canvas. Upload source layers, read back once.
             for l in layers{
                 let source=d.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Layer"),contents:l.image.as_raw(),usage:wgpu::BufferUsages::STORAGE});
-                let params=[w,h,l.image.width(),l.image.height(),l.x as u32,l.y as u32,l.width,l.height,u32::from(l.opacity),0,0,0];
+                let params=[w,h,l.image.width(),l.image.height(),l.x as u32,l.y as u32,l.width,l.height,u32::from(l.opacity),l.cos_q as u32,l.sin_q as u32,0];
                 let uniform=d.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Geometry"),contents:bytemuck::cast_slice(&params),usage:wgpu::BufferUsages::UNIFORM});
                 let group=d.create_bind_group(&wgpu::BindGroupDescriptor{label:None,layout:&layout,entries:&[
                     wgpu::BindGroupEntry{binding:0,resource:canvas.as_entire_binding()},
@@ -159,7 +184,7 @@ mod gpu{
         let gpu=Graphics::new(true).expect("CI Vulkan adapter");
         let a=RgbaImage::from_pixel(3,2,Rgba([255,30,10,128]));
         let b=RgbaImage::from_fn(4,3,|x,y|Rgba([x as u8*60,y as u8*80,70,190]));
-        let layers=[Layer{image:&a,x:-2,y:1,width:6,height:4,opacity:173},Layer{image:&b,x:3,y:-1,width:5,height:6,opacity:255}];
+        let layers=[Layer{image:&a,x:-2,y:1,width:6,height:4,opacity:173,cos_q:11585,sin_q:11585},Layer{image:&b,x:3,y:-1,width:5,height:6,opacity:255,cos_q:ROT_Q,sin_q:0}];
         assert_eq!(gpu.compose(19,11,&layers).unwrap(),cpu(19,11,&layers).unwrap());
     }
 }

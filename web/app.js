@@ -80,7 +80,7 @@ function refresh(){
   field("Length (s)",c.duration/T,v=>edit([{op:"trim_clip",id:c.id,source_in:c.source_in,duration:Math.round(v*T)}]));
   field("Source in (s)",c.source_in/T,v=>edit([{op:"trim_clip",id:c.id,source_in:Math.round(v*T),duration:c.duration}]));
   field("Audio gain",c.gain,v=>edit([{op:"set_gain",id:c.id,gain:v}]));
-  for(const property of ["x","y","scale_x","scale_y","opacity"]){
+  for(const property of ["x","y","scale_x","scale_y","opacity","rotation"]){
     const local=Math.max(0,Math.floor(frame*T*p.fps.den/p.fps.num)-c.start);
     field(property,c[property].keys.length?c[property].keys.at(-1).value:c[property].default,v=>edit([{op:"set_keyframe",id:c.id,property,key:{tick:local,value:v,easing:{type:"ease"}}}]));
   }

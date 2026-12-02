@@ -5,8 +5,9 @@ use image::RgbaImage;
 use serde::Deserialize;
 use crate::{Project,Rate,Edit,frame_plan,compositor::{Layer,cpu},text::CaptionRaster};
 fn js<T>(r:Result<T>)->std::result::Result<T,JsValue>{r.map_err(|e|JsValue::from_str(&format!("{e:#}")))}
+fn default_cos()->i32{crate::compositor::ROT_Q}
 #[derive(Deserialize)]
-struct Input{src_width:u32,src_height:u32,x:i32,y:i32,width:u32,height:u32,opacity:u8}
+struct Input{src_width:u32,src_height:u32,x:i32,y:i32,width:u32,height:u32,opacity:u8,#[serde(default="default_cos")]cos_q:i32,#[serde(default)]sin_q:i32}
 #[wasm_bindgen]
 pub struct BrowserProject{project:Project}
 #[wasm_bindgen]
@@ -69,7 +70,7 @@ pub fn composite_cpu(width:u32,height:u32,geometry:&str,rgba:&[u8])->std::result
             images.push(RgbaImage::from_raw(i.src_width,i.src_height,data.to_vec()).context("Invalid image")?);offset=end;
         }
         if offset!=rgba.len(){bail!("Extra layer bytes")}
-        let layers:Vec<_>=images.iter().zip(inputs.iter()).map(|(image,i)|Layer{image,x:i.x,y:i.y,width:i.width,height:i.height,opacity:i.opacity}).collect();
+        let layers:Vec<_>=images.iter().zip(inputs.iter()).map(|(image,i)|Layer{image,x:i.x,y:i.y,width:i.width,height:i.height,opacity:i.opacity,cos_q:i.cos_q,sin_q:i.sin_q}).collect();
         Ok(cpu(width,height,&layers)?.into_raw())
     })())
 }
