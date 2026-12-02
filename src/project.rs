@@ -109,7 +109,9 @@ impl Project {
     }
     fn clip_mut(&mut self,id:&str)->Result<&mut Clip>{self.clips.iter_mut().find(|c|c.id==id).ok_or_else(||anyhow!("Unknown clip {id}"))}
     pub fn active_clips(&self,tick:i64)->Vec<&Clip>{let mut v:Vec<_>=self.clips.iter().filter(|c|c.start<=tick&&c.end().is_some_and(|e|tick<e)).collect();v.sort_by_key(|c|c.track);v}
+    #[cfg(not(target_arch="wasm32"))]
     pub fn load(path:&Path)->Result<Self>{let p:Self=serde_json::from_slice(&fs::read(path)?)?;p.validate()?;Ok(p)}
+    #[cfg(not(target_arch="wasm32"))]
     pub fn save(&self,path:&Path)->Result<()>{
         self.validate()?;
         let root=project_root(path);
@@ -119,7 +121,7 @@ impl Project {
     }
 }
 pub fn project_root(path:&Path)->&Path{path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."))}
-#[cfg(not(feature="native-media"))]
+#[cfg(all(not(feature="native-media"),not(target_arch="wasm32")))]
 pub fn probe(path:&Path,kind:Option<MediaKind>)->Result<Asset>{
     let path=path.canonicalize()?;
     let out=crate::media::command("ffprobe")?.args(["-v","error","-show_format","-show_streams","-of","json"]).arg(&path).output().context("Start ffprobe")?;
@@ -142,7 +144,7 @@ mod tests {
     #[test]fn transactions(){let mut p=Project::new(1920,1080,Rate{num:30,den:1},240000);let asset=Asset{path:"x.mp4".into(),kind:MediaKind::Video,duration:240000,has_audio:false};assert!(p.apply(&[Edit::AddAsset{id:"a".into(),asset:asset.clone()},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240001,0)}]).is_err());assert!(p.assets.is_empty());p.apply(&[Edit::AddAsset{id:"a".into(),asset},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)}]).unwrap();assert_eq!(p.active_clips(239999).len(),1);assert!(p.active_clips(240000).is_empty());}
 }
 
-#[cfg(feature="native-media")]
+#[cfg(all(feature="native-media",not(target_arch="wasm32")))]
 pub fn probe(path:&Path,kind:Option<MediaKind>)->Result<Asset>{
     let path=path.canonicalize()?;
     let info=crate::native_media::probe(&path)?;

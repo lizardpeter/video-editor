@@ -1,14 +1,16 @@
 //! Identical integer RGBA8 source-over semantics on CPU and Vulkan.
 use anyhow::{bail,Result};
 use image::{Rgba,RgbaImage};
+#[cfg(not(target_arch="wasm32"))]
 use rayon::prelude::*;
 use serde::Serialize;
-#[derive(Debug,Clone,Copy,PartialEq,Eq,Default,clap::ValueEnum)]
+#[derive(Debug,Clone,Copy,PartialEq,Eq,Default)]
+#[cfg_attr(not(target_arch="wasm32"),derive(clap::ValueEnum))]
 pub enum Acceleration{#[default]Auto,Gpu,Cpu}
 #[derive(Debug,Clone,Serialize)]
 pub struct Backend{pub name:String,pub adapter:Option<String>,pub fallback_reason:Option<String>}
 pub struct Layer<'a>{pub image:&'a RgbaImage,pub x:i32,pub y:i32,pub width:u32,pub height:u32,pub opacity:u8}
-fn validate(w:u32,h:u32,layers:&[Layer<'_>])->Result<()>{
+pub(crate) fn validate(w:u32,h:u32,layers:&[Layer<'_>])->Result<()>{
     if w==0||h==0||w>16384||h>16384{bail!("Invalid canvas")}
     for l in layers{if l.width==0||l.height==0||l.width>16384||l.height>16384||l.image.width()==0||l.image.height()==0||l.image.width()>16384||l.image.height()>16384||l.x.abs_diff(0)>1_000_000||l.y.abs_diff(0)>1_000_000{bail!("Invalid layer geometry")}}
     Ok(())
@@ -17,7 +19,7 @@ pub fn cpu(w:u32,h:u32,layers:&[Layer<'_>])->Result<RgbaImage>{
     validate(w,h,layers)?;
     let mut img=RgbaImage::from_pixel(w,h,Rgba([0,0,0,255]));
     for l in layers{
-        img.as_mut().par_chunks_mut(w as usize*4).enumerate().for_each(|(y,row)|{
+        let process=|(y,row):(usize,&mut [u8])|{
             let dy=y as i64-i64::from(l.y);
             if dy<0||dy>=i64::from(l.height){return}
             let sy=(dy as u32*l.image.height())/l.height;
@@ -28,24 +30,28 @@ pub fn cpu(w:u32,h:u32,layers:&[Layer<'_>])->Result<RgbaImage>{
                 let p=l.image.get_pixel(sx,sy);let a=(u32::from(p[3])*u32::from(l.opacity)+127)/255;let d=&mut row[x as usize*4..x as usize*4+4];
                 for k in 0..3{d[k]=((u32::from(p[k])*a+u32::from(d[k])*(255-a)+127)/255) as u8;}
             }
-        });
+        };
+        #[cfg(not(target_arch="wasm32"))]
+        img.as_mut().par_chunks_mut(w as usize*4).enumerate().for_each(process);
+        #[cfg(target_arch="wasm32")]
+        img.as_mut().chunks_mut(w as usize*4).enumerate().for_each(process);
     }
     Ok(img)
 }
 pub struct Compositor{
     mode:Acceleration,backend:Backend,
-    #[cfg(feature="gpu")] gpu:Option<gpu::Vulkan>,
+    #[cfg(all(feature="gpu",not(target_arch="wasm32")))] gpu:Option<gpu::Graphics>,
 }
 impl Compositor{
     pub fn new(mode:Acceleration)->Result<Self>{
-        let mut this=Self{mode,backend:Backend{name:"cpu".into(),adapter:None,fallback_reason:None},#[cfg(feature="gpu")]gpu:None};
+        let mut this=Self{mode,backend:Backend{name:"cpu".into(),adapter:None,fallback_reason:None},#[cfg(all(feature="gpu",not(target_arch="wasm32")))]gpu:None};
         if mode==Acceleration::Cpu{return Ok(this)}
-        #[cfg(feature="gpu")]
-        match gpu::Vulkan::new(false){
-            Ok(g)=>{this.backend=Backend{name:"vulkan".into(),adapter:Some(g.adapter.clone()),fallback_reason:None};this.gpu=Some(g);return Ok(this)},
+        #[cfg(all(feature="gpu",not(target_arch="wasm32")))]
+        match gpu::Graphics::new(false){
+            Ok(g)=>{this.backend=Backend{name:g.backend.clone(),adapter:Some(g.adapter.clone()),fallback_reason:None};this.gpu=Some(g);return Ok(this)},
             Err(e)=>this.backend.fallback_reason=Some(format!("{e:#}")),
         }
-        #[cfg(not(feature="gpu"))]
+        #[cfg(any(not(feature="gpu"),target_arch="wasm32"))]
         {this.backend.fallback_reason=Some("GPU feature not built".into());}
         if mode==Acceleration::Gpu{bail!("{}",this.backend.fallback_reason.as_deref().unwrap_or("GPU unavailable"))}
         Ok(this)
@@ -53,7 +59,7 @@ impl Compositor{
     pub fn backend(&self)->&Backend{&self.backend}
     pub fn compose(&mut self,w:u32,h:u32,layers:&[Layer<'_>])->Result<RgbaImage>{
         validate(w,h,layers)?;
-        #[cfg(feature="gpu")]
+        #[cfg(all(feature="gpu",not(target_arch="wasm32")))]
         if let Some(g)=&self.gpu{
             match g.compose(w,h,layers){
                 Ok(out)=>return Ok(out),
@@ -63,19 +69,30 @@ impl Compositor{
         cpu(w,h,layers)
     }
 }
-#[cfg(feature="gpu")]
+#[cfg(all(feature="gpu",not(target_arch="wasm32")))]
 mod gpu{
     use super::*;
     use anyhow::{Context,ensure};
     use wgpu::util::DeviceExt;
     use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
-    pub struct Vulkan{device:wgpu::Device,queue:wgpu::Queue,pipeline:wgpu::ComputePipeline,pub adapter:String,lost:Arc<AtomicBool>}
-    impl Vulkan{
+    pub struct Graphics{device:wgpu::Device,queue:wgpu::Queue,pipeline:wgpu::ComputePipeline,pub adapter:String,pub backend:String,lost:Arc<AtomicBool>}
+    impl Graphics{
         pub fn new(allow_software:bool)->Result<Self>{
-            let instance=wgpu::Instance::new(&wgpu::InstanceDescriptor{backends:wgpu::Backends::VULKAN,..Default::default()});
-            let mut adapters=instance.enumerate_adapters(wgpu::Backends::VULKAN);
+            #[cfg(target_os="macos")] let backends=wgpu::Backends::METAL;
+            #[cfg(target_os="windows")] let backends=wgpu::Backends::VULKAN|wgpu::Backends::DX12;
+            #[cfg(not(any(target_os="macos",target_os="windows")))] let backends=wgpu::Backends::VULKAN;
+            let backends=if allow_software && std::env::var_os("VE_TEST_VULKAN").is_some(){wgpu::Backends::VULKAN}else{backends};
+            let instance=wgpu::Instance::new(&wgpu::InstanceDescriptor{backends,..Default::default()});
+            let mut adapters=instance.enumerate_adapters(backends);
             adapters.sort_by_key(|a|match a.get_info().device_type{wgpu::DeviceType::DiscreteGpu=>0,wgpu::DeviceType::IntegratedGpu=>1,wgpu::DeviceType::VirtualGpu=>2,wgpu::DeviceType::Other=>3,wgpu::DeviceType::Cpu=>4});
-            let adapter=adapters.into_iter().find(|a|allow_software||matches!(a.get_info().device_type,wgpu::DeviceType::DiscreteGpu|wgpu::DeviceType::IntegratedGpu|wgpu::DeviceType::VirtualGpu)).context("No hardware Vulkan adapter")?;
+            let mut last_error=String::from("No hardware graphics adapter");
+            for adapter in adapters {
+                if !allow_software && !matches!(adapter.get_info().device_type,wgpu::DeviceType::DiscreteGpu|wgpu::DeviceType::IntegratedGpu|wgpu::DeviceType::VirtualGpu){continue}
+                match Self::from_adapter(&adapter){Ok(g)=>return Ok(g),Err(e)=>last_error=format!("{e:#}")}
+            }
+            bail!("{last_error}")
+        }
+        fn from_adapter(adapter:&wgpu::Adapter)->Result<Self>{
             let limits=adapter.limits();
             let mut required=wgpu::Limits::default();
             required.max_storage_buffer_binding_size=limits.max_storage_buffer_binding_size;
@@ -86,14 +103,14 @@ mod gpu{
             device.push_error_scope(wgpu::ErrorFilter::Validation);
             let shader=device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Source over"),source:wgpu::ShaderSource::Wgsl(include_str!("composite.wgsl").into())});
             let pipeline=device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor{label:Some("Source over"),layout:None,module:&shader,entry_point:Some("main"),compilation_options:Default::default(),cache:None});
-            if let Some(e)=pollster::block_on(device.pop_error_scope()){bail!("Vulkan pipeline: {e}")}
-            Ok(Self{device,queue,pipeline,adapter:adapter.get_info().name,lost})
+            if let Some(e)=pollster::block_on(device.pop_error_scope()){bail!("GPU pipeline: {e}")}
+            Ok(Self{device,queue,pipeline,adapter:adapter.get_info().name,backend:format!("{:?}",adapter.get_info().backend).to_lowercase(),lost})
         }
         fn check_size(&self,size:u64)->Result<()>{
-            let l=self.device.limits();ensure!(size<=u64::from(l.max_storage_buffer_binding_size)&&size<=l.max_buffer_size,"Frame exceeds Vulkan storage limits");Ok(())
+            let l=self.device.limits();ensure!(size<=u64::from(l.max_storage_buffer_binding_size)&&size<=l.max_buffer_size,"Frame exceeds Graphics storage limits");Ok(())
         }
         pub fn compose(&self,w:u32,h:u32,layers:&[Layer<'_>])->Result<RgbaImage>{
-            ensure!(!self.lost.load(Ordering::Relaxed),"Vulkan device lost");
+            ensure!(!self.lost.load(Ordering::Relaxed),"Graphics device lost");
             let size=u64::from(w)*u64::from(h)*4;self.check_size(size)?;
             for l in layers{self.check_size(l.image.as_raw().len() as u64)?;}
             if layers.is_empty(){return cpu(w,h,layers)}
@@ -102,7 +119,7 @@ mod gpu{
             let result=self.dispatch(w,h,size,layers);
             let validation=pollster::block_on(self.device.pop_error_scope());
             let oom=pollster::block_on(self.device.pop_error_scope());
-            if let Some(e)=validation.or(oom){bail!("Vulkan composition: {e}")}
+            if let Some(e)=validation.or(oom){bail!("GPU composition: {e}")}
             result
         }
         fn dispatch(&self,w:u32,h:u32,size:u64,layers:&[Layer<'_>])->Result<RgbaImage>{
@@ -130,16 +147,16 @@ mod gpu{
             let slice=read.slice(..);let (tx,rx)=std::sync::mpsc::channel();
             slice.map_async(wgpu::MapMode::Read,move|r|{let _=tx.send(r);});
             let _=d.poll(wgpu::Maintain::Wait);
-            rx.recv().context("Vulkan readback callback lost")??;
+            rx.recv().context("GPU readback callback lost")??;
             let bytes=slice.get_mapped_range().to_vec();read.unmap();
-            ensure!(!self.lost.load(Ordering::Relaxed),"Vulkan device lost");
+            ensure!(!self.lost.load(Ordering::Relaxed),"Graphics device lost");
             RgbaImage::from_raw(w,h,bytes).context("Invalid readback size")
         }
     }
     #[test]
     fn vulkan_matches_cpu(){
         if std::env::var_os("VE_TEST_VULKAN").is_none(){return}
-        let gpu=Vulkan::new(true).expect("CI Vulkan adapter");
+        let gpu=Graphics::new(true).expect("CI Vulkan adapter");
         let a=RgbaImage::from_pixel(3,2,Rgba([255,30,10,128]));
         let b=RgbaImage::from_fn(4,3,|x,y|Rgba([x as u8*60,y as u8*80,70,190]));
         let layers=[Layer{image:&a,x:-2,y:1,width:6,height:4,opacity:173},Layer{image:&b,x:3,y:-1,width:5,height:6,opacity:255}];

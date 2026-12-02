@@ -1,19 +1,19 @@
 pub mod animation;
 pub mod project;
-pub mod render;
 pub use project::*;
-
-pub mod media;
-
 pub mod fonts;
-#[cfg(feature="native-media")]
-pub mod native_media;
-
 pub mod text;
-
 pub mod compositor;
-#[cfg(feature="native-media")]
+pub mod frame_plan;
+#[cfg(not(target_arch="wasm32"))]
+pub mod render;
+#[cfg(not(target_arch="wasm32"))]
+pub mod media;
+#[cfg(all(feature="native-media",not(target_arch="wasm32")))]
+pub mod native_media;
+#[cfg(all(feature="native-media",not(target_arch="wasm32")))]
 pub mod native_render;
-
-#[cfg(feature="native-media")]
+#[cfg(all(feature="native-media",not(target_arch="wasm32")))]
 pub mod encoder;
+#[cfg(all(feature="web",target_arch="wasm32"))]
+pub mod web;

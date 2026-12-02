@@ -59,3 +59,6 @@ Native-media builds now use our shared compositor for preview/export. Default Au
 Native desktop builds use persistent in-memory preview sessions with automatic scrubbing and silent playback. Keyframe seeking accelerates large timeline jumps. Audio-synchronized playback is not yet implemented.
 
 See [animation and frame-range rendering](docs/animation.md) for CSS easing, keyframe transactions and distributed PNG rendering.
+
+## Cross-platform
+Native compositor selects Vulkan on Linux, Vulkan or D3D12 on Windows, Metal on macOS. The WebAssembly build uses the shared Rust project, timeline, font and CPU compositor with a WebGPU bridge. See `docs/platforms.md` for build and capability details.

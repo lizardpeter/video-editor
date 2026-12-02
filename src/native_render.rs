@@ -57,15 +57,8 @@ impl Session{
             if !self.sources.contains_key(&c.id){self.sources.insert(c.id.clone(),Source::open(&self.root.join(&a.path),self.mode!=Acceleration::Cpu&&a.kind==MediaKind::Video)?);}
             let f=self.sources.get_mut(&c.id).unwrap().at(c.source_in+local,a.kind==MediaKind::Image)?;
             let img=RgbaImage::from_raw(f.width(),f.height(),f.rgba().to_vec()).context("Invalid frame buffer")?;
-            let scale=(p.width as f64/img.width() as f64).min(p.height as f64/img.height() as f64);
-            let sx=c.scale_x.sample(local).clamp(0.0,16.0);let sy=c.scale_y.sample(local).clamp(0.0,16.0);
-            let opacity=(c.opacity.sample(local).clamp(0.0,1.0)*255.0).round() as u8;
-            if sx==0.0||sy==0.0||opacity==0{continue}
-            let w=(img.width() as f64*scale*sx).round().clamp(1.0,16384.0) as u32;
-            let h=(img.height() as f64*scale*sy).round().clamp(1.0,16384.0) as u32;
-            let x=(p.width as i32-w as i32)/2+c.x.sample(local).round().clamp(-500_000.0,500_000.0) as i32;
-            let y=(p.height as i32-h as i32)/2+c.y.sample(local).round().clamp(-500_000.0,500_000.0) as i32;
-            images.push((img,x,y,w,h,opacity));
+            let sample=crate::frame_plan::Sample::from_clip(c,tick);
+            if let Some(g)=sample.geometry(p.width,p.height,img.width(),img.height())?{images.push((img,g.x,g.y,g.width,g.height,g.opacity));}
         }
         for (cap,raster) in p.captions.iter().zip(&self.captions){
             if tick<cap.words[0].start||tick>=cap.words.last().unwrap().end{continue}

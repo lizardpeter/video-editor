@@ -1,7 +1,9 @@
 //! Reference rasterizer with explicit font bytes and no OS font discovery.
 use anyhow::{bail,Context,Result};
 use image::{Rgba,RgbaImage};
-use crate::{Caption,fonts::Library};
+use crate::Caption;
+#[cfg(not(target_arch="wasm32"))]
+use crate::fonts::Library;
 struct Glyph{word:usize,x:i32,y:i32,w:usize,h:usize,alpha:Vec<u8>}
 pub struct CaptionRaster{glyphs:Vec<Glyph>,pub width:u32,pub height:u32,px:f32}
 fn over(dst:&mut Rgba<u8>,rgb:[u8;3],a:u8){
@@ -11,11 +13,17 @@ fn over(dst:&mut Rgba<u8>,rgb:[u8;3],a:u8){
     dst[3]=(out*255.0).round() as u8;
 }
 impl CaptionRaster {
+    #[cfg(not(target_arch="wasm32"))]
     pub fn new(cap:&Caption,lib:&Library,canvas_w:u32,canvas_h:u32)->Result<Self>{
         let id=match &cap.font_id{Some(id)=>id.clone(),None=>lib.default_id()?};
         let bytes=lib.load(&id)?;
-        let face=rustybuzz::Face::from_slice(&bytes,0).context("Invalid shaping face")?;
-        let font=fontdue::Font::from_bytes(bytes.as_slice(),fontdue::FontSettings::default()).map_err(|e|anyhow::anyhow!("Font rasterizer: {e}"))?;
+        Self::from_bytes(cap,&bytes,canvas_w,canvas_h)
+    }
+    pub fn from_bytes(cap:&Caption,bytes:&[u8],canvas_w:u32,canvas_h:u32)->Result<Self>{
+        let meta=crate::fonts::info(bytes)?;
+        if cap.font_id.as_ref().is_some_and(|id|id!=&meta.id){bail!("Font hash mismatch")}
+        let face=rustybuzz::Face::from_slice(bytes,0).context("Invalid shaping face")?;
+        let font=fontdue::Font::from_bytes(bytes,fontdue::FontSettings::default()).map_err(|e|anyhow::anyhow!("Font rasterizer: {e}"))?;
         let px=(canvas_h as f32/16.0).max(10.0);let scale=px/face.units_per_em() as f32;
         let mut glyphs=vec![];let mut x=0.0_f32;let mut y=0.0_f32;let mut width=0.0_f32;
         let max_width=canvas_w as f32*0.86;

@@ -1,6 +1,7 @@
 fn main() {
     println!("cargo:rerun-if-changed=native/media.c");
     if std::env::var_os("CARGO_FEATURE_NATIVE_MEDIA").is_none() { return; }
+    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref()==Ok("wasm32"){return;}
     let mut build=cc::Build::new();
     build.file("native/media.c");
     let names=["libavformat","libavcodec","libswscale","libswresample","libavutil"];
@@ -14,4 +15,5 @@ fn main() {
         println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/media/lib");
         println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/../media/lib");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref()==Ok("macos"){println!("cargo:rustc-link-arg=-Wl,-rpath,@loader_path/media/lib");}
 }
