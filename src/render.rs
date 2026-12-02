@@ -20,19 +20,6 @@ fn expr(c:&Curve,start:i64)->Result<String>{
     }
     Ok(format!("if(lt(t,{}),{},{result})",s(start.checked_add(c.keys[0].tick).context("Keyframe overflow")?),n(c.keys[0].value)))
 }
-fn ass_time(t:i64)->String{let cs=t/(TICKS_PER_SECOND/100);format!("{}:{:02}:{:02}.{:02}",cs/360000,cs/6000%60,cs/100%60,cs%100)}
-fn ass_text(t:&str)->String{t.replace('\\',"＼").replace('{',"｛").replace('}',"｝").replace(['\r','\n']," ")}
-fn captions(p:&Project)->String{
-    let mut out=format!("[Script Info]\nScriptType: v4.00+\nPlayResX: {}\nPlayResY: {}\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,{},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,2,30,30,{},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",p.width,p.height,(p.height/16).max(12),(p.height/12).max(12));
-    for cap in &p.captions {
-        for (i,w) in cap.words.iter().enumerate(){
-            let text=cap.words.iter().enumerate().map(|(j,v)|if i==j{format!("{{\\c&H00FFFF&}}{}{{\\c&HFFFFFF&}}",ass_text(&v.text))}else{ass_text(&v.text)}).collect::<Vec<_>>().join(" ");
-            out.push_str(&format!("Dialogue: 0,{},{},Default,,0,0,0,,{}\n",ass_time(w.start),ass_time(w.end),text));
-            if let Some(next)=cap.words.get(i+1){if w.end<next.start{let text=cap.words.iter().map(|v|ass_text(&v.text)).collect::<Vec<_>>().join(" ");out.push_str(&format!("Dialogue: 0,{},{},Default,,0,0,0,,{}\n",ass_time(w.end),ass_time(next.start),text));}}
-        }
-    }
-    out
-}
 fn execute(p:&Project,project_path:&Path,output:&Path,frame:Option<u64>)->Result<()> {
     p.validate()?;
     if output.exists(){bail!("Output already exists; choose a new path")}
@@ -64,7 +51,27 @@ fn execute(p:&Project,project_path:&Path,output:&Path,frame:Option<u64>)->Result
             audio.push(format!("[a{i}]"));
         }
     }
-    if !p.captions.is_empty(){fs::write(temp.path().join("captions.ass"),captions(p))?;filters.push(format!("[{last}]ass=captions.ass[captioned]"));last="captioned".into();}
+    if !p.captions.is_empty(){
+        let library=crate::fonts::Library::portable()?;
+        let mut index=clips.len();
+        for (ci,cap) in p.captions.iter().enumerate(){
+            let raster=crate::text::CaptionRaster::new(cap,&library,p.width,p.height)?;
+            let mut states=Vec::new();
+            for (wi,w) in cap.words.iter().enumerate(){
+                states.push((Some(wi),w.start,w.end));
+                if let Some(next)=cap.words.get(wi+1){if w.end<next.start{states.push((None,w.end,next.start));}}
+            }
+            for (si,(active,start,end)) in states.into_iter().enumerate(){
+                let name=format!("caption-{ci}-{si}.png");
+                raster.render(active).save(temp.path().join(&name))?;
+                cmd.args(["-loop","1","-framerate",&fps,"-i",&name]);
+                let label=format!("caption{index}");
+                filters.push(format!("[{index}:v]format=rgba,trim=duration={},setpts=PTS-STARTPTS+{}/TB[cv{index}]",s(end-start),s(start)));
+                filters.push(format!("[{last}][cv{index}]overlay=x=(W-w)/2:y=H-h-H/12:eof_action=pass:repeatlast=0:enable='gte(t,{})*lt(t,{})'[{label}]",s(start),s(end)));
+                last=label;index+=1;
+            }
+        }
+    }
     filters.push(format!("[{last}]format=yuv420p[outv]"));
     if frame.is_none() {
         filters.push(format!("anullsrc=r=48000:cl=stereo:d={}[silence]",s(p.duration)));

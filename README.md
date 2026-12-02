@@ -34,7 +34,7 @@ Time unit: 240,000 ticks per second. Agents can apply JSON batches with `apply p
 ]
 ```
 
-Caption timings can come from TTS or forced alignment. Reference rendering uses centisecond ASS timings and linear/hold position curves only. CSS Bézier and spring curve evaluation are available in the core.
+Caption timings can come from TTS or forced alignment. Reference rendering uses native font rasterization and frame-sampled word timings, with linear/hold position curves only. CSS Bézier and spring curve evaluation are available in the core.
 
 ## Native FFmpeg SDK and font library
 
@@ -50,3 +50,5 @@ target/release/video-editor font-list
 ```
 
 The native-media feature uses the pinned LGPL FFmpeg SDK for probing and sequential frame decoding, independent of CLI subprocesses. The temporary FFmpeg command renderer is still used for preview/export. Native hardware frames, seeking, encoding and composition are upcoming. See [font library](docs/fonts.md).
+
+Install the pinned default font pack with `bash scripts/install-font-pack.sh target/release/video-editor`. Use `font-default <id>` to set a local default. Captions can specify `font_id` to lock exact font bytes across machines.

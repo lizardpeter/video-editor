@@ -36,6 +36,15 @@ impl Library{
         if id(&b)!=font_id{bail!("Font hash mismatch: {font_id}")}
         info(&b)?;Ok(b)
     }
+    pub fn default_id(&self)->Result<String>{
+        let id=fs::read_to_string(self.root.join("default.txt")).context("No default font; import a font and run font-default")?.trim().to_owned();
+        self.load(&id)?;Ok(id)
+    }
+    pub fn set_default(&self,id:&str)->Result<()>{
+        self.load(id)?;
+        let mut tmp=tempfile::NamedTempFile::new_in(&self.root)?;
+        writeln!(tmp,"{id}")?;tmp.persist(self.root.join("default.txt")).map_err(|e|e.error)?;Ok(())
+    }
     pub fn list(&self)->Result<Vec<FontInfo>>{
         if !self.root.exists(){return Ok(vec![])}
         let mut fonts=vec![];

@@ -4,6 +4,7 @@ bin="$(pwd)/target/release/video-editor"
 ff="$(pwd)/target/release/media/ffmpeg"
 probe="$(pwd)/target/release/media/ffprobe"
 "$ff" -version | head -n 1 | grep 'ffmpeg version 9\.1'
+bash scripts/install-font-pack.sh "$bin"
 mkdir -p smoke-output
 cd smoke-output
 "$ff" -v error -n -f lavfi -i testsrc2=size=320x180:rate=30 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 2 -c:v libx264 -c:a aac input.mp4

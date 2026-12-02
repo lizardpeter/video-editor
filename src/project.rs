@@ -35,7 +35,7 @@ impl Clip {
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct Word {pub text:String,pub start:i64,pub end:i64}
 #[derive(Debug,Clone,Serialize,Deserialize)]
-pub struct Caption {pub id:String,pub words:Vec<Word>}
+pub struct Caption {pub id:String,pub words:Vec<Word>,#[serde(default,skip_serializing_if="Option::is_none")]pub font_id:Option<String>}
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct Project {
     pub version:u32,pub width:u32,pub height:u32,pub fps:Rate,pub duration:i64,
@@ -68,6 +68,7 @@ impl Project {
             if c.id.is_empty()||!ids.insert(&c.id)||c.start<0||c.source_in<0||c.duration<=0||c.end().filter(|e|*e<=self.duration).is_none()||c.source_in.checked_add(c.duration).filter(|e|a.kind==MediaKind::Image||*e<=a.duration).is_none()||!c.gain.is_finite()||c.gain<0.0||!c.x.valid()||!c.y.valid(){bail!("Invalid clip {}",c.id)}
         }
         for c in &self.captions {
+            if c.font_id.as_ref().is_some_and(|id|id.len()!=64||!id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))) {bail!("Invalid caption font ID")}
             if c.id.is_empty()||!ids.insert(&c.id)||c.words.is_empty(){bail!("Invalid caption {}",c.id)}
             let mut end=0;
             for w in &c.words {if w.text.is_empty()||w.start<end||w.end<=w.start||w.end>self.duration{bail!("Invalid word timing in {}",c.id)} end=w.end;}

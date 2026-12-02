@@ -9,6 +9,7 @@ struct Args{#[command(subcommand)] command:Commands}
 enum Commands{
     FontImport{file:PathBuf},
     FontList,
+    FontDefault{id:String},
     FontShape{id:String,text:String},
     #[cfg(feature="native-media")]
     MediaInfo{file:PathBuf},
@@ -26,6 +27,7 @@ enum Commands{
 fn main()->Result<()>{
     match Args::parse().command{
         Commands::FontImport{file}=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.import(&file)?)?),
+        Commands::FontDefault{id}=>video_editor::fonts::Library::portable()?.set_default(&id)?,
         Commands::FontList=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.list()?)?),
         Commands::FontShape{id,text}=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.shape(&id,&text)?)?),
         #[cfg(feature="native-media")]

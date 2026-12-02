@@ -7,7 +7,7 @@ default-run = "video-editor"
 [features]
 default = []
 native-media = []
-desktop = ["dep:eframe", "dep:image"]
+desktop = ["dep:eframe"]
 
 [dependencies]
 anyhow = "1"
@@ -18,9 +18,10 @@ tempfile = "3"
 sha2 = "0.10"
 ttf-parser = "0.25"
 rustybuzz = "0.20"
+fontdue = "0.9"
 
 eframe = { version = "0.31", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"], optional = true }
-image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [build-dependencies]
 cc = "1"

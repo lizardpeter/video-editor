@@ -8,3 +8,5 @@ pub mod media;
 pub mod fonts;
 #[cfg(feature="native-media")]
 pub mod native_media;
+
+pub mod text;
