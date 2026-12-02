@@ -12,6 +12,7 @@ try{
  await page.locator("#source-toggle").click();await page.locator("#timeline .clip").first().click();
  const pos=page.locator('[data-property="x"]');await pos.fill("20");await pos.press("Enter");await page.waitForFunction(()=>window.editorTest.getProject().clips[0].x.default===20);
  await page.getByRole("button",{name:"Toggle Position X keyframe",exact:true}).click();await page.waitForFunction(()=>window.editorTest.getProject().clips[0].x.keys.length===1);
+ const keyTime=page.getByRole("spinbutton",{name:"Key time in seconds",exact:true}).first();await keyTime.fill("0.125");await keyTime.press("Enter");await page.waitForFunction(()=>window.editorTest.getProject().clips[0].x.keys[0].tick===30000);
  await page.locator("#next-frame").click();await page.waitForFunction(()=>document.getElementById("scrub").value==="1");
  await page.locator("#timeline-zoom").evaluate(e=>{e.value=2;e.dispatchEvent(new Event("input",{bubbles:true}));});assert.ok(await page.locator("#timeline").evaluate(e=>e.scrollWidth>e.clientWidth));
  await page.locator("#fit-timeline").click();

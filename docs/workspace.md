@@ -11,3 +11,5 @@ The web smoke tests exercise the actual controls and capture desktop Edit, Color
 
 ## Keyframe value graph
 The browser graph samples the actual selected clip property in Rust over its entire clip duration. Drag visible key diamonds to change time and value with one atomic move_keyframe operation; numeric inputs are also available. Easing stays attached to the key, duplicate key times are rejected, and out-of-clip inherited keys remain unchanged. Native presents the same value graph and numeric key editing. The separate easing graph controls interpolation shape.
+
+The scope preview transfers only a center-sampled 320×180 (or smaller) pixel grid into WASM, preserving the Rust scope sampling positions without copying the full program canvas. The property graph caches sampled curve values until the curve changes. Ordinary constant properties do not require WASM sampling per displayed frame. Browser project JSON snapshots are cached by engine instance and transaction generation; the testing accessor returns a fresh snapshot.

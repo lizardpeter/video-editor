@@ -17,7 +17,7 @@ export function updateProperties(tick){
  if(!clipRef)return;const local=Math.max(0,Math.min(clipRef.duration,tick-clipRef.start));
  for(const c of controls){
    if(!c.input.isConnected)continue;
-   const k=c.curve.keys.find(k=>k.tick===local),value=sample_curve(c.json,local);
+   const k=c.curve.keys.find(k=>k.tick===local),value=c.curve.keys.length?sample_curve(c.json,local):c.curve.default;
    if(document.activeElement!==c.input)c.input.value=String(Number(value.toFixed(4)));
    c.key.textContent=k?"◆":"◇";c.key.classList.toggle("keyed",!!k);c.key.setAttribute("aria-pressed",String(!!k));c.key.title=k?"Remove key at playhead":"Add key at playhead";
  }

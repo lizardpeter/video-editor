@@ -33,7 +33,8 @@ function renderTimeline(p=model()){mountTimeline($("timeline"),p,selected,{
     seek:tick=>setFrame(Math.round(tick*p.fps.num/(T*p.fps.den))),zoom:Number($("timeline-zoom").value),peaks:key=>media.get(key)?.peaks,thumbnail:key=>media.get(key)?.thumb,drop:(key,tick,track)=>{try{const start=$("snap").checked?Math.floor(Math.round(tick*p.fps.num/(T*p.fps.den))*T*p.fps.den/p.fps.num):tick;insertAsset(key,0,null,Math.min(p.duration-1,start),track);}catch(e){status(String(e));}}
   });}
 
-function model(){return JSON.parse(engine.json());}
+let modelCache=null,modelEngine=null,modelVersion=-1;
+function model(){if(modelEngine!==engine||modelVersion!==projectGeneration||!modelCache){modelCache=JSON.parse(engine.json());modelEngine=engine;modelVersion=projectGeneration;}return modelCache;}
 function maxFrame(p=model()){return Math.max(0,Math.ceil(p.duration*p.fps.num/(T*p.fps.den))-1);}
 function stopPlayback(){playing=false;epoch++;audio.stop();preparing?.abort();preparing=null;$("play").textContent="Play";}
 function pushHistory(stack,json){if(json.length*2>HISTORY_LIMIT){stack.length=0;return;}stack.push(json);let size=stack.reduce((n,v)=>n+v.length*2,0);while(stack.length>64||size>HISTORY_LIMIT){size-=stack.shift().length*2;}}
@@ -325,7 +326,7 @@ async function boot(){
   $("export").onclick=startExport;
   $("cancel").onclick=()=>exporting?.abort();
   $("apply").onclick=()=>{try{edit(JSON.parse($("edits").value));status("Transaction applied");}catch(e){status(String(e));}};
-  window.editorTest={getProject:()=>model(),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()],defaultFont:()=>defaultFont,mixAudio:()=>audio.mix(engine,model(),media),presets:()=>animationPanel.catalog};
+  window.editorTest={getProject:()=>JSON.parse(engine.json()),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()],defaultFont:()=>defaultFont,mixAudio:()=>audio.mix(engine,model(),media),presets:()=>animationPanel.catalog};
   document.body.dataset.ready="true";
 }
 boot().catch(e=>status("Engine initialization failed: "+e));
