@@ -1,0 +1,70 @@
+name: CPU video generation smoke test
+on:
+  push:
+    branches: ['experiment/video-cpu-benchmark']
+    paths: ['.github/workflows/video-cpu-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wan-cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+    steps:
+      - name: Inspect runner
+        run: |
+          mkdir -p "$RUNNER_TEMP/video-results"
+          { date -u; lscpu; free -h; df -h; } | tee "$RUNNER_TEMP/video-results/runner.txt"
+      - name: Build native CPU inference engine
+        timeout-minutes: 45
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libwebp-dev ffmpeg
+          git clone --depth 1 --recursive --shallow-submodules https://github.com/leejet/stable-diffusion.cpp.git "$RUNNER_TEMP/sdcpp"
+          git -C "$RUNNER_TEMP/sdcpp" rev-parse HEAD | tee "$RUNNER_TEMP/video-results/engine-commit.txt"
+          cmake -S "$RUNNER_TEMP/sdcpp" -B "$RUNNER_TEMP/sdcpp/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSD_CUDA=OFF -DSD_VULKAN=OFF -DSD_BUILD_EXAMPLES=ON
+          cmake --build "$RUNNER_TEMP/sdcpp/build" --target sd-cli --parallel 2 2>&1 | tee "$RUNNER_TEMP/video-results/build.log"
+          find "$RUNNER_TEMP/sdcpp/build" -type f -name sd-cli -executable -print -quit > "$RUNNER_TEMP/sd-cli-path"
+          test -s "$RUNNER_TEMP/sd-cli-path"
+          "$(cat "$RUNNER_TEMP/sd-cli-path")" --help > "$RUNNER_TEMP/video-results/cli-help.txt" 2>&1 || true
+      - name: Download Apache-licensed Wan baseline
+        timeout-minutes: 45
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/models"
+          cd "$RUNNER_TEMP/models"
+          curl -fL --retry 4 --retry-delay 5 -o model.gguf https://huggingface.co/off-grid-ai/Wan2.1-T2V-1.3B-GGUF/resolve/main/Wan2.1-T2V-1.3B-calibrated-Q4_K_S.gguf
+          curl -fL --retry 4 --retry-delay 5 -o text.gguf https://huggingface.co/off-grid-ai/Video-Companions-GGUF/resolve/main/umt5-xxl-encoder-Q4_K_M.gguf
+          curl -fL --retry 4 --retry-delay 5 -o vae.safetensors https://huggingface.co/off-grid-ai/Video-Companions-GGUF/resolve/main/wan_2.1_vae.safetensors
+          sha256sum * | tee "$RUNNER_TEMP/video-results/model-sha256.txt"
+          ls -lh
+          df -h
+      - name: Generate 17 frames on CPU
+        timeout-minutes: 220
+        run: |
+          set -euxo pipefail
+          R="$RUNNER_TEMP/video-results"
+          M="$RUNNER_TEMP/models"
+          CLI="$(cat "$RUNNER_TEMP/sd-cli-path")"
+          export CUDA_VISIBLE_DEVICES=""
+          vmstat 15 > "$R/vmstat.txt" &
+          MON=$!
+          trap 'kill "$MON" 2>/dev/null || true' EXIT
+          /usr/bin/time -v -o "$R/time.txt" timeout --signal=TERM --kill-after=30s 205m "$CLI" \
+            -M vid_gen --diffusion-model "$M/model.gguf" --t5xxl "$M/text.gguf" --vae "$M/vae.safetensors" \
+            -p "High quality 3D animated film, a cheerful anthropomorphic strawberry with expressive eyes waves in a warm sunlit wooden kitchen, smooth motion, fixed camera" \
+            -W 256 -H 256 --video-frames 17 --fps 16 --steps 4 --cfg-scale 1.0 --sampling-method euler --seed 42 --rng cpu --threads 4 --diffusion-fa --vae-tiling -v -o "$R/sample.avi" 2>&1 | tee "$R/inference.log"
+          ffmpeg -hide_banner -y -i "$R/sample.avi" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$R/sample.mp4" 2>&1 | tee "$R/encode.log"
+          ffprobe -v error -show_format -show_streams -of json "$R/sample.mp4" > "$R/video.json"
+      - name: Upload video and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wan-cpu-smoke-results
+          path: ${{ runner.temp }}/video-results/
+          if-no-files-found: warn
+          retention-days: 7
