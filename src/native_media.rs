@@ -12,6 +12,7 @@ extern "C" {
     fn ve_media_probe(path:*const c_char,out:*mut Info)->c_int;
     fn ve_decoder_open(path:*const c_char,hardware:*const c_char,out:*mut *mut c_void)->c_int;
     fn ve_decoder_close(decoder:*mut c_void);
+    fn ve_decoder_seek(decoder:*mut c_void,us:i64)->c_int;
     fn ve_decoder_next(decoder:*mut c_void,out:*mut Frame)->c_int;
     fn ve_frame_free(frame:*mut Frame);
 }
@@ -30,6 +31,7 @@ impl Handle{
         checked(unsafe{ve_decoder_open(p.as_ptr(),hw.as_ref().map_or(std::ptr::null(),|h|h.as_ptr()),&mut d)})?;
         Ok(Self(NonNull::new(d).context("Decoder returned null")?))
     }
+    fn seek(&mut self,us:i64)->Result<()>{checked(unsafe{ve_decoder_seek(self.0.as_ptr(),us)})?;Ok(())}
     fn next(&mut self)->Result<Option<DecodedFrame>>{
         let mut f=Frame{data:std::ptr::null_mut(),width:0,height:0,stride:0,pts_us:i64::MIN};
         let r=checked(unsafe{ve_decoder_next(self.0.as_ptr(),&mut f)})?;
@@ -38,7 +40,7 @@ impl Handle{
     }
 }
 impl Drop for Handle{fn drop(&mut self){unsafe{ve_decoder_close(self.0.as_ptr())}}}
-pub struct Decoder{handle:Handle,path:PathBuf,hardware:Option<&'static str>,frames:u64,last_pts:Option<i64>}
+pub struct Decoder{handle:Handle,path:PathBuf,hardware:Option<&'static str>,frames:u64,last_pts:Option<i64>,anchor:Option<i64>}
 impl Decoder{
     pub fn open(path:&Path)->Result<Self>{Self::open_with(path,true)}
     pub fn open_with(path:&Path,allow_hw:bool)->Result<Self>{
@@ -51,7 +53,7 @@ impl Decoder{
         if allow_hw{
             for name in candidates{
                 if let Ok(handle)=Handle::open(&path,Some(name)){
-                    let mut d=Self{handle,path:path.clone(),hardware:Some(name),frames:0,last_pts:None};
+                    let mut d=Self{handle,path:path.clone(),hardware:Some(name),frames:0,last_pts:None,anchor:None};
                     // Probe a real decoded frame; codec-open success is not enough.
                     if d.handle.next().is_ok_and(|v|v.is_some()){
                         // Open a fresh decoder to preserve the first frame and normal stream order.
@@ -63,8 +65,16 @@ impl Decoder{
                 }
             }
         }
-        Ok(Self{handle:Handle::open(&path,None)?,path,hardware:None,frames:0,last_pts:None})
+        Ok(Self{handle:Handle::open(&path,None)?,path,hardware:None,frames:0,last_pts:None,anchor:None})
     }
+    /// Seek to a preceding keyframe. On unsupported seek, reopen at stream start.
+    pub fn seek(&mut self,us:i64)->Result<()> {
+        if us<0{bail!("Negative seek")}
+        if self.handle.seek(us).is_ok(){self.anchor=Some(us);}
+        else {self.handle=Handle::open(&self.path,None)?;self.hardware=None;self.anchor=None;}
+        self.frames=0;self.last_pts=None;Ok(())
+    }
+    pub fn rewind(&mut self)->Result<()> {self.handle=Handle::open(&self.path,self.hardware).or_else(|_|{self.hardware=None;Handle::open(&self.path,None)})?;self.frames=0;self.last_pts=None;self.anchor=None;Ok(())}
     pub fn backend(&self)->&str{self.hardware.unwrap_or("cpu")}
     pub fn next_frame(&mut self)->Result<Option<DecodedFrame>>{
         let result=self.handle.next();
@@ -73,6 +83,7 @@ impl Decoder{
             Err(err) if self.hardware.is_some()=>{
                 eprintln!("Hardware decoder {} failed: {err:#}; restarting with CPU",self.backend());
                 let mut cpu=Handle::open(&self.path,None)?;
+                if let Some(anchor)=self.anchor{cpu.seek(anchor)?;}
                 let mut last=None;
                 for _ in 0..self.frames{last=cpu.next()?.context("CPU fallback shorter than hardware stream")?.pts_us();}
                 if self.frames>0&&last!=self.last_pts{bail!("CPU fallback timestamp mismatch; refusing to change frame order")}

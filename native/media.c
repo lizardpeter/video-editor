@@ -114,6 +114,18 @@ int ve_decoder_open(const char *path,const char *hardware,VEDecoder **out){
 fail:
     ve_decoder_close(d);return r;
 }
+int ve_decoder_seek(VEDecoder *d,int64_t us){
+    if(us<0)return AVERROR(EINVAL);
+    AVStream *s=d->fmt->streams[d->stream];
+    int64_t ts=av_rescale_q(us,AV_TIME_BASE_Q,s->time_base);
+    if(s->start_time!=AV_NOPTS_VALUE)ts=av_sat_add64(ts,s->start_time);
+    int r=av_seek_frame(d->fmt,d->stream,ts,AVSEEK_FLAG_BACKWARD);
+    if(r<0)return r;
+    avcodec_flush_buffers(d->codec);
+    av_packet_unref(d->packet);av_frame_unref(d->frame);av_frame_unref(d->software);
+    d->draining=0;
+    return 0;
+}
 void ve_frame_free(VEFrame *f){av_freep(&f->data);}
 int ve_decoder_next(VEDecoder *d,VEFrame *out){
     *out=(VEFrame){0};

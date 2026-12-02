@@ -4,13 +4,21 @@ use anyhow::{bail,Context,Result};
 use std::{collections::{BTreeMap,BTreeSet},path::{Path,PathBuf},io::{Write,BufWriter},process::Stdio};
 use image::RgbaImage;
 use crate::{Project,MediaKind,project_root,TICKS_PER_SECOND,seconds,native_media::{Decoder,DecodedFrame},compositor::{Acceleration,Compositor,Layer,Backend},text::CaptionRaster};
-struct Source{decoder:Decoder,current:Option<DecodedFrame>,next:Option<DecodedFrame>,eof:bool}
+struct Source{decoder:Decoder,current:Option<DecodedFrame>,next:Option<DecodedFrame>,eof:bool,last_request:Option<i64>}
 impl Source{
-    fn open(path:&Path,allow_hw:bool)->Result<Self>{Ok(Self{decoder:Decoder::open_with(path,allow_hw)?,current:None,next:None,eof:false})}
+    fn open(path:&Path,allow_hw:bool)->Result<Self>{Ok(Self{decoder:Decoder::open_with(path,allow_hw)?,current:None,next:None,eof:false,last_request:None})}
     fn at(&mut self,t:i64,still:bool)->Result<&DecodedFrame>{
-        if self.current.is_none(){self.current=self.decoder.next_frame()?;}
-        if still{return self.current.as_ref().context("Empty image")}
         let us=i64::try_from((i128::from(t)*1_000_000+i128::from(TICKS_PER_SECOND)-1)/i128::from(TICKS_PER_SECOND))?;
+        let should_seek=!still&&match self.last_request{Some(last)=>us<last||us-last>2_000_000,None=>us>2_000_000};
+        if should_seek{
+            self.decoder.seek(us)?;self.current=None;self.next=None;self.eof=false;
+        }
+        if self.current.is_none(){self.current=self.decoder.next_frame()?;}
+        if should_seek&&self.current.as_ref().and_then(|f|f.pts_us()).is_none_or(|pts|pts>us){
+            self.decoder.rewind()?;self.current=self.decoder.next_frame()?;self.next=None;self.eof=false;
+        }
+        self.last_request=Some(us);
+        if still{return self.current.as_ref().context("Empty image")}
         if self.current.as_ref().context("Empty video")?.pts_us().is_none(){bail!("Video frame missing PTS")}
         loop{
             if self.next.is_none()&&!self.eof{self.next=self.decoder.next_frame()?;self.eof=self.next.is_none();}
@@ -21,11 +29,11 @@ impl Source{
         self.current.as_ref().context("Empty video")
     }
 }
-pub struct Session<'a>{
-    project:&'a Project,root:PathBuf,compositor:Compositor,mode:Acceleration,sources:BTreeMap<String,Source>,
-    captions:Vec<CaptionRaster>,last:Option<i64>,
+pub struct Session{
+    project:Project,root:PathBuf,compositor:Compositor,mode:Acceleration,sources:BTreeMap<String,Source>,
+    captions:Vec<CaptionRaster>,
 }
-impl<'a> Session<'a>{
+impl Session{
     pub fn new(project:&'a Project,path:&Path,mode:Acceleration)->Result<Self>{
         project.validate()?;
         let mut captions=vec![];
@@ -33,14 +41,12 @@ impl<'a> Session<'a>{
             let library=crate::fonts::Library::portable()?;
             for c in &project.captions{captions.push(CaptionRaster::new(c,&library,project.width,project.height)?);}
         }
-        Ok(Self{project,root:project_root(path).canonicalize()?,compositor:Compositor::new(mode)?,mode,sources:BTreeMap::new(),captions,last:None})
+        Ok(Self{project:project.clone(),root:project_root(path).canonicalize()?,compositor:Compositor::new(mode)?,mode,sources:BTreeMap::new(),captions})
     }
     pub fn backend(&self)->&Backend{self.compositor.backend()}
     pub fn frame(&mut self,frame:u64)->Result<RgbaImage>{
-        let p=self.project;let tick=p.fps.frame_tick(frame)?;
+        let p=&self.project;let tick=p.fps.frame_tick(frame)?;
         if tick>=p.duration{bail!("Frame outside project")}
-        if self.last.is_some_and(|t|tick<t){self.sources.clear();}
-        self.last=Some(tick);
         let active=p.active_clips(tick);
         let ids:BTreeSet<_>=active.iter().map(|c|c.id.as_str()).collect();
         self.sources.retain(|id,_|ids.contains(id.as_str()));
@@ -68,7 +74,7 @@ impl<'a> Session<'a>{
         self.compositor.compose(p.width,p.height,&layers)
     }
 }
-fn report(session:&Session<'_>){eprintln!("{}",serde_json::to_string(session.backend()).unwrap_or_default());}
+fn report(session:&Session){eprintln!("{}",serde_json::to_string(session.backend()).unwrap_or_default());}
 pub fn preview(p:&Project,path:&Path,out:&Path,frame:u64,mode:Acceleration)->Result<()>{
     if out.exists(){bail!("Output already exists")}
     let mut session=Session::new(p,path,mode)?;
