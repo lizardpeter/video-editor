@@ -7,7 +7,11 @@ trap 'rm -rf "$work"' EXIT
 curl --fail --location --retry 3 "https://ffmpeg.org/releases/ffmpeg-$version.tar.xz" -o "$work/ffmpeg.tar.xz"
 tar -xf "$work/ffmpeg.tar.xz" -C "$work"
 cd "$work/ffmpeg-$version"
-./configure --prefix="$prefix" --disable-programs --disable-doc --disable-debug --disable-network --disable-autodetect --disable-avdevice --disable-avfilter --disable-static --enable-shared
+hw=()
+# Optional platform SDKs; never require a GPU to build or run.
+if pkg-config --exists libva libva-drm; then hw+=(--enable-vaapi); fi
+if pkg-config --exists ffnvcodec; then hw+=(--enable-ffnvcodec --enable-cuda --enable-cuvid --enable-nvdec); fi
+./configure "${hw[@]}" --prefix="$prefix" --disable-programs --disable-doc --disable-debug --disable-network --disable-autodetect --disable-avdevice --disable-avfilter --disable-static --enable-shared
 make -j "$(getconf _NPROCESSORS_ONLN)"
 make install
 cp COPYING.LGPLv2.1 COPYING.LGPLv3 "$prefix/"

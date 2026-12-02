@@ -6,7 +6,7 @@ use image::RgbaImage;
 use crate::{Project,MediaKind,project_root,TICKS_PER_SECOND,seconds,native_media::{Decoder,DecodedFrame},compositor::{Acceleration,Compositor,Layer,Backend},text::CaptionRaster};
 struct Source{decoder:Decoder,current:Option<DecodedFrame>,next:Option<DecodedFrame>,eof:bool}
 impl Source{
-    fn open(path:&Path)->Result<Self>{Ok(Self{decoder:Decoder::open(path)?,current:None,next:None,eof:false})}
+    fn open(path:&Path,allow_hw:bool)->Result<Self>{Ok(Self{decoder:Decoder::open_with(path,allow_hw)?,current:None,next:None,eof:false})}
     fn at(&mut self,t:i64,still:bool)->Result<&DecodedFrame>{
         if self.current.is_none(){self.current=self.decoder.next_frame()?;}
         if still{return self.current.as_ref().context("Empty image")}
@@ -22,7 +22,7 @@ impl Source{
     }
 }
 pub struct Session<'a>{
-    project:&'a Project,root:PathBuf,compositor:Compositor,sources:BTreeMap<String,Source>,
+    project:&'a Project,root:PathBuf,compositor:Compositor,mode:Acceleration,sources:BTreeMap<String,Source>,
     captions:Vec<CaptionRaster>,last:Option<i64>,
 }
 impl<'a> Session<'a>{
@@ -33,7 +33,7 @@ impl<'a> Session<'a>{
             let library=crate::fonts::Library::portable()?;
             for c in &project.captions{captions.push(CaptionRaster::new(c,&library,project.width,project.height)?);}
         }
-        Ok(Self{project,root:project_root(path).canonicalize()?,compositor:Compositor::new(mode)?,sources:BTreeMap::new(),captions,last:None})
+        Ok(Self{project,root:project_root(path).canonicalize()?,compositor:Compositor::new(mode)?,mode,sources:BTreeMap::new(),captions,last:None})
     }
     pub fn backend(&self)->&Backend{self.compositor.backend()}
     pub fn frame(&mut self,frame:u64)->Result<RgbaImage>{
@@ -48,7 +48,7 @@ impl<'a> Session<'a>{
         for c in active{
             let a=&p.assets[&c.asset];if a.kind==MediaKind::Audio{continue}
             let local=tick-c.start;
-            if !self.sources.contains_key(&c.id){self.sources.insert(c.id.clone(),Source::open(&self.root.join(&a.path))?);}
+            if !self.sources.contains_key(&c.id){self.sources.insert(c.id.clone(),Source::open(&self.root.join(&a.path),self.mode!=Acceleration::Cpu&&a.kind==MediaKind::Video)?);}
             let f=self.sources.get_mut(&c.id).unwrap().at(c.source_in+local,a.kind==MediaKind::Image)?;
             let img=RgbaImage::from_raw(f.width(),f.height(),f.rgba().to_vec()).context("Invalid frame buffer")?;
             let scale=(p.width as f64/img.width() as f64).min(p.height as f64/img.height() as f64);

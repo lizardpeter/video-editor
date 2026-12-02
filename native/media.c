@@ -10,6 +10,7 @@
 #include <libavutil/error.h>
 #include <libavutil/dict.h>
 #include <libavutil/common.h>
+#include <libavutil/hwcontext.h>
 #include <libswscale/swscale.h>
 
 typedef struct {
@@ -26,6 +27,8 @@ typedef struct {
     AVCodecContext *codec;
     AVPacket *packet;
     AVFrame *frame;
+    AVFrame *software;
+    enum AVPixelFormat hw_format;
     struct SwsContext *sws;
     int stream, draining;
 } VEDecoder;
@@ -63,12 +66,18 @@ void ve_decoder_close(VEDecoder *d){
     if(!d)return;
     sws_freeContext(d->sws);
     av_frame_free(&d->frame);
+    av_frame_free(&d->software);
     av_packet_free(&d->packet);
     avcodec_free_context(&d->codec);
     avformat_close_input(&d->fmt);
     av_free(d);
 }
-int ve_decoder_open(const char *path,VEDecoder **out){
+static enum AVPixelFormat select_hw_format(AVCodecContext *ctx,const enum AVPixelFormat *formats){
+    VEDecoder *d=ctx->opaque;
+    for(const enum AVPixelFormat *p=formats;*p!=AV_PIX_FMT_NONE;p++)if(*p==d->hw_format)return *p;
+    return AV_PIX_FMT_NONE;
+}
+int ve_decoder_open(const char *path,const char *hardware,VEDecoder **out){
     VEDecoder *d=av_mallocz(sizeof(*d));
     if(!d)return AVERROR(ENOMEM);
     *out=NULL;
@@ -79,10 +88,26 @@ int ve_decoder_open(const char *path,VEDecoder **out){
     if(r<0)goto fail;
     d->stream=r;
     d->codec=avcodec_alloc_context3(codec);
-    d->packet=av_packet_alloc(); d->frame=av_frame_alloc();
-    if(!d->codec||!d->packet||!d->frame){r=AVERROR(ENOMEM);goto fail;}
+    d->packet=av_packet_alloc(); d->frame=av_frame_alloc(); d->software=av_frame_alloc();
+    if(!d->codec||!d->packet||!d->frame||!d->software){r=AVERROR(ENOMEM);goto fail;}
     r=avcodec_parameters_to_context(d->codec,d->fmt->streams[d->stream]->codecpar);
     if(r<0)goto fail;
+    d->hw_format=AV_PIX_FMT_NONE;
+    if(hardware){
+        enum AVHWDeviceType type=av_hwdevice_find_type_by_name(hardware);
+        if(type==AV_HWDEVICE_TYPE_NONE){r=AVERROR(ENOSYS);goto fail;}
+        for(int i=0;;i++){
+            const AVCodecHWConfig *config=avcodec_get_hw_config(codec,i);
+            if(!config)break;
+            if((config->methods&AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX)&&config->device_type==type){
+                d->hw_format=config->pix_fmt;break;
+            }
+        }
+        if(d->hw_format==AV_PIX_FMT_NONE){r=AVERROR(ENOSYS);goto fail;}
+        r=av_hwdevice_ctx_create(&d->codec->hw_device_ctx,type,NULL,NULL,0);
+        if(r<0)goto fail;
+        d->codec->opaque=d;d->codec->get_format=select_hw_format;
+    }
     r=avcodec_open2(d->codec,codec,NULL);
     if(r<0)goto fail;
     *out=d;return 0;
@@ -97,6 +122,15 @@ int ve_decoder_next(VEDecoder *d,VEFrame *out){
         if(r==AVERROR_EOF)return 0;
         if(r>=0){
             AVFrame *f=d->frame;
+            if(d->hw_format!=AV_PIX_FMT_NONE){
+                if(f->format!=d->hw_format)return AVERROR(EINVAL);
+                av_frame_unref(d->software);
+                r=av_hwframe_transfer_data(d->software,f,0);
+                if(r<0)return r;
+                r=av_frame_copy_props(d->software,f);
+                if(r<0)return r;
+                f=d->software;
+            }
             int w=f->width,h=f->height;
             if(w<=0||h<=0||w>16384||h>16384)return AVERROR(EINVAL);
             int stride=w*4;
@@ -112,7 +146,7 @@ int ve_decoder_next(VEDecoder *d,VEFrame *out){
             if(ts!=AV_NOPTS_VALUE && s->start_time!=AV_NOPTS_VALUE)ts=av_sat_sub64(ts,s->start_time);
             out->pts_us=ts==AV_NOPTS_VALUE?INT64_MIN:av_rescale_q(ts,s->time_base,AV_TIME_BASE_Q);
             out->data=data;out->width=w;out->height=h;out->stride=stride;
-            av_frame_unref(f);return 1;
+            av_frame_unref(d->frame);av_frame_unref(d->software);return 1;
         }
         if(r!=AVERROR(EAGAIN))return r;
         if(d->draining)return AVERROR(EINVAL);

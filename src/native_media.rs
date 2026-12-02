@@ -1,6 +1,6 @@
 //! Direct libav access with RAII handles and owned decoded frames.
 use anyhow::{bail,Context,Result};
-use std::{ffi::{CStr,CString,c_char,c_int,c_void},path::Path,ptr::NonNull};
+use std::{ffi::{CStr,CString,c_char,c_int,c_void},path::{Path,PathBuf},ptr::NonNull};
 use serde::Serialize;
 #[repr(C)] #[derive(Default)]
 struct Info {duration_us:i64,video:c_int,audio:c_int,width:c_int,height:c_int}
@@ -10,7 +10,7 @@ extern "C" {
     fn ve_media_version()->*const c_char;
     fn ve_media_error(code:c_int,buf:*mut c_char,size:usize);
     fn ve_media_probe(path:*const c_char,out:*mut Info)->c_int;
-    fn ve_decoder_open(path:*const c_char,out:*mut *mut c_void)->c_int;
+    fn ve_decoder_open(path:*const c_char,hardware:*const c_char,out:*mut *mut c_void)->c_int;
     fn ve_decoder_close(decoder:*mut c_void);
     fn ve_decoder_next(decoder:*mut c_void,out:*mut Frame)->c_int;
     fn ve_frame_free(frame:*mut Frame);
@@ -22,17 +22,68 @@ fn local(path:&Path)->Result<CString>{let p=path.canonicalize()?;if !p.is_file()
 #[derive(Debug,Serialize)]
 pub struct MediaInfo {pub duration_us:Option<i64>,pub video:bool,pub audio:bool,pub width:i32,pub height:i32}
 pub fn probe(path:&Path)->Result<MediaInfo>{verify()?;let p=local(path)?;let mut out=Info::default();checked(unsafe{ve_media_probe(p.as_ptr(),&mut out)})?;Ok(MediaInfo{duration_us:(out.duration_us>0).then_some(out.duration_us),video:out.video!=0,audio:out.audio!=0,width:out.width,height:out.height})}
-pub struct Decoder(NonNull<c_void>);
-impl Decoder {
-    pub fn open(path:&Path)->Result<Self>{verify()?;let p=local(path)?;let mut d=std::ptr::null_mut();checked(unsafe{ve_decoder_open(p.as_ptr(),&mut d)})?;Ok(Self(NonNull::new(d).context("Decoder returned null")?))}
-    pub fn next_frame(&mut self)->Result<Option<DecodedFrame>>{
+struct Handle(NonNull<c_void>);
+impl Handle{
+    fn open(path:&Path,hardware:Option<&str>)->Result<Self>{
+        let p=local(path)?;let hw=hardware.map(CString::new).transpose()?;
+        let mut d=std::ptr::null_mut();
+        checked(unsafe{ve_decoder_open(p.as_ptr(),hw.as_ref().map_or(std::ptr::null(),|h|h.as_ptr()),&mut d)})?;
+        Ok(Self(NonNull::new(d).context("Decoder returned null")?))
+    }
+    fn next(&mut self)->Result<Option<DecodedFrame>>{
         let mut f=Frame{data:std::ptr::null_mut(),width:0,height:0,stride:0,pts_us:i64::MIN};
         let r=checked(unsafe{ve_decoder_next(self.0.as_ptr(),&mut f)})?;
         if r==0{return Ok(None)}
         Ok(Some(DecodedFrame(f)))
     }
 }
-impl Drop for Decoder{fn drop(&mut self){unsafe{ve_decoder_close(self.0.as_ptr())}}}
+impl Drop for Handle{fn drop(&mut self){unsafe{ve_decoder_close(self.0.as_ptr())}}}
+pub struct Decoder{handle:Handle,path:PathBuf,hardware:Option<&'static str>,frames:u64,last_pts:Option<i64>}
+impl Decoder{
+    pub fn open(path:&Path)->Result<Self>{Self::open_with(path,true)}
+    pub fn open_with(path:&Path,allow_hw:bool)->Result<Self>{
+        verify()?;
+        let path=path.canonicalize()?;
+        #[cfg(target_os="windows")]let candidates=["d3d11va","cuda","d3d12va","vulkan","dxva2"];
+        #[cfg(target_os="linux")]let candidates=["cuda","vaapi","qsv","vulkan"];
+        #[cfg(target_os="macos")]let candidates=["videotoolbox","vulkan"];
+        #[cfg(not(any(target_os="windows",target_os="linux",target_os="macos")))]let candidates=["vulkan"];
+        if allow_hw{
+            for name in candidates{
+                if let Ok(handle)=Handle::open(&path,Some(name)){
+                    let mut d=Self{handle,path:path.clone(),hardware:Some(name),frames:0,last_pts:None};
+                    // Probe a real decoded frame; codec-open success is not enough.
+                    if d.handle.next().is_ok_and(|v|v.is_some()){
+                        // Open a fresh decoder to preserve the first frame and normal stream order.
+                        if let Ok(handle)=Handle::open(&path,Some(name)){
+                            d.handle=handle;
+                            return Ok(d);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Self{handle:Handle::open(&path,None)?,path,hardware:None,frames:0,last_pts:None})
+    }
+    pub fn backend(&self)->&str{self.hardware.unwrap_or("cpu")}
+    pub fn next_frame(&mut self)->Result<Option<DecodedFrame>>{
+        let result=self.handle.next();
+        let frame=match result{
+            Ok(f)=>f,
+            Err(err) if self.hardware.is_some()=>{
+                eprintln!("Hardware decoder {} failed: {err:#}; restarting with CPU",self.backend());
+                let mut cpu=Handle::open(&self.path,None)?;
+                let mut last=None;
+                for _ in 0..self.frames{last=cpu.next()?.context("CPU fallback shorter than hardware stream")?.pts_us();}
+                if self.frames>0&&last!=self.last_pts{bail!("CPU fallback timestamp mismatch; refusing to change frame order")}
+                self.handle=cpu;self.hardware=None;self.handle.next()?
+            }
+            Err(e)=>return Err(e),
+        };
+        if let Some(f)=&frame{self.frames+=1;self.last_pts=f.pts_us();}
+        Ok(frame)
+    }
+}
 pub struct DecodedFrame(Frame);
 impl DecodedFrame{
     pub fn width(&self)->u32{self.0.width as u32}
