@@ -8,8 +8,9 @@ import {mountGenerator} from "./generator-panel.js";
 import {mountTimeline,updateTimelinePlayhead} from "./timeline.js";
 import {mountWorkspace} from "./workspace.js";
 import {mountProperties,updateProperties,section} from "./property-panel.js";
+import {SourceViewer,thumbnail} from "./source-viewer.js";
 const generatedCache=new Map();
-let animationPanel=null;
+let animationPanel=null,sourceViewer=null,importing=false;
 const audio=new BrowserAudio();let audioMix=null,audioVersion=-1,preparing=null;
 const $=id=>document.getElementById(id), T=240000, media=new Map(),fonts=new Map(),bundledIds=new Set();
 let exporting=null,displayedFrame=null;
@@ -22,11 +23,12 @@ function updateTransport(p=model()){updateProperties(Math.floor(frame*T*p.fps.de
 function splitSelected(){const p=model(),c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);if(!c||tick<=c.start||tick>=c.start+c.duration)return;const newId=id("clip");edit([{op:"split_clip",id:c.id,new_id:newId,tick}]);selected=newId;refresh();}
 function deleteSelected(){if(!selected)return;const id=selected;selected=null;edit([{op:"remove_clip",id}]);}
 function seekFrame(f){stopPlayback();setFrame(f);updateTransport();}
+function insertAsset(key,source=0,length=null,tick=null,track=null){const p=model(),a=p.assets[key];if(!a)throw Error("Unknown media");const start=tick??Math.floor(frame*T*p.fps.den/p.fps.num);const duration=Math.min(length??a.duration-source,p.duration-start);if(duration<=0)throw Error("No room to insert media at the playhead");const clip={id:id("clip"),asset:key,start,source_in:source,duration,track:track??(Math.max(-1,...p.clips.map(c=>c.track))+1)};edit([{op:"add_clip",clip}]);selected=clip.id;refresh();}
 function renderTimeline(p=model()){mountTimeline($("timeline"),p,selected,{
     preview:(id,kind,desired,track,threshold,playhead,snap)=>JSON.parse(engine.timeline_drag(id,kind,desired,track,threshold,playhead,snap)),
     commit:(op,id)=>{try{selected=id;edit([op]);}catch(e){status(String(e));refresh();}},
     select:id=>{selected=id;document.querySelector("[data-tab=inspect]")?.click();refresh();},stop:stopPlayback,playhead:()=>Math.floor(frame*T*p.fps.den/p.fps.num),snap:()=>$("snap").checked,
-    seek:tick=>setFrame(Math.round(tick*p.fps.num/(T*p.fps.den))),zoom:Number($("timeline-zoom").value)
+    seek:tick=>setFrame(Math.round(tick*p.fps.num/(T*p.fps.den))),zoom:Number($("timeline-zoom").value),drop:(key,tick,track)=>{try{const start=$("snap").checked?Math.floor(Math.round(tick*p.fps.num/(T*p.fps.den))*T*p.fps.den/p.fps.num):tick;insertAsset(key,0,null,Math.min(p.duration-1,start),track);}catch(e){status(String(e));}}
   });}
 
 function model(){return JSON.parse(engine.json());}
@@ -83,10 +85,14 @@ function refresh(){
   if(selected&&!p.clips.some(c=>c.id===selected))selected=null;
   $("shutter-samples").value=p.motion_blur.samples;$("shutter-angle").value=p.motion_blur.shutter_angle;
   updateTransport(p);$("asset-count").textContent=Object.keys(p.assets).length+" assets";
-  $("assets").replaceChildren();
+  $("assets").replaceChildren();sourceViewer?.render();
   for(const key of generatedCache.keys()){if(!p.assets[key]?.generator)generatedCache.delete(key);}
   for(const [key,a] of Object.entries(p.assets)){
     const d=document.createElement("div");d.className="asset";d.dataset.search=(a.path+" "+a.kind).toLowerCase();d.hidden=!d.dataset.search.includes($("asset-search").value.toLowerCase());d.textContent=a.path+" · "+(a.generator?"generated":media.has(key)?"linked":"not linked");
+    d.dataset.assetId=key;d.draggable=true;d.ondragstart=e=>{e.dataTransfer.setData("application/x-video-editor-asset",key);e.dataTransfer.effectAllowed="copy";};
+    const preview=document.createElement("div");preview.className="asset-preview";const thumb=media.get(key)?.thumb;
+    if(thumb){const img=document.createElement("img");img.src=thumb;img.alt="";preview.append(img);}else if(a.generator){const g=a.generator;preview.style.background=g.fill==="linear_gradient"?"linear-gradient("+g.angle.default+"deg,rgba("+g.color_a.slice(0,3).join(",")+","+g.color_a[3]/255+"),rgba("+g.color_b.slice(0,3).join(",")+","+g.color_b[3]/255+"))":"rgba("+g.color_a.slice(0,3).join(",")+","+g.color_a[3]/255+")";preview.textContent=g.shape.replaceAll("_"," ");}else{preview.textContent=a.kind==="audio"?"AUDIO":a.kind.toUpperCase();}
+    d.prepend(preview);preview.onclick=()=>sourceViewer?.select(key);preview.title="Open source monitor";
     const relink=document.createElement("input");relink.type="file";relink.hidden=true;relink.accept="video/*,image/*,audio/*";relink.onchange=async()=>{try{if(relink.files[0]){
       const file=relink.files[0];
       stopPlayback();
@@ -96,7 +102,7 @@ function refresh(){
         clearHistory();projectGeneration++;saveDraft();
       });
     }refresh();request();}catch(e){status(String(e));}};
-    d.append(document.createElement("br"));if(!a.generator)d.append(button("Relink",()=>relink.click()),relink);d.append(button("Insert",()=>{const start=Math.floor(frame*T*p.fps.den/p.fps.num),duration=Math.min(a.duration,p.duration-start);edit([{op:"add_clip",clip:{id:id("clip"),asset:key,start,source_in:0,duration,track:Math.max(-1,...p.clips.map(c=>c.track))+1}}]);}));
+    d.append(document.createElement("br"));if(!a.generator)d.append(button("Relink",()=>relink.click()),relink);d.append(button("Insert",()=>insertAsset(key)),button("Source",()=>sourceViewer?.select(key)));
     $("assets").append(d);
   }
   renderTimeline(p);
@@ -152,7 +158,8 @@ async function bind(key,file,kind,validate=()=>{}){
     if(kind==="image"){element=new Image();element.src=url;await element.decode();}
     else{element=document.createElement(kind==="audio"?"audio":"video");element.preload="auto";element.muted=true;element.playsInline=true;const ready=event(element,"loadedmetadata");element.src=url;await ready;if(!Number.isFinite(element.duration)||element.duration<=0)throw Error("Invalid media duration");}
     validate(element);
-    if(media.has(key))URL.revokeObjectURL(media.get(key).url);media.set(key,{element,url,kind,file});return element;
+    if(media.has(key))URL.revokeObjectURL(media.get(key).url);const record={element,url,kind,file,thumb:thumbnail(element,kind)};media.set(key,record);
+    if(kind==="video"&&!record.thumb)element.addEventListener("loadeddata",()=>{if(media.get(key)===record){record.thumb=thumbnail(element,kind);const img=document.querySelector("[data-asset-id=\""+CSS.escape(key)+"\"] .asset-preview");if(img&&record.thumb){const picture=document.createElement("img");picture.src=record.thumb;picture.alt="";img.replaceChildren(picture);}}},{once:true});return element;
   }catch(e){URL.revokeObjectURL(url);throw e;}
 }
 async function read(source,tick){
@@ -213,8 +220,8 @@ async function render(f,generation){
 function request(){pending=true;if(busy||modeChanging||exporting)return;busy=true;(async()=>{try{while(pending&&!modeChanging&&!exporting){pending=false;try{await render(frame,projectGeneration);}catch(e){status(String(e));stopPlayback();}}}finally{busy=false;if(pending&&!modeChanging&&!exporting)request();}})();}
 function setFrame(f){const next=Math.max(0,Math.min(maxFrame(),f));if(next===frame&&playing)return;frame=next;$("scrub").value=frame;const p=model();updateTransport(p);request();}
 async function startExport(){
-  if(exporting||modeChanging)return;
-  stopPlayback();
+  if(exporting||modeChanging||importing)return;
+  sourceViewer?.pause();stopPlayback();
   const controller=new AbortController();exporting=controller;
   $("cancel").hidden=false;
   // Lock edits and media relinking while exporting. No preview seeks compete with export.
@@ -237,6 +244,7 @@ async function boot(){
   let catalog=JSON.parse(preset_catalog());
   if(library)try{const custom=await library.get("presetCatalog");if(custom)catalog=JSON.parse(merge_presets(JSON.stringify(catalog),JSON.stringify(custom)));}catch(e){console.warn("Preset library restore failed",e);}
   animationPanel=new AnimationPanel({catalog,engine:()=>engine,edit,status,download,saveCatalog:next=>{if(library)library.set("presetCatalog",next).catch(e=>status(String(e)));refresh();}});
+  sourceViewer=new SourceViewer({getAsset:key=>model().assets[key],getMedia:key=>media.get(key),getEngine:()=>engine,insert:insertAsset,status});
   comp=new BrowserCompositor(composite_cpu,compositor_shader());await comp.init();updateBackend();refresh();request();
   mountGenerator($("generator"),JSON.parse(generator_options()),(g,name)=>{const key=id("generated");edit([{op:"add_asset",id:key,asset:{path:name,kind:"image",duration:5*T,has_audio:false,generator:g}}]);},status);
   const applyShutter=()=>{try{edit([{op:"set_motion_blur",settings:{samples:Number($("shutter-samples").value),shutter_angle:Number($("shutter-angle").value)}}]);}catch(e){status(String(e));refresh();}};
@@ -251,7 +259,7 @@ async function boot(){
   $("scrub").oninput=()=>{stopPlayback();setFrame(Number($("scrub").value));updateTransport();};
   new ResizeObserver(()=>{if(!exporting&&!modeChanging)renderTimeline();}).observe($("timeline"));
   $("play").onclick=async()=>{
-    if(playing||preparing){stopPlayback();return;}
+    if(playing||preparing){stopPlayback();return;}sourceViewer?.pause();
     if(frame>=maxFrame())setFrame(0);
     const controller=new AbortController();preparing=controller;$("play").textContent="Cancel";
     try{
@@ -276,7 +284,15 @@ async function boot(){
     catch(e){status(controller.signal.aborted?"Export cancelled":String(e));}
     finally{exporting=null;$("cancel").hidden=true;$("workspace").inert=false;$("toolbar").inert=false;$("wav").disabled=false;$("export").disabled=false;pending=false;}
   };
-  $("import").onchange=async()=>{for(const file of $("import").files){try{const kind=file.type.startsWith("image/")?"image":file.type.startsWith("audio/")?"audio":"video",key=id("asset"),el=await bind(key,file,kind);const duration=kind==="image"?5*T:Math.floor(el.duration*T);let has_audio=kind==="audio";if(kind==="video"){try{await audio.decode(file);has_audio=true;}catch(e){console.warn("Browser could not probe video audio; use native media import for unsupported formats",e);}}edit([{op:"add_asset",id:key,asset:{path:file.name,kind,duration,has_audio}}]);}catch(e){status(String(e));}}$("import").value="";};
+  async function importMedia(files){if(importing||exporting)return;importing=true;try{for(const file of files){try{
+    const kind=file.type.startsWith("image/")?"image":file.type.startsWith("audio/")?"audio":"video",key=id("asset"),el=await bind(key,file,kind);
+    const duration=kind==="image"?5*T:Math.floor(el.duration*T);let has_audio=kind==="audio";
+    if(kind==="video"){try{await audio.decode(file);has_audio=true;}catch(e){console.warn("Browser could not probe video audio; use native media import for unsupported formats",e);}}
+    edit([{op:"add_asset",id:key,asset:{path:file.name,kind,duration,has_audio}}]);}
+    catch(e){status(String(e));}
+  }}finally{importing=false;$("import").value="";}}
+  $("import").onchange=()=>importMedia([...$("import").files]);
+  const zone=$("media-drop");zone.ondragover=e=>{if(e.dataTransfer.types.includes("Files")){e.preventDefault();zone.classList.add("active");}};zone.ondragleave=()=>zone.classList.remove("active");zone.ondrop=e=>{e.preventDefault();zone.classList.remove("active");importMedia([...e.dataTransfer.files]);};
   $("font").onchange=async()=>{try{for(const file of $("font").files){if(!/\.(ttf|otf)$/i.test(file.name))continue;await importFont(new Uint8Array(await file.arrayBuffer()));}$("font").value="";}catch(e){status(String(e));}};
   $("undo").onclick=()=>restoreHistory(undoStack,redoStack);$("redo").onclick=()=>restoreHistory(redoStack,undoStack);
   document.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&!["INPUT","TEXTAREA","SELECT"].includes(document.activeElement?.tagName)&&!exporting&&!modeChanging&&(e.key.toLowerCase()==="z"||e.key.toLowerCase()==="y")){e.preventDefault();if(e.shiftKey||e.key.toLowerCase()==="y")restoreHistory(redoStack,undoStack);else restoreHistory(undoStack,redoStack);}});
@@ -293,7 +309,7 @@ async function boot(){
     else if(e.key==="Delete"){e.preventDefault();try{deleteSelected();}catch(err){status(String(err));}}
   });
   $("save").onclick=()=>download(new Blob([engine.json()],{type:"application/json"}),"project.json");
-  $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());stopPlayback();projectGeneration++;for(const src of media.values())URL.revokeObjectURL(src.url);media.clear();generatedCache.clear();clearHistory();engine.free();engine=replacement;frame=0;selected=null;refresh();request();saveDraft();}catch(e){status(String(e));}};
+  $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());stopPlayback();projectGeneration++;for(const src of media.values())URL.revokeObjectURL(src.url);media.clear();sourceViewer?.clear();generatedCache.clear();clearHistory();engine.free();engine=replacement;frame=0;selected=null;refresh();request();saveDraft();}catch(e){status(String(e));}};
   $("png").onclick=()=>{if(displayedFrame!==frame||busy){status("Wait for the requested preview frame");return;}canvas.toBlob(b=>{if(b)download(b,"frame-"+displayedFrame+".png");},"image/png");};
   $("export").onclick=startExport;
   $("cancel").onclick=()=>exporting?.abort();

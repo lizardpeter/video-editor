@@ -6,7 +6,7 @@ export function updateTimelinePlayhead(parent,tick,duration){
  const line=parent.querySelector(".timeline-playhead");const body=parent.querySelector(".ruler-body");
  if(line&&body){const label=body.offsetLeft;line.style.left=(label+body.offsetWidth*Math.max(0,Math.min(1,tick/duration)))+"px";}
 }
-export function mountTimeline(parent,p,selected,{preview,commit,select,stop,playhead,snap,seek,zoom=1}){
+export function mountTimeline(parent,p,selected,{preview,commit,select,stop,playhead,snap,seek,zoom=1,drop}){
  const scrollLeft=parent.scrollLeft,scrollTop=parent.scrollTop;parent.replaceChildren();
  const inner=node("div","timeline-inner");const labelWidth=92;const contentWidth=Math.max(180,parent.clientWidth-labelWidth);
  inner.style.width=(labelWidth+Math.round(contentWidth*zoom))+"px";parent.append(inner);
@@ -21,8 +21,9 @@ export function mountTimeline(parent,p,selected,{preview,commit,select,stop,play
  rb.onpointermove=e=>{if(e.pointerId===scrubbing)seekAt(e);};
  rb.onpointerup=rb.onpointercancel=e=>{if(e.pointerId===scrubbing)scrubbing=null;};
  const tracks=[...new Set(p.clips.map(c=>c.track))].sort((a,b)=>b-a),rows=new Map();
- for(const track of tracks){const row=node("div","track"),body=node("div","track-body");row.dataset.track=track;const clips=p.clips.filter(c=>c.track===track);const audioOnly=clips.every(c=>p.assets[c.asset].kind==="audio");const label=node("div","track-label",(audioOnly?"A":"V")+" "+track);label.append(node("small","",clips.length+" clip"+(clips.length===1?"":"s")));row.append(label,body);inner.append(row);rows.set(track,body);}
- if(!tracks.length)inner.append(node("div","timeline-empty","Import or generate media, then insert it into the timeline."));
+ for(const track of tracks){const row=node("div","track"),body=node("div","track-body");row.dataset.track=track;const clips=p.clips.filter(c=>c.track===track);const audioOnly=clips.every(c=>p.assets[c.asset].kind==="audio");const label=node("div","track-label",(audioOnly?"A":"V")+" "+track);label.append(node("small","",clips.length+" clip"+(clips.length===1?"":"s")));row.append(label,body);inner.append(row);rows.set(track,body);bindDrop(body,track);}
+ function bindDrop(body,track){if(!drop)return;body.ondragover=e=>{if(e.dataTransfer.types.includes("application/x-video-editor-asset")){e.preventDefault();e.dataTransfer.dropEffect="copy";body.classList.add("drop-target");}};body.ondragleave=()=>body.classList.remove("drop-target");body.ondrop=e=>{e.preventDefault();body.classList.remove("drop-target");const key=e.dataTransfer.getData("application/x-video-editor-asset");if(!key)return;const box=body.getBoundingClientRect();drop(key,Math.round(Math.max(0,Math.min(1,(e.clientX-box.left)/box.width))*p.duration),track);};}
+ if(!tracks.length){const empty=node("div","timeline-empty","Drop media here or insert it from the media pool.");inner.append(empty);bindDrop(empty,0);}
  for(const c of p.clips){
    const row=rows.get(c.track),asset=p.assets[c.asset],el=node("button","clip"+(selected===c.id?" selected":""),asset.path);el.type="button";el.dataset.clipId=c.id;el.dataset.kind=asset.kind;el.dataset.generated=String(!!asset.generator);el.title=asset.path+" · Drag to move; drag either edge to trim. Shift disables snapping.";el.setAttribute("aria-label",asset.path+" clip");
    const set=(start,duration)=>{el.style.left=100*start/p.duration+"%";el.style.width=100*duration/p.duration+"%";};set(c.start,c.duration);
