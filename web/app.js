@@ -1,8 +1,10 @@
-import init,{BrowserProject,composite_cpu,compositor_shader,font_info,bundled_fonts,bundled_font_bytes} from "./pkg/video_editor.js";
+import init,{BrowserProject,composite_cpu,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets} from "./pkg/video_editor.js";
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
 import {exportVideo} from "./export.js";
 import {BrowserAudio,wav} from "./audio.js";
+import {AnimationPanel} from "./animation-panel.js";
+let animationPanel=null;
 const audio=new BrowserAudio();let audioMix=null,audioVersion=-1,preparing=null;
 const $=id=>document.getElementById(id), T=240000, media=new Map(),fonts=new Map(),bundledIds=new Set();
 let exporting=null,displayedFrame=null;
@@ -84,10 +86,7 @@ function refresh(){
   field("Fade out (s)",c.fade_out/T,v=>edit([{op:"set_audio_fades",id:c.id,fade_in:c.fade_in,fade_out:Math.round(v*T)}]));
   field("Anchor X",c.anchor_x,v=>edit([{op:"set_anchor",id:c.id,x:v,y:c.anchor_y}]));
   field("Anchor Y",c.anchor_y,v=>edit([{op:"set_anchor",id:c.id,x:c.anchor_x,y:v}]));
-  for(const property of ["x","y","scale_x","scale_y","opacity","rotation"]){
-    const local=Math.max(0,Math.floor(frame*T*p.fps.den/p.fps.num)-c.start);
-    field(property,c[property].keys.length?c[property].keys.at(-1).value:c[property].default,v=>edit([{op:"set_keyframe",id:c.id,property,key:{tick:local,value:v,easing:{type:"ease"}}}]));
-  }
+  if(animationPanel)animationPanel.mount($("inspect"),p,c,()=>Math.min(c.duration,Math.max(0,Math.floor(frame*T*p.fps.den/p.fps.num)-c.start)));
   $("inspect").append(button("Remove clip",()=>{selected=null;edit([{op:"remove_clip",id:c.id}]);}));
   drawCaptionFonts();
 }
@@ -173,9 +172,13 @@ async function startExport(){
 }
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 async function boot(){
-  await init();engine=BrowserProject.empty(1280,720,30,10);await restoreLocal();comp=new BrowserCompositor(composite_cpu,compositor_shader());await comp.init();updateBackend();refresh();request();
+  await init();engine=BrowserProject.empty(1280,720,30,10);await restoreLocal();
+  let catalog=JSON.parse(preset_catalog());
+  if(library)try{const custom=await library.get("presetCatalog");if(custom)catalog=JSON.parse(merge_presets(JSON.stringify(catalog),JSON.stringify(custom)));}catch(e){console.warn("Preset library restore failed",e);}
+  animationPanel=new AnimationPanel({catalog,engine:()=>engine,edit,status,download,saveCatalog:next=>{if(library)library.set("presetCatalog",next).catch(e=>status(String(e)));refresh();}});
+  comp=new BrowserCompositor(composite_cpu,compositor_shader());await comp.init();updateBackend();refresh();request();
   $("mode").onchange=async()=>{modeChanging=true;stopPlayback();while(busy)await new Promise(r=>setTimeout(r,10));try{await comp.init($("mode").value);}catch(e){status(String(e));}finally{modeChanging=false;updateBackend();request();}};
-  $("scrub").oninput=()=>{stopPlayback();setFrame(Number($("scrub").value));};
+  $("scrub").oninput=()=>{stopPlayback();setFrame(Number($("scrub").value));refresh();};
   $("play").onclick=async()=>{
     if(playing||preparing){stopPlayback();return;}
     if(frame>=maxFrame())setFrame(0);
@@ -210,7 +213,7 @@ async function boot(){
   $("export").onclick=startExport;
   $("cancel").onclick=()=>exporting?.abort();
   $("apply").onclick=()=>{try{edit(JSON.parse($("edits").value));status("Transaction applied");}catch(e){status(String(e));}};
-  window.editorTest={getProject:()=>model(),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()],defaultFont:()=>defaultFont,mixAudio:()=>audio.mix(engine,model(),media)};
+  window.editorTest={getProject:()=>model(),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()],defaultFont:()=>defaultFont,mixAudio:()=>audio.mix(engine,model(),media),presets:()=>animationPanel.catalog};
   document.body.dataset.ready="true";
 }
 boot().catch(e=>status("Engine initialization failed: "+e));

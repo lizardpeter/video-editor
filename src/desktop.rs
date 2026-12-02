@@ -26,12 +26,12 @@ fn preview_worker()->mpsc::Sender<PreviewRequest>{
         }
     });tx
 }
-struct Editor {fonts:Vec<video_editor::fonts::FontInfo>,font_scan:std::time::Instant,#[cfg(feature="native-media")]preview_tx:mpsc::Sender<PreviewRequest>,playing:Option<(std::time::Instant,u64)>,displayed:Option<u64>,requested:Option<u64>,acceleration:Acceleration,p:Project,path:PathBuf,selected:Option<String>,frame:u64,media:String,output:String,status:String,undo:Vec<Project>,redo:Vec<Project>,texture:Option<egui::TextureHandle>,pending:Option<Receiver<Job>>,disk:Option<Vec<u8>>}
+struct Editor {presets:video_editor::presets::Catalog,preset_id:String,preset_ms:u32,preset_place:u8,preset_replace:bool,curve_property:video_editor::Property,curve_ease:String,custom_bezier:[f64;4],fonts:Vec<video_editor::fonts::FontInfo>,font_scan:std::time::Instant,#[cfg(feature="native-media")]preview_tx:mpsc::Sender<PreviewRequest>,playing:Option<(std::time::Instant,u64)>,displayed:Option<u64>,requested:Option<u64>,acceleration:Acceleration,p:Project,path:PathBuf,selected:Option<String>,frame:u64,media:String,output:String,status:String,undo:Vec<Project>,redo:Vec<Project>,texture:Option<egui::TextureHandle>,pending:Option<Receiver<Job>>,disk:Option<Vec<u8>>}
 impl Editor {
     fn new(path:PathBuf)->anyhow::Result<Self>{
         let disk=if path.exists(){Some(std::fs::read(&path)?)}else{None};
         let p=if disk.is_some(){Project::load(&path)?}else{Project::new(1920,1080,Rate{num:30,den:1},10*TICKS_PER_SECOND)};
-        Ok(Self{fonts:video_editor::fonts::Library::portable()?.list()?,font_scan:std::time::Instant::now(),#[cfg(feature="native-media")]preview_tx:preview_worker(),playing:None,displayed:None,requested:None,acceleration:Acceleration::Auto,p,path,selected:None,frame:0,media:String::new(),output:"output.mp4".into(),status:"Ready".into(),undo:vec![],redo:vec![],texture:None,pending:None,disk})
+        Ok(Self{presets:video_editor::presets::Catalog::portable()?,preset_id:"pop-in".into(),preset_ms:600,preset_place:0,preset_replace:false,curve_property:video_editor::Property::X,curve_ease:"silk".into(),custom_bezier:[0.2,0.0,0.3,1.0],fonts:video_editor::fonts::Library::portable()?.list()?,font_scan:std::time::Instant::now(),#[cfg(feature="native-media")]preview_tx:preview_worker(),playing:None,displayed:None,requested:None,acceleration:Acceleration::Auto,p,path,selected:None,frame:0,media:String::new(),output:"output.mp4".into(),status:"Ready".into(),undo:vec![],redo:vec![],texture:None,pending:None,disk})
     }
     fn edit(&mut self,ops:&[Edit]){let before=self.p.clone();match self.p.apply(ops){Ok(())=>{self.undo.push(before);self.redo.clear();self.texture=None;self.requested=None;self.displayed=None;self.status="Edited".into()},Err(e)=>self.status=e.to_string()}}
     fn save(&mut self){if std::fs::read(&self.path).ok()!=self.disk{self.status="External edit detected; reload before saving".into();return}match self.p.save(&self.path){Ok(())=>{self.disk=std::fs::read(&self.path).ok();self.status="Saved".into()},Err(e)=>self.status=e.to_string()}}
@@ -92,14 +92,36 @@ impl eframe::App for Editor {
                 anchor|=ui.add(egui::Slider::new(&mut ax,0.0..=1.0).text("Anchor X")).changed();
                 anchor|=ui.add(egui::Slider::new(&mut ay,0.0..=1.0).text("Anchor Y")).changed();
                 if anchor{self.edit(&[Edit::SetAnchor{id:c.id.clone(),x:ax,y:ay}]);}
-                let mut rotation=c.rotation.default;
-                if c.rotation.keys.is_empty()&&ui.add(egui::DragValue::new(&mut rotation).speed(0.5).suffix("°")).changed(){self.edit(&[Edit::SetRotation{id:c.id.clone(),rotation:video_editor::animation::Curve::constant(rotation)}]);}
-                let(mut sx,mut sy,mut opacity)=(c.scale_x.default,c.scale_y.default,c.opacity.default);
-                let mut transform=false;
-                ui.horizontal(|ui|{ui.label("Scale X");transform|=ui.add(egui::DragValue::new(&mut sx).speed(0.01).range(0.0..=16.0)).changed();});
-                ui.horizontal(|ui|{ui.label("Scale Y");transform|=ui.add(egui::DragValue::new(&mut sy).speed(0.01).range(0.0..=16.0)).changed();});
-                transform|=ui.add(egui::Slider::new(&mut opacity,0.0..=1.0).text("Opacity")).changed();
-                if transform{use video_editor::animation::Curve;let mut x=c.scale_x.clone();let mut y=c.scale_y.clone();let mut o=c.opacity.clone();if x.keys.is_empty(){x=Curve::constant(sx)}if y.keys.is_empty(){y=Curve::constant(sy)}if o.keys.is_empty(){o=Curve::constant(opacity)}self.edit(&[Edit::SetTransform{id:c.id.clone(),scale_x:x,scale_y:y,opacity:o}]);}
+                ui.separator();ui.heading("Animation presets");
+                let previous=self.preset_id.clone();
+                egui::ComboBox::from_id_salt("animation-preset").selected_text(self.presets.animations.get(&self.preset_id).map(|p|p.name.as_str()).unwrap_or("Select preset")).show_ui(ui,|ui|{
+                    for (id,p) in &self.presets.animations{ui.selectable_value(&mut self.preset_id,id.clone(),format!("{} · {}",p.category,p.name));}
+                });
+                if previous!=self.preset_id{if let Some(p)=self.presets.animations.get(&self.preset_id){self.preset_ms=p.duration_ms;}}
+                ui.add(egui::DragValue::new(&mut self.preset_ms).range(1..=600000).suffix(" ms"));
+                egui::ComboBox::from_id_salt("preset-placement").selected_text(["Clip start","Playhead","Clip end"][self.preset_place as usize]).show_ui(ui,|ui|{for(i,n)in ["Clip start","Playhead","Clip end"].iter().enumerate(){ui.selectable_value(&mut self.preset_place,i as u8,*n);}});
+                ui.checkbox(&mut self.preset_replace,"Replace existing keys");
+                let local=(self.p.fps.frame_tick(self.frame).unwrap_or(c.start)-c.start).clamp(0,c.duration);
+                if ui.button("Apply animation").clicked(){let length=i64::from(self.preset_ms)*240;let offset=match self.preset_place{1=>local,2=>c.duration-length,_=>0};match self.presets.edits(&self.p,&c.id,&self.preset_id,offset,length,self.preset_replace){Ok(ops)=>self.edit(&ops),Err(e)=>self.status=e.to_string()}}
+                if ui.button("Refresh preset folder").clicked(){match video_editor::presets::Catalog::portable(){Ok(p)=>{self.presets=p;self.status="Preset library refreshed".into()},Err(e)=>self.status=e.to_string()}}
+                ui.separator();ui.heading("Curve editor");
+                use video_editor::{Property,animation::{Easing,Keyframe}};
+                egui::ComboBox::from_id_salt("curve-property").selected_text(format!("{:?}",self.curve_property)).show_ui(ui,|ui|{for p in Property::ALL{ui.selectable_value(&mut self.curve_property,p,format!("{p:?}"));}});
+                egui::ComboBox::from_id_salt("curve-easing").selected_text(self.presets.easings.get(&self.curve_ease).map(|e|e.name.as_str()).unwrap_or("Custom Bézier")).show_ui(ui,|ui|{for(id,e)in &self.presets.easings{ui.selectable_value(&mut self.curve_ease,id.clone(),&e.name);}ui.selectable_value(&mut self.curve_ease,"custom".into(),"Custom Bézier");});
+                if self.curve_ease=="custom"{for(i,name)in ["X1","Y1","X2","Y2"].iter().enumerate(){ui.add(egui::Slider::new(&mut self.custom_bezier[i],if i%2==0{0.0..=1.0}else{-2.0..=3.0}).text(*name));}}
+                let [x1,y1,x2,y2]=self.custom_bezier;
+                let easing=self.presets.easings.get(&self.curve_ease).map(|e|e.easing).unwrap_or(Easing::CubicBezier{x1,y1,x2,y2});
+                let samples:Vec<_>=(0..=100).map(|i|easing.sample(i as f64/100.0)).collect();
+                let low=samples.iter().fold(-0.15_f64,|a,&b|a.min(b));let high=samples.iter().fold(1.15_f64,|a,&b|a.max(b));
+                let (r,_)=ui.allocate_exact_size(egui::vec2(ui.available_width().max(50.0),95.0),egui::Sense::hover());
+                let paint=ui.painter();paint.rect_filled(r,4.0,Color32::from_gray(25));
+                let points=samples.iter().enumerate().map(|(i,&v)|egui::pos2(r.left()+r.width()*i as f32/100.0,r.bottom()-r.height()*((v-low)/(high-low)) as f32)).collect();
+                paint.add(egui::Shape::line(points,egui::Stroke::new(2.0,Color32::from_rgb(110,180,255))));
+                let mut value=self.curve_property.get(&c).sample(local);
+                // Dragging creates or updates a key, while preserving other properties.
+                if ui.add(egui::DragValue::new(&mut value).speed(0.02)).changed(){self.edit(&[Edit::SetKeyframe{id:c.id.clone(),property:self.curve_property,key:Keyframe{tick:local,value,easing}}]);}
+                if ui.button("Set key at playhead").clicked(){self.edit(&[Edit::SetKeyframe{id:c.id.clone(),property:self.curve_property,key:Keyframe{tick:local,value,easing}}]);}
+                if ui.button("Remove key at playhead").clicked(){self.edit(&[Edit::RemoveKeyframe{id:c.id.clone(),property:self.curve_property,tick:local}]);}
                 if ui.button("Remove").clicked(){self.edit(&[Edit::RemoveClip{id:c.id}]);self.selected=None;}});
             }else{ui.label("Select a clip");}
             ui.separator();ui.heading("Caption fonts");

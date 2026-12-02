@@ -20,3 +20,10 @@ fn project(w:u32,h:u32)->Project{
 #[test]fn smooth_easing_has_exact_endpoints(){
  for e in [Easing::Smoothstep,Easing::Smootherstep,Easing::SineInOut,Easing::SpringSettle{damping:4.0,frequency:17.0}]{assert_eq!(e.sample(0.0),0.0);assert_eq!(e.sample(1.0),1.0);assert!((e.sample(0.999999)-1.0).abs()<0.00001);}
 }
+
+#[test]fn captured_motion_scales_with_canvas_and_retains_easing(){
+ let catalog=Catalog::bundled().unwrap();let mut p=project(1920,1080);let ops=catalog.edits(&p,"c","slide-left",0,120000,false).unwrap();p.apply(&ops).unwrap();
+ let captured=Catalog::capture(&p,"c","custom.slide","My slide").unwrap();
+ let mut q=project(960,540);let ops=captured.edits(&q,"c","custom.slide",0,240000,false).unwrap();q.apply(&ops).unwrap();
+ for tick in (0..=240000).step_by(1000){assert!((q.clips[0].x.sample(tick)*2.0-p.clips[0].x.sample(tick)).abs()<1e-8);}
+}

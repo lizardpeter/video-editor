@@ -10,7 +10,7 @@ pub enum EaseRef{Named(String),Inline(Easing)}
 impl Default for EaseRef{fn default()->Self{Self::Inline(Easing::Linear)}}
 #[derive(Debug,Clone,Copy,Serialize,Deserialize,Default)]
 #[serde(rename_all="snake_case")]
-pub enum ValueMode{#[default]Absolute,Add,Multiply,CanvasFraction}
+pub enum ValueMode{#[default]Absolute,Add,Multiply,CanvasFraction,CanvasAbsolute}
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct PresetKey{pub at:f64,pub value:f64,#[serde(default)]pub easing:EaseRef}
 #[derive(Debug,Clone,Serialize,Deserialize)]
@@ -58,7 +58,7 @@ impl Catalog{
             let mut seen=vec![];
             for t in &p.tracks{
                 ensure!(!seen.contains(&t.property),"Duplicate property in {id}");seen.push(t.property);
-                if matches!(t.mode,ValueMode::CanvasFraction){ensure!(matches!(t.property,Property::X|Property::Y),"Canvas fraction is for position");}
+                if matches!(t.mode,ValueMode::CanvasFraction|ValueMode::CanvasAbsolute){ensure!(matches!(t.property,Property::X|Property::Y),"Canvas fraction is for position");}
                 ensure!((2..=1024).contains(&t.keys.len()),"Invalid key count");
                 ensure!(t.keys.first().unwrap().at==0.0&&t.keys.last().unwrap().at==1.0,"Keys must span normalized 0..1");
                 ensure!(t.keys.windows(2).all(|w|w[0].at<w[1].at),"Keys must strictly increase");
@@ -87,6 +87,25 @@ impl Catalog{
         }
         *self=next;Ok(())
     }
+    /// Capture existing keyed tracks, retaining exact easing and normalized times.
+    pub fn capture(p:&Project,clip_id:&str,id:&str,name:&str)->Result<Self>{
+        let c=p.clips.iter().find(|c|c.id==clip_id).context("Unknown clip")?;
+        let mut tracks=vec![];
+        for property in Property::ALL{
+            let curve=property.get(c);
+            if curve.keys.is_empty(){continue}
+            ensure!(curve.keys.last().unwrap().tick<=c.duration,"Keyframe outside clip; trim or move keys before capturing");
+            let (mode,divisor)=match property{Property::X=>(ValueMode::CanvasAbsolute,p.width as f64),Property::Y=>(ValueMode::CanvasAbsolute,p.height as f64),_=>(ValueMode::Absolute,1.0)};
+            let mut keys=vec![];
+            if curve.keys[0].tick>0{keys.push(PresetKey{at:0.0,value:curve.sample(0)/divisor,easing:EaseRef::Inline(Easing::Hold)});}
+            for k in &curve.keys{keys.push(PresetKey{at:k.tick as f64/c.duration as f64,value:k.value/divisor,easing:EaseRef::Inline(k.easing)});}
+            if curve.keys.last().unwrap().tick<c.duration{keys.push(PresetKey{at:1.0,value:curve.sample(c.duration)/divisor,easing:EaseRef::Inline(Easing::Linear)});}
+            tracks.push(Track{property,mode,keys});
+        }
+        let mut pack=Self::default();
+        pack.animations.insert(id.into(),Preset{name:name.into(),category:"Custom".into(),duration_ms:((c.duration/240).clamp(1,600000)) as u32,tracks});
+        pack.validate()?;Ok(pack)
+    }
     /// Offset and length are clip-local ticks. Only explicitly named properties are replaced.
     /// Non-animated properties are preserved; existing keyframes require explicit replacement.
     pub fn edits(&self,p:&Project,clip_id:&str,id:&str,offset:i64,length:i64,replace:bool)->Result<Vec<Edit>>{
@@ -107,7 +126,8 @@ impl Catalog{
                     ValueMode::Absolute=>k.value,
                     ValueMode::Add=>baseline+k.value,
                     ValueMode::Multiply=>baseline*k.value,
-                    ValueMode::CanvasFraction=>baseline+k.value*if t.property==Property::X{p.width as f64}else{p.height as f64}
+                    ValueMode::CanvasFraction=>baseline+k.value*if t.property==Property::X{p.width as f64}else{p.height as f64},
+                    ValueMode::CanvasAbsolute=>k.value*if t.property==Property::X{p.width as f64}else{p.height as f64}
                 };
                 ensure!(value.is_finite(),"Preset value overflow");
                 keys.push(Keyframe{tick,value,easing:self.resolve(&k.easing)?});

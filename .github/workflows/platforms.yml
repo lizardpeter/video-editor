@@ -54,6 +54,7 @@ jobs:
           node export-smoke.mjs
           node audio-smoke.mjs
           node font-smoke.mjs
+          node preset-smoke.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: browser-smoke
@@ -70,6 +71,7 @@ jobs:
             web/index.html
             web/style.css
             web/app.js
+            web/animation-panel.js
             web/compositor.js
             web/storage.js
             web/export.js
