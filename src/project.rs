@@ -34,13 +34,14 @@ pub struct Clip {
     #[serde(default="unit_curve")]pub opacity:Curve,
     #[serde(default="zero")]pub rotation:Curve,
     #[serde(flatten)]pub grade:crate::color::Grade,
+    #[serde(default)]pub blend:crate::color::BlendMode,
 }
 fn one()->f64{1.0}
 fn half()->f64{0.5}
 fn zero()->Curve{Curve::constant(0.0)}
 fn unit_curve()->Curve{Curve::constant(1.0)}
 impl Clip {
-    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,fade_in:0,fade_out:0,anchor_x:0.5,anchor_y:0.5,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero(),grade:Default::default()}}
+    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,fade_in:0,fade_out:0,anchor_x:0.5,anchor_y:0.5,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero(),grade:Default::default(),blend:Default::default()}}
     pub fn end(&self)->Option<i64>{self.start.checked_add(self.duration)}
 }
 #[derive(Debug,Clone,Serialize,Deserialize)]
@@ -101,6 +102,7 @@ pub enum Edit {
     SetGain {id:String,gain:f64},
     SetAudioFades {id:String,fade_in:i64,fade_out:i64},
     SetAnchor {id:String,x:f64,y:f64},
+    SetBlend {id:String,blend:crate::color::BlendMode},
     SetPosition {id:String,x:Curve,y:Curve},
     SetRotation {id:String,rotation:Curve},
     SetTransform {id:String,scale_x:Curve,scale_y:Curve,opacity:Curve},
@@ -148,6 +150,7 @@ impl Project {
                 Edit::SetDuration{duration}=>p.duration=*duration,
                 Edit::SetGain{id,gain}=>p.clip_mut(id)?.gain=*gain,
                 Edit::SetAudioFades{id,fade_in,fade_out}=>{let c=p.clip_mut(id)?;c.fade_in=*fade_in;c.fade_out=*fade_out;},
+                Edit::SetBlend{id,blend}=>p.clip_mut(id)?.blend=*blend,
                 Edit::SetAnchor{id,x,y}=>{let c=p.clip_mut(id)?;c.anchor_x=*x;c.anchor_y=*y;},
                 Edit::SetPosition{id,x,y}=>{let c=p.clip_mut(id)?;c.x=x.clone();c.y=y.clone();},
                 Edit::SetRotation{id,rotation}=>p.clip_mut(id)?.rotation=rotation.clone(),

@@ -3,11 +3,11 @@ use anyhow::{bail,Result};
 use serde::Serialize;
 use crate::{Project,MediaKind,Clip};
 #[derive(Debug,Clone,Serialize)]
-pub struct Sample {pub clip:String,pub asset:String,pub source_tick:i64,pub x:f64,pub y:f64,pub scale_x:f64,pub scale_y:f64,pub opacity:u8,pub rotation:f64,pub anchor_x:f64,pub anchor_y:f64,pub color:crate::color::Matrix}
+pub struct Sample {pub clip:String,pub asset:String,pub source_tick:i64,pub x:f64,pub y:f64,pub scale_x:f64,pub scale_y:f64,pub opacity:u8,pub rotation:f64,pub anchor_x:f64,pub anchor_y:f64,pub color:crate::color::Matrix,pub blend:crate::color::BlendMode}
 #[derive(Debug,Clone,Serialize)]
-pub struct Geometry{pub x:i32,pub y:i32,pub width:u32,pub height:u32,pub opacity:u8,pub cos_q:i32,pub sin_q:i32,pub color:crate::color::Matrix}
+pub struct Geometry{pub x:i32,pub y:i32,pub width:u32,pub height:u32,pub opacity:u8,pub cos_q:i32,pub sin_q:i32,pub color:crate::color::Matrix,pub blend_code:u32}
 impl Sample {
-    pub fn from_clip(c:&Clip,tick:i64)->Self{let local=tick-c.start;Self{clip:c.id.clone(),asset:c.asset.clone(),source_tick:c.source_in+local,x:c.x.sample(local),y:c.y.sample(local),scale_x:c.scale_x.sample(local).clamp(0.0,16.0),scale_y:c.scale_y.sample(local).clamp(0.0,16.0),opacity:(c.opacity.sample(local).clamp(0.0,1.0)*255.0).round() as u8,rotation:c.rotation.sample(local),anchor_x:c.anchor_x,anchor_y:c.anchor_y,color:c.grade.matrix(local)}}
+    pub fn from_clip(c:&Clip,tick:i64)->Self{let local=tick-c.start;Self{clip:c.id.clone(),asset:c.asset.clone(),source_tick:c.source_in+local,x:c.x.sample(local),y:c.y.sample(local),scale_x:c.scale_x.sample(local).clamp(0.0,16.0),scale_y:c.scale_y.sample(local).clamp(0.0,16.0),opacity:(c.opacity.sample(local).clamp(0.0,1.0)*255.0).round() as u8,rotation:c.rotation.sample(local),anchor_x:c.anchor_x,anchor_y:c.anchor_y,color:c.grade.matrix(local),blend:c.blend}}
     pub fn geometry(&self,cw:u32,ch:u32,sw:u32,sh:u32)->Result<Option<Geometry>>{
         if cw==0||ch==0||sw==0||sh==0{bail!("Invalid image dimensions")}
         if self.scale_x==0.0||self.scale_y==0.0||self.opacity==0{return Ok(None)}
@@ -24,7 +24,7 @@ impl Sample {
         let sin=f64::from(sin_q)/f64::from(crate::compositor::ROT_Q);
         let shift_x=ax*base_w-(cos*ax*f64::from(w)-sin*ay*f64::from(h));
         let shift_y=ay*base_h-(sin*ax*f64::from(w)+cos*ay*f64::from(h));
-        Ok(Some(Geometry{x:(cw as i32-w as i32)/2+self.x.round().clamp(-500_000.0,500_000.0) as i32+shift_x.round() as i32,y:(ch as i32-h as i32)/2+self.y.round().clamp(-500_000.0,500_000.0) as i32+shift_y.round() as i32,width:w,height:h,opacity:self.opacity,cos_q,sin_q,color:self.color}))
+        Ok(Some(Geometry{x:(cw as i32-w as i32)/2+self.x.round().clamp(-500_000.0,500_000.0) as i32+shift_x.round() as i32,y:(ch as i32-h as i32)/2+self.y.round().clamp(-500_000.0,500_000.0) as i32+shift_y.round() as i32,width:w,height:h,opacity:self.opacity,cos_q,sin_q,color:self.color,blend_code:self.blend as u32}))
     }
 }
 pub fn samples(p:&Project,frame:u64)->Result<Vec<Sample>>{

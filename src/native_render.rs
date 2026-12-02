@@ -50,7 +50,7 @@ impl Session{
         let active=p.active_clips(tick);
         let ids:BTreeSet<_>=active.iter().map(|c|c.id.as_str()).collect();
         self.sources.retain(|id,_|ids.contains(id.as_str()));
-        let mut images:Vec<(RgbaImage,i32,i32,u32,u32,u8,i32,i32,crate::color::Matrix)>=vec![];
+        let mut images:Vec<(RgbaImage,i32,i32,u32,u32,u8,i32,i32,crate::color::Matrix,crate::color::BlendMode)>=vec![];
         for c in active{
             let a=&p.assets[&c.asset];if a.kind==MediaKind::Audio{continue}
             let local=tick-c.start;
@@ -58,14 +58,14 @@ impl Session{
             let f=self.sources.get_mut(&c.id).unwrap().at(c.source_in+local,a.kind==MediaKind::Image)?;
             let img=RgbaImage::from_raw(f.width(),f.height(),f.rgba().to_vec()).context("Invalid frame buffer")?;
             let sample=crate::frame_plan::Sample::from_clip(c,tick);
-            if let Some(g)=sample.geometry(p.width,p.height,img.width(),img.height())?{images.push((img,g.x,g.y,g.width,g.height,g.opacity,g.cos_q,g.sin_q,g.color));}
+            if let Some(g)=sample.geometry(p.width,p.height,img.width(),img.height())?{images.push((img,g.x,g.y,g.width,g.height,g.opacity,g.cos_q,g.sin_q,g.color,crate::color::BlendMode::from_code(g.blend_code)?));}
         }
         for (cap,raster) in p.captions.iter().zip(&self.captions){
             if tick<cap.words[0].start||tick>=cap.words.last().unwrap().end{continue}
             let img=raster.render_at(tick);let (w,h)=img.dimensions();
-            images.push((img,(p.width-w) as i32/2,p.height as i32-h as i32-p.height as i32/12,w,h,255,crate::compositor::ROT_Q,0,Default::default()));
+            images.push((img,(p.width-w) as i32/2,p.height as i32-h as i32-p.height as i32/12,w,h,255,crate::compositor::ROT_Q,0,Default::default(),Default::default()));
         }
-        let layers:Vec<_>=images.iter().map(|(image,x,y,width,height,opacity,cos_q,sin_q,color)|Layer{image,x:*x,y:*y,width:*width,height:*height,opacity:*opacity,cos_q:*cos_q,sin_q:*sin_q,color:*color}).collect();
+        let layers:Vec<_>=images.iter().map(|(image,x,y,width,height,opacity,cos_q,sin_q,color,blend)|Layer{image,x:*x,y:*y,width:*width,height:*height,opacity:*opacity,cos_q:*cos_q,sin_q:*sin_q,color:*color,blend:*blend}).collect();
         self.compositor.compose(p.width,p.height,&layers)
     }
 }

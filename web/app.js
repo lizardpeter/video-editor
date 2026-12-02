@@ -1,4 +1,4 @@
-import init,{BrowserProject,composite_cpu,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets} from "./pkg/video_editor.js";
+import init,{BrowserProject,composite_cpu,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes} from "./pkg/video_editor.js";
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
 import {exportVideo} from "./export.js";
@@ -86,6 +86,9 @@ function refresh(){
   field("Fade out (s)",c.fade_out/T,v=>edit([{op:"set_audio_fades",id:c.id,fade_in:c.fade_in,fade_out:Math.round(v*T)}]));
   field("Anchor X",c.anchor_x,v=>edit([{op:"set_anchor",id:c.id,x:v,y:c.anchor_y}]));
   field("Anchor Y",c.anchor_y,v=>edit([{op:"set_anchor",id:c.id,x:c.anchor_x,y:v}]));
+  const blendLabel=document.createElement("label");blendLabel.className="field";blendLabel.textContent="Blend mode";const blend=document.createElement("select");
+  for(const m of JSON.parse(blend_modes())){const o=document.createElement("option");o.value=m.id;o.textContent=m.name;blend.append(o);}
+  blend.value=c.blend;blend.onchange=()=>{try{edit([{op:"set_blend",id:c.id,blend:blend.value}]);}catch(e){status(String(e));}};blendLabel.append(blend);$("inspect").append(blendLabel);
   if(animationPanel)animationPanel.mount($("inspect"),p,c,()=>Math.min(c.duration,Math.max(0,Math.floor(frame*T*p.fps.den/p.fps.num)-c.start)));
   $("inspect").append(button("Remove clip",()=>{selected=null;edit([{op:"remove_clip",id:c.id}]);}));
   drawCaptionFonts();

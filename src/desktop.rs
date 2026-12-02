@@ -92,6 +92,11 @@ impl eframe::App for Editor {
                 anchor|=ui.add(egui::Slider::new(&mut ax,0.0..=1.0).text("Anchor X")).changed();
                 anchor|=ui.add(egui::Slider::new(&mut ay,0.0..=1.0).text("Anchor Y")).changed();
                 if anchor{self.edit(&[Edit::SetAnchor{id:c.id.clone(),x:ax,y:ay}]);}
+                let mut blend=c.blend;
+                egui::ComboBox::from_id_salt("blend-mode").selected_text(blend.label()).show_ui(ui,|ui|{
+                    for m in video_editor::color::BlendMode::ALL{ui.selectable_value(&mut blend,m,m.label());}
+                });
+                if blend!=c.blend{self.edit(&[Edit::SetBlend{id:c.id.clone(),blend}]);}
                 ui.separator();ui.heading("Animation presets");
                 let previous=self.preset_id.clone();
                 egui::ComboBox::from_id_salt("animation-preset").selected_text(self.presets.animations.get(&self.preset_id).map(|p|p.name.as_str()).unwrap_or("Select preset")).show_ui(ui,|ui|{

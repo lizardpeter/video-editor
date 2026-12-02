@@ -58,3 +58,24 @@ impl Matrix{
   g.saturation=one();g.exposure=Curve::constant(1.0);assert_eq!(g.matrix(0).apply([20,80,200]),[40,160,255]);
  }
 }
+
+/// Stable numeric IDs shared with the WGSL compositor. The project stores names.
+#[repr(u32)]
+#[derive(Debug,Default,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum BlendMode{#[default]Normal=0,Multiply=1,Screen=2,Overlay=3,Add=4,Difference=5,Darken=6,Lighten=7}
+impl BlendMode{
+    pub const ALL:[Self;8]=[Self::Normal,Self::Multiply,Self::Screen,Self::Overlay,Self::Add,Self::Difference,Self::Darken,Self::Lighten];
+    pub fn from_code(code:u32)->anyhow::Result<Self>{Self::ALL.get(code as usize).copied().ok_or_else(||anyhow::anyhow!("Unknown blend mode"))}
+    pub fn label(self)->&'static str{match self{Self::Normal=>"Normal",Self::Multiply=>"Multiply",Self::Screen=>"Screen",Self::Overlay=>"Overlay",Self::Add=>"Add",Self::Difference=>"Difference",Self::Darken=>"Darken",Self::Lighten=>"Lighten"}}
+    /// Composite into an opaque SDR backdrop, after grading and before opacity.
+    pub fn channel(self,s:u32,d:u32)->u32{match self{
+        Self::Normal=>s,Self::Multiply=>(s*d+127)/255,Self::Screen=>255-((255-s)*(255-d)+127)/255,
+        Self::Overlay=>if d<128{(2*s*d+127)/255}else{255-(2*(255-s)*(255-d)+127)/255},
+        Self::Add=>(s+d).min(255),Self::Difference=>s.abs_diff(d),Self::Darken=>s.min(d),Self::Lighten=>s.max(d)
+    }}
+}
+#[cfg(test)]mod blend_tests{
+ use super::*;
+ #[test]fn blend_channels(){let s=128;let d=64;assert_eq!(BlendMode::Multiply.channel(s,d),32);assert_eq!(BlendMode::Screen.channel(s,d),160);assert_eq!(BlendMode::Overlay.channel(s,d),64);assert_eq!(BlendMode::Difference.channel(s,d),64);assert_eq!(BlendMode::Add.channel(220,64),255);assert!(BlendMode::from_code(8).is_err());}
+}
