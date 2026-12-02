@@ -1,70 +1,93 @@
-name: CPU video generation smoke test
+name: MiniMax H3 CPU runner benchmark
 on:
   push:
     branches: ['experiment/video-cpu-benchmark']
     paths: ['.github/workflows/video-cpu-smoke.yml']
   workflow_dispatch:
+concurrency:
+  group: video-cpu-benchmark
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
-  wan-cpu:
+  h3-cpu:
     runs-on: ubuntu-24.04
-    timeout-minutes: 330
+    timeout-minutes: 340
     env:
       OMP_NUM_THREADS: '4'
-      OPENBLAS_NUM_THREADS: '4'
+      H3_LICENSE_AUTHORIZED: ${{ vars.H3_LICENSE_AUTHORIZED }}
     steps:
       - name: Inspect runner
         run: |
-          mkdir -p "$RUNNER_TEMP/video-results"
-          { date -u; lscpu; free -h; df -h; } | tee "$RUNNER_TEMP/video-results/runner.txt"
-      - name: Build native CPU inference engine
+          mkdir -p "$RUNNER_TEMP/h3-results"
+          { date -u; lscpu; free -h; df -h; swapon --show; } | tee "$RUNNER_TEMP/h3-results/runner.txt"
+      - name: Build H3-capable native CPU engine
         timeout-minutes: 45
         run: |
           set -euxo pipefail
           sudo apt-get update
           sudo apt-get install -y ninja-build libwebp-dev ffmpeg
           git clone --depth 1 --recursive --shallow-submodules https://github.com/leejet/stable-diffusion.cpp.git "$RUNNER_TEMP/sdcpp"
-          git -C "$RUNNER_TEMP/sdcpp" rev-parse HEAD | tee "$RUNNER_TEMP/video-results/engine-commit.txt"
+          git -C "$RUNNER_TEMP/sdcpp" rev-parse HEAD | tee "$RUNNER_TEMP/h3-results/engine-commit.txt"
           cmake -S "$RUNNER_TEMP/sdcpp" -B "$RUNNER_TEMP/sdcpp/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSD_CUDA=OFF -DSD_VULKAN=OFF -DSD_BUILD_EXAMPLES=ON
-          cmake --build "$RUNNER_TEMP/sdcpp/build" --target sd-cli --parallel 2 2>&1 | tee "$RUNNER_TEMP/video-results/build.log"
+          cmake --build "$RUNNER_TEMP/sdcpp/build" --target sd-cli --parallel 2 2>&1 | tee "$RUNNER_TEMP/h3-results/build.log"
           find "$RUNNER_TEMP/sdcpp/build" -type f -name sd-cli -executable -print -quit > "$RUNNER_TEMP/sd-cli-path"
           test -s "$RUNNER_TEMP/sd-cli-path"
-          "$(cat "$RUNNER_TEMP/sd-cli-path")" --help > "$RUNNER_TEMP/video-results/cli-help.txt" 2>&1 || true
-      - name: Download Apache-licensed Wan baseline
-        timeout-minutes: 45
+          "$(cat "$RUNNER_TEMP/sd-cli-path")" --help > "$RUNNER_TEMP/h3-results/cli-help.txt" 2>&1 || true
+      - name: Validate H3 inference graph without model weights
         run: |
           set -euxo pipefail
-          mkdir -p "$RUNNER_TEMP/models"
-          cd "$RUNNER_TEMP/models"
-          curl -fL --retry 4 --retry-delay 5 -o model.gguf https://huggingface.co/off-grid-ai/Wan2.1-T2V-1.3B-GGUF/resolve/main/Wan2.1-T2V-1.3B-calibrated-Q4_K_S.gguf
-          curl -fL --retry 4 --retry-delay 5 -o text.gguf https://huggingface.co/off-grid-ai/Video-Companions-GGUF/resolve/main/umt5-xxl-encoder-Q4_K_M.gguf
-          curl -fL --retry 4 --retry-delay 5 -o vae.safetensors https://huggingface.co/off-grid-ai/Video-Companions-GGUF/resolve/main/wan_2.1_vae.safetensors
-          sha256sum * | tee "$RUNNER_TEMP/video-results/model-sha256.txt"
-          ls -lh
+          cd "$RUNNER_TEMP/sdcpp/build"
+          CLI="$(cat "$RUNNER_TEMP/sd-cli-path")"
+          "$CLI" --list-devices | tee "$RUNNER_TEMP/h3-results/devices.txt"
+          "$CLI" -M dgl --script ../docs/dgl/minimax_h3/minimax-h3-text-to-av.dgl --check 2>&1 | tee "$RUNNER_TEMP/h3-results/h3-graph-check.log"
+      - name: Record authorization status
+        run: |
+          if [ "$H3_LICENSE_AUTHORIZED" != true ]; then
+            echo "H3 weight download and inference skipped: MiniMax authorization is required in excluded territories." | tee "$RUNNER_TEMP/h3-results/license-status.txt"
+          else
+            echo "H3 authorization declared by repository administrator." | tee "$RUNNER_TEMP/h3-results/license-status.txt"
+          fi
+      - name: Reclaim runner disk and download H3 components
+        if: vars.H3_LICENSE_AUTHORIZED == 'true'
+        timeout-minutes: 65
+        run: |
+          set -euxo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          if [ -n "${AGENT_TOOLSDIRECTORY:-}" ]; then sudo rm -rf "$AGENT_TOOLSDIRECTORY"; fi
           df -h
-      - name: Generate 17 frames on CPU
-        timeout-minutes: 220
+          mkdir -p "$RUNNER_TEMP/h3-models"
+          cd "$RUNNER_TEMP/h3-models"
+          curl -fL --retry 4 --retry-delay 5 -o diffusion.gguf https://huggingface.co/unsloth/MiniMax-H3-GGUF/resolve/main/minimax_h3_fl2va_pruned-Q2_K.gguf
+          curl -fL --retry 4 --retry-delay 5 -o text.gguf https://huggingface.co/leejet/MiniMax-H3-GGUF/resolve/main/qwen3vl_32b_minimax_h3-Q2_K_M.gguf
+          curl -fL --retry 4 --retry-delay 5 -o video-vae.safetensors https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_fp16.safetensors
+          curl -fL --retry 4 --retry-delay 5 -o audio-vae.safetensors https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors
+          sha256sum * | tee "$RUNNER_TEMP/h3-results/model-sha256.txt"
+          df -h
+          ls -lh
+      - name: Generate minimal H3 audio-video clip
+        if: vars.H3_LICENSE_AUTHORIZED == 'true'
+        timeout-minutes: 210
         run: |
           set -euxo pipefail
-          R="$RUNNER_TEMP/video-results"
-          M="$RUNNER_TEMP/models"
+          R="$RUNNER_TEMP/h3-results"
+          M="$RUNNER_TEMP/h3-models"
           CLI="$(cat "$RUNNER_TEMP/sd-cli-path")"
           export CUDA_VISIBLE_DEVICES=""
           vmstat 15 > "$R/vmstat.txt" &
           MON=$!
           trap 'kill "$MON" 2>/dev/null || true' EXIT
-          /usr/bin/time -v -o "$R/time.txt" timeout --signal=TERM --kill-after=30s 205m "$CLI" \
-            -M vid_gen --diffusion-model "$M/model.gguf" --t5xxl "$M/text.gguf" --vae "$M/vae.safetensors" \
-            -p "High quality 3D animated film, a cheerful anthropomorphic strawberry with expressive eyes waves in a warm sunlit wooden kitchen, smooth motion, fixed camera" \
-            -W 256 -H 256 --video-frames 17 --fps 16 --steps 4 --cfg-scale 1.0 --sampling-method euler --seed 42 --rng cpu --threads 4 --diffusion-fa --vae-tiling -v -o "$R/sample.avi" 2>&1 | tee "$R/inference.log"
-          ffmpeg -hide_banner -y -i "$R/sample.avi" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$R/sample.mp4" 2>&1 | tee "$R/encode.log"
-          ffprobe -v error -show_format -show_streams -of json "$R/sample.mp4" > "$R/video.json"
-      - name: Upload video and diagnostics
+          /usr/bin/time -v -o "$R/time.txt" timeout --signal=TERM --kill-after=30s 195m "$CLI" \
+            -M vid_gen --diffusion-model "$M/diffusion.gguf" --llm "$M/text.gguf" --vae "$M/video-vae.safetensors" --audio-vae "$M/audio-vae.safetensors" \
+            -p "A cinematic 3D animated strawberry character smiles in a warm wooden kitchen and says hello. Gentle motion, subtle room ambience, fixed camera." \
+            -W 256 -H 256 --video-frames 22 --fps 24 --steps 4 --cfg-scale 1.0 --seed 42 --rng cpu --threads 4 --diffusion-fa --vae-tiling --offload-to-cpu -v -o "$R/h3-sample.avi" 2>&1 | tee "$R/inference.log"
+          ffmpeg -hide_banner -y -i "$R/h3-sample.avi" -c:v libx264 -c:a aac -pix_fmt yuv420p -movflags +faststart "$R/h3-sample.mp4" 2>&1 | tee "$R/encode.log"
+          ffprobe -v error -show_format -show_streams -of json "$R/h3-sample.mp4" > "$R/video.json"
+      - name: Upload H3 benchmark diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: wan-cpu-smoke-results
-          path: ${{ runner.temp }}/video-results/
+          name: h3-cpu-benchmark-results
+          path: ${{ runner.temp }}/h3-results/
           if-no-files-found: warn
           retention-days: 7
