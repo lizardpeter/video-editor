@@ -48,3 +48,16 @@ assert m['start_frame']==15 and m['end_frame_exclusive']==18
 assert len(list(pathlib.Path('frames').glob('*.png')))==3
 PY
 if "$bin" render-frames project.json frames --start 15 --end 18; then exit 1; fi
+
+"$bin" mix-audio project.json mixed.wav
+python3 - <<'PY'
+import struct
+b=open("mixed.wav","rb").read()
+assert b[:4]==b"RIFF" and b[8:12]==b"WAVE"
+assert struct.unpack_from("<H",b,20)[0]==3
+assert struct.unpack_from("<I",b,24)[0]==48000
+assert len(b)==44+48000*2*4
+s=struct.unpack_from("<"+"f"*((len(b)-44)//4),b,44)
+assert max(abs(x) for x in s)>0.01
+PY
+sha256sum -c input.sha256

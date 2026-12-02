@@ -1,0 +1,65 @@
+//! Decode each referenced source to a temporary PCM cache; mix in bounded blocks.
+use anyhow::{bail,Context,Result};
+use std::{collections::{BTreeMap,BTreeSet},fs::File,io::{Read,Write,Seek,SeekFrom,BufWriter},path::{Path,PathBuf},process::Stdio};
+use crate::{Project,MediaKind,project_root,audio::{self,Span}};
+pub struct Session{project:Project,_cache:tempfile::TempDir,files:BTreeMap<String,File>}
+impl Session{
+    pub fn new(p:&Project,path:&Path)->Result<Self>{
+        p.validate()?;
+        let cache=tempfile::tempdir()?;
+        let root=project_root(path).canonicalize()?;
+        let ids:BTreeSet<_>=p.clips.iter().filter(|c|c.gain>0.0&&{let a=&p.assets[&c.asset];a.kind==MediaKind::Audio||(a.kind==MediaKind::Video&&a.has_audio)}).map(|c|c.asset.clone()).collect();
+        let mut files=BTreeMap::new();
+        for (i,id) in ids.into_iter().enumerate(){
+            let source=root.join(&p.assets[&id].path).canonicalize()?;
+            let target=cache.path().join(format!("{i}.f32"));
+            let status=crate::media::command("ffmpeg")?.args(["-hide_banner","-loglevel","error","-nostdin","-n","-protocol_whitelist","file","-i"]).arg(source)
+                .args(["-map","0:a:0","-vn","-sn","-dn","-ac","2","-ar","48000","-f","f32le"]).arg(&target)
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).status().context("Decode source audio")?;
+            if !status.success(){bail!("Audio decode failed for asset {id}: {status}")}
+            let file=File::open(target)?;if file.metadata()?.len()%8!=0{bail!("Invalid decoded PCM")}
+            files.insert(id,file);
+        }
+        Ok(Self{project:p.clone(),_cache:cache,files})
+    }
+    pub fn block(&mut self,start:u64,frames:usize)->Result<Vec<f32>>{
+        let files=&mut self.files;
+        audio::mix(&self.project,start,frames,|s:&Span|{
+            let f=files.get_mut(&s.asset).context("Missing decoded audio asset")?;
+            f.seek(SeekFrom::Start(s.source_sample.checked_mul(8).context("PCM offset overflow")?))?;
+            let n=s.frames.checked_mul(8).context("PCM range overflow")?;
+            let mut bytes=Vec::with_capacity(n as usize);f.take(n).read_to_end(&mut bytes)?;
+            if bytes.len()%8!=0{bail!("Truncated PCM sample")}
+            Ok(bytes.chunks_exact(4).map(|b|f32::from_le_bytes(b.try_into().unwrap())).collect())
+        })
+    }
+    pub fn write_pcm(&mut self,writer:&mut impl Write)->Result<()>{
+        let total=audio::sample_ceil(self.project.duration)?;
+        let mut at=0;
+        while at<total{
+            let n=(total-at).min(audio::BLOCK as u64) as usize;
+            let samples=self.block(at,n)?;
+            let mut bytes=Vec::with_capacity(samples.len()*4);
+            for s in samples{bytes.extend_from_slice(&s.to_le_bytes());}
+            writer.write_all(&bytes)?;at+=n as u64;
+        }
+        Ok(())
+    }
+}
+pub fn raw_mix(p:&Project,path:&Path,out:&Path)->Result<()>{
+    let mut session=Session::new(p,path)?;
+    let mut file=tempfile::NamedTempFile::new_in(project_root(out))?;
+    {let mut w=BufWriter::new(file.as_file_mut());session.write_pcm(&mut w)?;w.flush()?;}
+    file.persist_noclobber(out).map_err(|e|e.error)?;Ok(())
+}
+pub fn wav_mix(p:&Project,path:&Path,out:&Path)->Result<()>{
+    let len=u32::try_from(audio::sample_ceil(p.duration)?.checked_mul(8).context("WAV size overflow")?).context("WAV exceeds RIFF size limit")?;
+    let riff=len.checked_add(36).context("WAV size overflow")?;
+    let mut session=Session::new(p,path)?;
+    let mut f=tempfile::NamedTempFile::new_in(project_root(out))?;
+    f.write_all(b"RIFF")?;f.write_all(&riff.to_le_bytes())?;f.write_all(b"WAVEfmt ")?;f.write_all(&16u32.to_le_bytes())?;
+    f.write_all(&3u16.to_le_bytes())?;f.write_all(&2u16.to_le_bytes())?;f.write_all(&48000u32.to_le_bytes())?;f.write_all(&384000u32.to_le_bytes())?;
+    f.write_all(&8u16.to_le_bytes())?;f.write_all(&32u16.to_le_bytes())?;f.write_all(b"data")?;f.write_all(&len.to_le_bytes())?;
+    {let mut w=BufWriter::new(f.as_file_mut());session.write_pcm(&mut w)?;w.flush()?;}
+    f.persist_noclobber(out).map_err(|e|e.error)?;Ok(())
+}

@@ -1,5 +1,5 @@
 //! Shared native frame pipeline for preview and export. FFmpeg handles I/O only
-//! (temporary subprocess encoder and audio mixer until their native replacements).
+//! (temporary subprocess codec bridge; audio mixing is handled by Rust).
 use anyhow::{bail,Context,Result};
 use std::{collections::{BTreeMap,BTreeSet},path::{Path,PathBuf},io::{Write,BufWriter},process::Stdio};
 use image::RgbaImage;
@@ -103,17 +103,10 @@ fn render_attempt(p:&Project,path:&Path,out:&Path,mode:Acceleration,encoder:&cra
     let fps=format!("{}/{}",p.fps.num,p.fps.den);
     cmd.args(["-hide_banner","-loglevel","error","-nostdin","-n"]);encoder.apply_init(&mut cmd);
     cmd.args(["-f","rawvideo","-pixel_format","rgba","-video_size",&format!("{}x{}",p.width,p.height),"-framerate",&fps,"-i","pipe:0"]);
-    let mut filters=vec![];let mut inputs=vec![];let mut index=1;
-    for c in &p.clips{
-        let a=&p.assets[&c.asset];if a.kind!=MediaKind::Audio&&!a.has_audio{continue}
-        cmd.arg("-i").arg(session.root.join(&a.path).canonicalize().context("Resolve audio source")?);
-        let delay=i128::from(c.start)*48_000/i128::from(TICKS_PER_SECOND);
-        filters.push(format!("[{index}:a]atrim=start={:.9}:duration={:.9},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={:.9},adelay={delay}S:all=1[a{index}]",seconds(c.source_in),seconds(c.duration),c.gain));
-        inputs.push(format!("[a{index}]"));index+=1;
-    }
-    filters.push(format!("anullsrc=r=48000:cl=stereo:d={:.9}[silence]",seconds(p.duration)));inputs.push("[silence]".into());
-    filters.push(format!("{}amix=inputs={}:normalize=0:duration=longest,atrim=duration={:.9}[outa]",inputs.join(""),inputs.len(),seconds(p.duration)));
-    cmd.args(["-filter_complex",&filters.join(";"),"-map","0:v","-map","[outa]","-t",&format!("{:.9}",seconds(p.duration))]);encoder.apply_video(&mut cmd);cmd.args(["-c:a","aac","-b:a","192k","-movflags","+faststart","-f","mp4"]).arg(&tmp).stdin(Stdio::piped()).stderr(Stdio::inherit()).stdout(Stdio::null());
+    let pcm=temp.path().join("mix.f32");
+    crate::native_audio::raw_mix(p,path,&pcm)?;
+    cmd.args(["-f","f32le","-ar","48000","-ac","2","-i"]).arg(&pcm);
+    cmd.args(["-map","0:v","-map","1:a","-t",&format!("{:.9}",seconds(p.duration))]);encoder.apply_video(&mut cmd);cmd.args(["-c:a","aac","-b:a","192k","-movflags","+faststart","-f","mp4"]).arg(&tmp).stdin(Stdio::piped()).stderr(Stdio::inherit()).stdout(Stdio::null());
     let mut child=cmd.spawn().map_err(|e|ExportError::Encoder(e.into()))?;
     let result=(||->std::result::Result<(),ExportError>{
         let mut writer=BufWriter::new(child.stdin.take().ok_or_else(||ExportError::Encoder(anyhow::anyhow!("Encoder stdin")))?);

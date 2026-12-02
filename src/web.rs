@@ -18,6 +18,17 @@ impl BrowserProject{
     pub fn apply(&mut self,json:&str)->std::result::Result<(),JsValue>{js((||{let edits:Vec<Edit>=serde_json::from_str(json)?;self.project.apply(&edits)})())}
     pub fn plan(&self,frame:u32)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&frame_plan::samples(&self.project,u64::from(frame))?)?))())}
     pub fn geometry(&self,frame:u32,clip:&str,width:u32,height:u32)->std::result::Result<String,JsValue>{js((||{let sample=frame_plan::samples(&self.project,u64::from(frame))?.into_iter().find(|s|s.clip==clip).context("Clip is not active")?;Ok(serde_json::to_string(&sample.geometry(self.project.width,self.project.height,width,height)?)?)})())}
+    pub fn audio_plan(&self,start:u32,frames:u32)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::audio::plan(&self.project,u64::from(start),u64::from(frames))?)?))())}
+    pub fn mix_audio(&self,start:u32,frames:u32,pcm:&[f32],lengths:&[u32])->std::result::Result<Vec<f32>,JsValue>{js((||{
+        let mut offset=0usize;let mut index=0usize;
+        let result=crate::audio::mix(&self.project,u64::from(start),frames as usize,|_|{
+            let len=*lengths.get(index).context("Missing PCM length")? as usize;
+            let end=offset.checked_add(len).context("PCM size overflow")?;
+            let samples=pcm.get(offset..end).context("Missing PCM samples")?.to_vec();index+=1;offset=end;Ok(samples)
+        })?;
+        if offset!=pcm.len()||index!=lengths.len(){bail!("Extra PCM input")}
+        Ok(result)
+    })())}
     pub fn caption_rgba(&self,index:u32,frame:u32,font:&[u8])->std::result::Result<Vec<u8>,JsValue>{js((||{
         let cap=self.project.captions.get(index as usize).context("Caption index")?;
         let tick=self.project.fps.frame_tick(u64::from(frame))?;

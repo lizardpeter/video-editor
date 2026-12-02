@@ -17,3 +17,7 @@ pub mod native_render;
 pub mod encoder;
 #[cfg(all(feature="web",target_arch="wasm32"))]
 pub mod web;
+
+pub mod audio;
+#[cfg(all(feature="native-media",not(target_arch="wasm32")))]
+pub mod native_audio;
