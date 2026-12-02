@@ -94,7 +94,7 @@ impl Catalog{
         for property in Property::ALL{
             let curve=property.get(c);
             if curve.keys.is_empty(){continue}
-            ensure!(curve.keys.last().unwrap().tick<=c.duration,"Keyframe outside clip; trim or move keys before capturing");
+            ensure!(curve.keys[0].tick>=0&&curve.keys.last().unwrap().tick<=c.duration,"Clip has inherited keys outside its bounds; move or replace them before exact preset capture");
             let (mode,divisor)=match property{Property::X=>(ValueMode::CanvasAbsolute,p.width as f64),Property::Y=>(ValueMode::CanvasAbsolute,p.height as f64),_=>(ValueMode::Absolute,1.0)};
             let mut keys=vec![];
             if curve.keys[0].tick>0{keys.push(PresetKey{at:0.0,value:curve.sample(0)/divisor,easing:EaseRef::Inline(Easing::Hold)});}

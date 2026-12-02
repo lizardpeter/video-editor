@@ -10,13 +10,20 @@ let animationPanel=null;
 const audio=new BrowserAudio();let audioMix=null,audioVersion=-1,preparing=null;
 const $=id=>document.getElementById(id), T=240000, media=new Map(),fonts=new Map(),bundledIds=new Set();
 let exporting=null,displayedFrame=null;
+const undoStack=[],redoStack=[],HISTORY_LIMIT=32*1024*1024;
 let engine,comp,library=null,defaultFont=null,fontMetadata=new Map(),saveChain=Promise.resolve(),frame=0,selected=null,playing=false,epoch=0,busy=false,pending=false,modeChanging=false,projectGeneration=0;
 const canvas=$("view"),ctx=canvas.getContext("2d",{alpha:false}),scratch=document.createElement("canvas"),sc=scratch.getContext("2d",{willReadFrequently:true});
 const status=s=>$("status").textContent=s;
 function model(){return JSON.parse(engine.json());}
 function maxFrame(p=model()){return Math.max(0,Math.ceil(p.duration*p.fps.num/(T*p.fps.den))-1);}
 function stopPlayback(){playing=false;epoch++;audio.stop();preparing?.abort();preparing=null;$("play").textContent="Play";}
-function edit(ops){stopPlayback();ops=ops.map(op=>op.op==="add_caption"&&!op.caption.font_id&&defaultFont?{...op,caption:{...op.caption,font_id:defaultFont}}:op);engine.apply(JSON.stringify(ops));projectGeneration++;refresh();request();saveDraft();}
+function pushHistory(stack,json){if(json.length*2>HISTORY_LIMIT){stack.length=0;return;}stack.push(json);let size=stack.reduce((n,v)=>n+v.length*2,0);while(stack.length>64||size>HISTORY_LIMIT){size-=stack.shift().length*2;}}
+function clearHistory(){undoStack.length=0;redoStack.length=0;}
+function edit(ops){stopPlayback();ops=ops.map(op=>op.op==="add_caption"&&!op.caption.font_id&&defaultFont?{...op,caption:{...op.caption,font_id:defaultFont}}:op);const before=engine.json();engine.apply(JSON.stringify(ops));pushHistory(undoStack,before);redoStack.length=0;projectGeneration++;refresh();request();saveDraft();}
+function restoreHistory(from,to){
+  if(!from.length||exporting||modeChanging)return;
+  const replacement=new BrowserProject(from.at(-1));stopPlayback();pushHistory(to,engine.json());from.pop();engine.free();engine=replacement;projectGeneration++;displayedFrame=null;refresh();request();saveDraft();
+}
 function saveDraft(){if(!library)return;const json=engine.json();saveChain=saveChain.catch(()=>{}).then(()=>library.set("draft",json)).catch(e=>status("Draft not saved: "+e));}
 function drawFonts(){
   $("fonts").replaceChildren();
@@ -55,6 +62,8 @@ function id(prefix){return prefix+"-"+crypto.randomUUID();}
 function updateBackend(){$("backend").textContent=comp.backend+(comp.reason?" · fallback":"");}
 function refresh(){
   const p=model();frame=Math.min(frame,maxFrame(p));$("scrub").max=maxFrame(p);$("scrub").value=frame;
+  $("undo").disabled=!undoStack.length;$("redo").disabled=!redoStack.length;
+  if(selected&&!p.clips.some(c=>c.id===selected))selected=null;
   $("shutter-samples").value=p.motion_blur.samples;$("shutter-angle").value=p.motion_blur.shutter_angle;
   $("time").textContent=(frame*p.fps.den/p.fps.num).toFixed(2)+" s";
   $("assets").replaceChildren();
@@ -67,7 +76,7 @@ function refresh(){
       await bind(key,file,a.kind,el=>{
         const duration=a.kind==="image"?a.duration:Math.floor(el.duration*T);
         engine.apply(JSON.stringify([{op:"relink_asset",id:key,asset:{...a,path:file.name,duration}}]));
-        projectGeneration++;saveDraft();
+        clearHistory();projectGeneration++;saveDraft();
       });
     }refresh();request();}catch(e){status(String(e));}};
     d.append(document.createElement("br"));if(!a.generator)d.append(button("Relink",()=>relink.click()),relink);d.append(button("Insert",()=>{const start=Math.floor(frame*T*p.fps.den/p.fps.num),duration=Math.min(a.duration,p.duration-start);edit([{op:"add_clip",clip:{id:id("clip"),asset:key,start,source_in:0,duration,track:Math.max(-1,...p.clips.map(c=>c.track))+1}}]);}));
@@ -99,7 +108,10 @@ function refresh(){
   selectSetting("Mask shape",ro.masks,c.mask.kind,v=>edit([{op:"set_mask",id:c.id,kind:v,invert:c.mask.invert}]));
   const inv=document.createElement("label");inv.className="field";inv.textContent="Invert mask";const check=document.createElement("input");check.type="checkbox";check.checked=c.mask.invert;check.onchange=()=>edit([{op:"set_mask",id:c.id,kind:c.mask.kind,invert:check.checked}]);inv.append(check);$("inspect").append(inv);
   if(animationPanel)animationPanel.mount($("inspect"),p,c,()=>Math.min(c.duration,Math.max(0,Math.floor(frame*T*p.fps.den/p.fps.num)-c.start)));
-  $("inspect").append(button("Remove clip",()=>{selected=null;edit([{op:"remove_clip",id:c.id}]);}));
+  const split=button("Split at playhead",()=>{try{const newId=id("clip"),tick=Math.floor(frame*T*p.fps.den/p.fps.num);edit([{op:"split_clip",id:c.id,new_id:newId,tick}]);selected=newId;refresh();}catch(e){status(String(e));}});
+  const local=Math.floor(frame*T*p.fps.den/p.fps.num)-c.start;split.disabled=local<=0||local>=c.duration;
+  const duplicate=button("Duplicate on new track",()=>{try{const newId=id("clip");edit([{op:"duplicate_clip",id:c.id,new_id:newId,start:c.start,track:Math.max(...p.clips.map(v=>v.track))+1}]);selected=newId;refresh();}catch(e){status(String(e));}});
+  $("inspect").append(split,duplicate,button("Remove clip",()=>{selected=null;edit([{op:"remove_clip",id:c.id}]);}));
   drawCaptionFonts();
 }
 function drawCaptionFonts(){
@@ -243,8 +255,10 @@ async function boot(){
   };
   $("import").onchange=async()=>{for(const file of $("import").files){try{const kind=file.type.startsWith("image/")?"image":file.type.startsWith("audio/")?"audio":"video",key=id("asset"),el=await bind(key,file,kind);const duration=kind==="image"?5*T:Math.floor(el.duration*T);let has_audio=kind==="audio";if(kind==="video"){try{await audio.decode(file);has_audio=true;}catch(e){console.warn("Browser could not probe video audio; use native media import for unsupported formats",e);}}edit([{op:"add_asset",id:key,asset:{path:file.name,kind,duration,has_audio}}]);}catch(e){status(String(e));}}$("import").value="";};
   $("font").onchange=async()=>{try{for(const file of $("font").files){if(!/\.(ttf|otf)$/i.test(file.name))continue;await importFont(new Uint8Array(await file.arrayBuffer()));}$("font").value="";}catch(e){status(String(e));}};
+  $("undo").onclick=()=>restoreHistory(undoStack,redoStack);$("redo").onclick=()=>restoreHistory(redoStack,undoStack);
+  document.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&!["INPUT","TEXTAREA","SELECT"].includes(document.activeElement?.tagName)&&!exporting&&!modeChanging&&(e.key.toLowerCase()==="z"||e.key.toLowerCase()==="y")){e.preventDefault();if(e.shiftKey||e.key.toLowerCase()==="y")restoreHistory(redoStack,undoStack);else restoreHistory(undoStack,redoStack);}});
   $("save").onclick=()=>download(new Blob([engine.json()],{type:"application/json"}),"project.json");
-  $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());stopPlayback();projectGeneration++;for(const src of media.values())URL.revokeObjectURL(src.url);media.clear();generatedCache.clear();engine.free();engine=replacement;frame=0;selected=null;refresh();request();saveDraft();}catch(e){status(String(e));}};
+  $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());stopPlayback();projectGeneration++;for(const src of media.values())URL.revokeObjectURL(src.url);media.clear();generatedCache.clear();clearHistory();engine.free();engine=replacement;frame=0;selected=null;refresh();request();saveDraft();}catch(e){status(String(e));}};
   $("png").onclick=()=>{if(displayedFrame!==frame||busy){status("Wait for the requested preview frame");return;}canvas.toBlob(b=>{if(b)download(b,"frame-"+displayedFrame+".png");},"image/png");};
   $("export").onclick=startExport;
   $("cancel").onclick=()=>exporting?.abort();

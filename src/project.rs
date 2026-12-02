@@ -22,6 +22,9 @@ pub struct Asset {pub path:PathBuf,pub kind:MediaKind,pub duration:i64,#[serde(d
 impl Asset{
     pub fn generated(name:String,duration:i64,generator:crate::generator::Generator)->Self{Self{path:name.into(),kind:MediaKind::Image,duration,has_audio:false,generator:Some(generator)}}
 }
+/// A split clip retains the parent envelope's original time domain.
+#[derive(Debug,Clone,Copy,Serialize,Deserialize,PartialEq,Eq)]
+pub struct FadeWindow{pub offset:i64,pub duration:i64}
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct Clip {
     pub id:String,pub asset:String,pub start:i64,pub source_in:i64,pub duration:i64,pub track:i32,
@@ -30,6 +33,7 @@ pub struct Clip {
     #[serde(default="zero")]pub pan:Curve,
     #[serde(default)]pub fade_in:i64,
     #[serde(default)]pub fade_out:i64,
+    #[serde(default,skip_serializing_if="Option::is_none")]pub fade_window:Option<FadeWindow>,
     #[serde(default="half")]pub anchor_x:f64,
     #[serde(default="half")]pub anchor_y:f64,
     #[serde(default="zero")]pub x:Curve,
@@ -48,7 +52,8 @@ fn half()->f64{0.5}
 fn zero()->Curve{Curve::constant(0.0)}
 fn unit_curve()->Curve{Curve::constant(1.0)}
 impl Clip {
-    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,volume:unit_curve(),pan:zero(),fade_in:0,fade_out:0,anchor_x:0.5,anchor_y:0.5,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero(),grade:Default::default(),blend:Default::default(),sampling:Default::default(),mask:Default::default()}}
+    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,volume:unit_curve(),pan:zero(),fade_in:0,fade_out:0,fade_window:None,anchor_x:0.5,anchor_y:0.5,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero(),grade:Default::default(),blend:Default::default(),sampling:Default::default(),mask:Default::default()}}
+    pub fn envelope(&self)->FadeWindow{self.fade_window.unwrap_or(FadeWindow{offset:0,duration:self.duration})}
     pub fn end(&self)->Option<i64>{self.start.checked_add(self.duration)}
 }
 #[derive(Debug,Clone,Serialize,Deserialize)]
@@ -108,6 +113,8 @@ pub enum Edit {
     MoveClip {id:String,start:i64,track:i32},
     TrimClip {id:String,source_in:i64,duration:i64},
     RemoveClip {id:String},
+    SplitClip {id:String,new_id:String,tick:i64},
+    DuplicateClip {id:String,new_id:String,start:i64,track:i32},
     SetDuration {duration:i64},
     SetMotionBlur {settings:crate::temporal::MotionBlur},
     SetGain {id:String,gain:f64},
@@ -137,7 +144,9 @@ impl Project {
         let mut ids=BTreeSet::new();
         for c in &self.clips {
             let a=self.assets.get(&c.asset).ok_or_else(||anyhow!("Unknown asset {}",c.asset))?;
-            if c.id.is_empty()||!ids.insert(&c.id)||c.start<0||c.source_in<0||c.duration<=0||c.end().filter(|e|*e<=self.duration).is_none()||c.source_in.checked_add(c.duration).filter(|e|a.kind==MediaKind::Image||*e<=a.duration).is_none()||!c.gain.is_finite()||c.gain<0.0||c.gain>64.0||c.fade_in<0||c.fade_out<0||c.fade_in>c.duration||c.fade_out>c.duration||!(0.0..=1.0).contains(&c.anchor_x)||!(0.0..=1.0).contains(&c.anchor_y)||!c.x.valid()||!c.y.valid()||!c.scale_x.valid()||!c.scale_y.valid()||!c.opacity.valid()||!c.rotation.valid()||!c.grade.valid()||!c.mask.valid()||!c.volume.valid()||!c.pan.valid(){bail!("Invalid clip {}",c.id)}
+            let env=c.envelope();
+            if env.offset<0||env.duration<=0||env.offset.checked_add(c.duration).is_none_or(|t|t>env.duration){bail!("Invalid audio envelope {}",c.id)}
+            if c.id.is_empty()||!ids.insert(&c.id)||c.start<0||c.source_in<0||c.duration<=0||c.end().filter(|e|*e<=self.duration).is_none()||c.source_in.checked_add(c.duration).filter(|e|a.kind==MediaKind::Image||*e<=a.duration).is_none()||!c.gain.is_finite()||c.gain<0.0||c.gain>64.0||c.fade_in<0||c.fade_out<0||c.fade_in>env.duration||c.fade_out>env.duration||!(0.0..=1.0).contains(&c.anchor_x)||!(0.0..=1.0).contains(&c.anchor_y)||!c.x.valid()||!c.y.valid()||!c.scale_x.valid()||!c.scale_y.valid()||!c.opacity.valid()||!c.rotation.valid()||!c.grade.valid()||!c.mask.valid()||!c.volume.valid()||!c.pan.valid(){bail!("Invalid clip {}",c.id)}
         }
         for c in &self.captions {
             if c.font_id.as_ref().is_some_and(|id|id.len()!=64||!id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))) {bail!("Invalid caption font ID")}
@@ -161,12 +170,14 @@ impl Project {
                 },
                 Edit::AddClip{clip}=>p.clips.push(clip.clone()),
                 Edit::MoveClip{id,start,track}=>{let c=p.clip_mut(id)?;c.start=*start;c.track=*track;},
-                Edit::TrimClip{id,source_in,duration}=>{let c=p.clip_mut(id)?;c.source_in=*source_in;c.duration=*duration;c.fade_in=c.fade_in.min(*duration);c.fade_out=c.fade_out.min(*duration);},
+                Edit::TrimClip{id,source_in,duration}=>{let c=p.clip_mut(id)?;c.source_in=*source_in;c.duration=*duration;c.fade_in=c.fade_in.min(*duration);c.fade_out=c.fade_out.min(*duration);c.fade_window=None;},
+                Edit::SplitClip{id,new_id,tick}=>p.split_clip(id,new_id,*tick)?,
+                Edit::DuplicateClip{id,new_id,start,track}=>{let mut c=p.clip_mut(id)?.clone();c.id=new_id.clone();c.start=*start;c.track=*track;p.clips.push(c);},
                 Edit::RemoveClip{id}=>{let n=p.clips.len();p.clips.retain(|c|&c.id!=id);if n==p.clips.len(){bail!("Unknown clip {id}")}},
                 Edit::SetDuration{duration}=>p.duration=*duration,
                 Edit::SetMotionBlur{settings}=>p.motion_blur=*settings,
                 Edit::SetGain{id,gain}=>p.clip_mut(id)?.gain=*gain,
-                Edit::SetAudioFades{id,fade_in,fade_out}=>{let c=p.clip_mut(id)?;c.fade_in=*fade_in;c.fade_out=*fade_out;},
+                Edit::SetAudioFades{id,fade_in,fade_out}=>{let c=p.clip_mut(id)?;c.fade_in=*fade_in;c.fade_out=*fade_out;c.fade_window=None;},
                 Edit::SetBlend{id,blend}=>p.clip_mut(id)?.blend=*blend,
                 Edit::SetSampling{id,sampling}=>p.clip_mut(id)?.sampling=*sampling,
                 Edit::SetMask{id,kind,invert}=>{let c=p.clip_mut(id)?;c.mask.kind=*kind;c.mask.invert=*invert;},
@@ -175,7 +186,7 @@ impl Project {
                 Edit::SetRotation{id,rotation}=>p.clip_mut(id)?.rotation=rotation.clone(),
                 Edit::SetTransform{id,scale_x,scale_y,opacity}=>{let c=p.clip_mut(id)?;c.scale_x=scale_x.clone();c.scale_y=scale_y.clone();c.opacity=opacity.clone();},
                 Edit::SetCurve{id,property,curve}=>*property.curve(p.clip_mut(id)?)=curve.clone(),
-                Edit::SetKeyframe{id,property,key}=>property.curve(p.clip_mut(id)?).set_key(key.clone()),
+                Edit::SetKeyframe{id,property,key}=>{if key.tick<0{bail!("New keyframes require nonnegative clip-local time")};property.curve(p.clip_mut(id)?).set_key(key.clone())},
                 Edit::RemoveKeyframe{id,property,tick}=>{if !property.curve(p.clip_mut(id)?).remove_key(*tick){bail!("No keyframe at tick {tick}")}},
                 Edit::AddCaption{caption}=>p.captions.push(caption.clone()),
                 Edit::SetCaptionStyle{id,style}=>p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.style=style.clone(),
@@ -183,6 +194,22 @@ impl Project {
             }
         }
         p.validate()?; *self=p; Ok(())
+    }
+    fn split_clip(&mut self,id:&str,new_id:&str,tick:i64)->Result<()>{
+        let idx=self.clips.iter().position(|c|c.id==id).ok_or_else(||anyhow!("Unknown clip {id}"))?;
+        let mut left=self.clips[idx].clone();
+        let cut=tick.checked_sub(left.start).context("Split time overflow")?;
+        if cut<=0||cut>=left.duration{bail!("Split must be strictly inside the clip")}
+        let mut right=left.clone();right.id=new_id.into();right.start=tick;
+        right.source_in=right.source_in.checked_add(cut).context("Source trim overflow")?;
+        right.duration-=cut;left.duration=cut;
+        for property in Property::ALL{let shifted=property.get(&right).shifted(-cut)?;*property.curve(&mut right)=shifted;}
+        if left.fade_in!=0||left.fade_out!=0||left.fade_window.is_some(){
+            let original=self.clips[idx].envelope();
+            left.fade_window=Some(original);
+            right.fade_window=Some(FadeWindow{offset:original.offset.checked_add(cut).context("Fade offset overflow")?,duration:original.duration});
+        }
+        self.clips[idx]=left;self.clips.insert(idx+1,right);Ok(())
     }
     fn clip_mut(&mut self,id:&str)->Result<&mut Clip>{self.clips.iter_mut().find(|c|c.id==id).ok_or_else(||anyhow!("Unknown clip {id}"))}
     pub fn active_clips(&self,tick:i64)->Vec<&Clip>{let mut v:Vec<_>=self.clips.iter().filter(|c|c.start<=tick&&c.end().is_some_and(|e|tick<e)).collect();v.sort_by_key(|c|c.track);v}

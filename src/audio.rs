@@ -14,7 +14,7 @@ pub fn sample_floor(tick:i64)->Result<u64>{
     u64::try_from(i128::from(tick)*i128::from(RATE)/i128::from(TICKS_PER_SECOND)).context("Audio time overflow")
 }
 #[derive(Debug,Clone,Serialize)]
-pub struct Span{pub asset:String,pub source_sample:u64,pub output_offset:u64,pub frames:u64,pub gain:f64,pub local_tick:i64,pub duration:i64,pub fade_in:i64,pub fade_out:i64,#[serde(skip)]pub volume:crate::animation::Curve,#[serde(skip)]pub pan:crate::animation::Curve}
+pub struct Span{pub asset:String,pub source_sample:u64,pub output_offset:u64,pub frames:u64,pub gain:f64,pub local_tick:i64,pub duration:i64,pub fade_in:i64,pub fade_out:i64,pub fade_offset:i64,pub fade_duration:i64,#[serde(skip)]pub volume:crate::animation::Curve,#[serde(skip)]pub pan:crate::animation::Curve}
 pub fn plan(p:&Project,start:u64,frames:u64)->Result<Vec<Span>>{
     let end=start.checked_add(frames).context("Audio range overflow")?.min(sample_ceil(p.duration)?);
     let mut spans=vec![];
@@ -24,9 +24,12 @@ pub fn plan(p:&Project,start:u64,frames:u64)->Result<Vec<Span>>{
         let first=sample_ceil(c.start)?;let last=sample_ceil(c.end().context("Clip end overflow")?)?;
         let left=first.max(start);let right=last.min(end);
         if left>=right{continue}
-        let source_sample=sample_floor(c.source_in)?.checked_add(left-first).context("Source sample overflow")?;
         let local_tick=i64::try_from(i128::from(left)*5-i128::from(c.start)).context("Audio local time overflow")?;
-        spans.push(Span{asset:c.asset.clone(),source_sample,output_offset:left-start,frames:right-left,gain:c.gain,local_tick,duration:c.duration,fade_in:c.fade_in,fade_out:c.fade_out,volume:c.volume.clone(),pan:c.pan.clone()});
+        // Calculate from absolute timeline phase, so even a split at a fractional
+        // sample boundary retains exactly the same source-sample mapping.
+        let source_sample=sample_floor(c.source_in.checked_add(local_tick).context("Source sample overflow")?)?;
+        let env=c.envelope();
+        spans.push(Span{asset:c.asset.clone(),source_sample,output_offset:left-start,frames:right-left,gain:c.gain,local_tick,duration:c.duration,fade_in:c.fade_in,fade_out:c.fade_out,fade_offset:env.offset,fade_duration:env.duration,volume:c.volume.clone(),pan:c.pan.clone()});
     }
     Ok(spans)
 }
@@ -42,8 +45,9 @@ where F:FnMut(&Span)->Result<Vec<f32>>{
         let at=usize::try_from(span.output_offset)?*CHANNELS;
         for (i,(dst,src)) in acc[at..at+data.len()].chunks_exact_mut(CHANNELS).zip(data.chunks_exact(CHANNELS)).enumerate(){
             let local=span.local_tick+5*i as i64;
-            let fade_in=if span.fade_in==0{1.0}else{(local as f64/span.fade_in as f64).clamp(0.0,1.0)};
-            let fade_out=if span.fade_out==0{1.0}else{((span.duration-local) as f64/span.fade_out as f64).clamp(0.0,1.0)};
+            let env_tick=span.fade_offset+local;
+            let fade_in=if span.fade_in==0{1.0}else{(env_tick as f64/span.fade_in as f64).clamp(0.0,1.0)};
+            let fade_out=if span.fade_out==0{1.0}else{((span.fade_duration-env_tick) as f64/span.fade_out as f64).clamp(0.0,1.0)};
             let vol=span.volume.sample(local);let pan=span.pan.sample(local);
             let volume=if vol.is_finite(){vol.clamp(0.0,4.0)}else{1.0};
             let pan=if pan.is_finite(){pan.clamp(-1.0,1.0)}else{0.0};

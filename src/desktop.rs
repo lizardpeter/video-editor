@@ -141,7 +141,7 @@ impl eframe::App for Editor {
             if let Some(c)=self.selected.as_ref().and_then(|id|self.p.clips.iter().find(|c|&c.id==id)).cloned(){ui.label(&c.id);let (mut start,mut source,mut dur,mut track)=(seconds(c.start),seconds(c.source_in),seconds(c.duration),c.track);
                 ui.add_enabled_ui(idle,|ui|{let mut m=false;ui.horizontal(|ui|{ui.label("Start (s)");m|=ui.add(egui::DragValue::new(&mut start).speed(0.01)).changed();});ui.horizontal(|ui|{ui.label("Track");m|=ui.add(egui::DragValue::new(&mut track)).changed();});if m{self.edit(&[Edit::MoveClip{id:c.id.clone(),start:(start*TICKS_PER_SECOND as f64).round() as i64,track}]);}
                 let mut t=false;ui.horizontal(|ui|{ui.label("Source in (s)");t|=ui.add(egui::DragValue::new(&mut source).speed(0.01)).changed();});ui.horizontal(|ui|{ui.label("Length (s)");t|=ui.add(egui::DragValue::new(&mut dur).speed(0.01)).changed();});if t{self.edit(&[Edit::TrimClip{id:c.id.clone(),source_in:(source*TICKS_PER_SECOND as f64).round() as i64,duration:(dur*TICKS_PER_SECOND as f64).round() as i64}]);}let mut gain=c.gain;if ui.add(egui::Slider::new(&mut gain,0.0..=4.0).text("Audio gain")).changed(){self.edit(&[Edit::SetGain{id:c.id.clone(),gain}]);}
-                let (mut fade_in,mut fade_out)=(seconds(c.fade_in),seconds(c.fade_out));let mut fades=false;
+                let (mut fade_in,mut fade_out)=(seconds(c.fade_in.min(c.duration)),seconds(c.fade_out.min(c.duration)));let mut fades=false;
                 fades|=ui.add(egui::Slider::new(&mut fade_in,0.0..=seconds(c.duration)).text("Fade in (s)")).changed();
                 fades|=ui.add(egui::Slider::new(&mut fade_out,0.0..=seconds(c.duration)).text("Fade out (s)")).changed();
                 if fades{self.edit(&[Edit::SetAudioFades{id:c.id.clone(),fade_in:(fade_in*TICKS_PER_SECOND as f64).round() as i64,fade_out:(fade_out*TICKS_PER_SECOND as f64).round() as i64}]);}
@@ -188,6 +188,8 @@ impl eframe::App for Editor {
                 if ui.add(egui::DragValue::new(&mut value).speed(0.02)).changed(){self.edit(&[Edit::SetKeyframe{id:c.id.clone(),property:self.curve_property,key:Keyframe{tick:local,value,easing}}]);}
                 if ui.button("Set key at playhead").clicked(){self.edit(&[Edit::SetKeyframe{id:c.id.clone(),property:self.curve_property,key:Keyframe{tick:local,value,easing}}]);}
                 if ui.button("Remove key at playhead").clicked(){self.edit(&[Edit::RemoveKeyframe{id:c.id.clone(),property:self.curve_property,tick:local}]);}
+                if ui.add_enabled(local>0&&local<c.duration,egui::Button::new("Split at playhead")).clicked(){let new_id=self.unique("clip");self.edit(&[Edit::SplitClip{id:c.id.clone(),new_id:new_id.clone(),tick:c.start+local}]);if self.p.clips.iter().any(|v|v.id==new_id){self.selected=Some(new_id);}}
+                if ui.button("Duplicate on new track").clicked(){let new_id=self.unique("clip");let track=self.p.clips.iter().map(|v|v.track).max().unwrap_or(0).saturating_add(1);self.edit(&[Edit::DuplicateClip{id:c.id.clone(),new_id:new_id.clone(),start:c.start,track}]);if self.p.clips.iter().any(|v|v.id==new_id){self.selected=Some(new_id);}}
                 if ui.button("Remove").clicked(){self.edit(&[Edit::RemoveClip{id:c.id}]);self.selected=None;}});
             }else{ui.label("Select a clip");}
             ui.separator();ui.heading("Caption fonts");

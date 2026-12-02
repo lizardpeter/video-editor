@@ -15,5 +15,14 @@ try{
  await page.evaluate(()=>{const e=window.editorTest,c=e.getProject().clips[0];e.apply([{op:"set_curve",id:c.id,property:"opacity",curve:{default:0,keys:[{tick:0,value:0,easing:{type:"linear"}},{tick:8000,value:1,easing:{type:"linear"}}]}},{op:"set_motion_blur",settings:{samples:4,shutter_angle:180}}]);});
  await page.waitForFunction(()=>{const c=document.getElementById("view");const p=c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data;return p[0]===4&&p[1]===9&&p[2]===16;});
  assert.equal(await page.locator("#shutter-samples").inputValue(),"4");
- console.log("Generated asset creation, reload, shared alpha and exact temporal accumulation passed");
+ await page.locator("#scrub").evaluate(e=>{e.value=15;e.dispatchEvent(new Event("input",{bubbles:true}));});
+ await page.locator("#timeline .clip").first().click();
+ await page.getByRole("button",{name:"Split at playhead",exact:true}).click();
+ await page.waitForFunction(()=>window.editorTest.getProject().clips.length===2);
+ assert.equal(await page.evaluate(()=>window.editorTest.getProject().clips[1].source_in),120000);
+ await page.getByRole("button",{name:"Undo",exact:true}).click();
+ await page.waitForFunction(()=>window.editorTest.getProject().clips.length===1);
+ await page.getByRole("button",{name:"Redo",exact:true}).click();
+ await page.waitForFunction(()=>window.editorTest.getProject().clips.length===2);
+ console.log("Generated media, temporal accumulation, split and undo/redo passed");
 }finally{await browser.close();}

@@ -67,8 +67,14 @@ pub struct Keyframe { pub tick: i64, pub value: f64, #[serde(default)] pub easin
 pub struct Curve { pub default: f64, #[serde(default)] pub keys: Vec<Keyframe> }
 impl Curve {
     pub fn constant(value:f64)->Self {Self{default:value,keys:vec![]}}
-    pub fn valid(&self)->bool { self.default.is_finite() && self.keys.iter().all(|k| k.tick>=0 && k.value.is_finite() && k.easing.valid()) && self.keys.windows(2).all(|w|w[0].tick<w[1].tick) }
+    pub fn valid(&self)->bool { self.default.is_finite() && self.keys.iter().all(|k| k.value.is_finite() && k.easing.valid()) && self.keys.windows(2).all(|w|w[0].tick<w[1].tick) }
     pub fn set_key(&mut self,key:Keyframe){match self.keys.binary_search_by_key(&key.tick,|k|k.tick){Ok(i)=>self.keys[i]=key,Err(i)=>self.keys.insert(i,key)}}
+    /// Move the time origin without resampling a curve or changing its interpolation.
+    pub fn shifted(&self,delta:i64)->anyhow::Result<Self>{
+        let mut c=self.clone();
+        for k in &mut c.keys{k.tick=k.tick.checked_add(delta).ok_or_else(||anyhow::anyhow!("Keyframe time overflow"))?;}
+        Ok(c)
+    }
     pub fn remove_key(&mut self,tick:i64)->bool{if let Ok(i)=self.keys.binary_search_by_key(&tick,|k|k.tick){self.keys.remove(i);true}else{false}}
     pub fn sample(&self, tick:i64)->f64 {
         let i=self.keys.partition_point(|k| k.tick<=tick);
@@ -76,7 +82,7 @@ impl Curve {
             (_,0)=>self.default,
             (0,_)=>self.keys[0].value,
             (i,n) if i==n=>self.keys[n-1].value,
-            (i,_)=>{let (a,b)=(&self.keys[i-1],&self.keys[i]); let t=(tick-a.tick) as f64/(b.tick-a.tick) as f64; a.value+(b.value-a.value)*a.easing.sample(t)}
+            (i,_)=>{let (a,b)=(&self.keys[i-1],&self.keys[i]); let t=(i128::from(tick)-i128::from(a.tick)) as f64/(i128::from(b.tick)-i128::from(a.tick)) as f64; a.value+(b.value-a.value)*a.easing.sample(t)}
         }
     }
 }
