@@ -34,7 +34,7 @@ pub struct Session{
     captions:Vec<CaptionRaster>,
 }
 impl Session{
-    pub fn new(project:&'a Project,path:&Path,mode:Acceleration)->Result<Self>{
+    pub fn new(project:&Project,path:&Path,mode:Acceleration)->Result<Self>{
         project.validate()?;
         let mut captions=vec![];
         if !project.captions.is_empty(){
@@ -50,7 +50,7 @@ impl Session{
         let active=p.active_clips(tick);
         let ids:BTreeSet<_>=active.iter().map(|c|c.id.as_str()).collect();
         self.sources.retain(|id,_|ids.contains(id.as_str()));
-        let mut images:Vec<(RgbaImage,i32,i32,u32,u32)>=vec![];
+        let mut images:Vec<(RgbaImage,i32,i32,u32,u32,u8)>=vec![];
         for c in active{
             let a=&p.assets[&c.asset];if a.kind==MediaKind::Audio{continue}
             let local=tick-c.start;
@@ -58,19 +58,22 @@ impl Session{
             let f=self.sources.get_mut(&c.id).unwrap().at(c.source_in+local,a.kind==MediaKind::Image)?;
             let img=RgbaImage::from_raw(f.width(),f.height(),f.rgba().to_vec()).context("Invalid frame buffer")?;
             let scale=(p.width as f64/img.width() as f64).min(p.height as f64/img.height() as f64);
-            let w=(img.width() as f64*scale).round().clamp(1.0,p.width as f64) as u32;
-            let h=(img.height() as f64*scale).round().clamp(1.0,p.height as f64) as u32;
-            let x=(p.width-w) as i32/2+c.x.sample(local).round().clamp(-500_000.0,500_000.0) as i32;
-            let y=(p.height-h) as i32/2+c.y.sample(local).round().clamp(-500_000.0,500_000.0) as i32;
-            images.push((img,x,y,w,h));
+            let sx=c.scale_x.sample(local).clamp(0.0,16.0);let sy=c.scale_y.sample(local).clamp(0.0,16.0);
+            let opacity=(c.opacity.sample(local).clamp(0.0,1.0)*255.0).round() as u8;
+            if sx==0.0||sy==0.0||opacity==0{continue}
+            let w=(img.width() as f64*scale*sx).round().clamp(1.0,16384.0) as u32;
+            let h=(img.height() as f64*scale*sy).round().clamp(1.0,16384.0) as u32;
+            let x=(p.width as i32-w as i32)/2+c.x.sample(local).round().clamp(-500_000.0,500_000.0) as i32;
+            let y=(p.height as i32-h as i32)/2+c.y.sample(local).round().clamp(-500_000.0,500_000.0) as i32;
+            images.push((img,x,y,w,h,opacity));
         }
         for (cap,raster) in p.captions.iter().zip(&self.captions){
             if tick<cap.words[0].start||tick>=cap.words.last().unwrap().end{continue}
             let active=cap.words.iter().position(|w|w.start<=tick&&tick<w.end);
             let img=raster.render(active);let (w,h)=img.dimensions();
-            images.push((img,(p.width-w) as i32/2,p.height as i32-h as i32-p.height as i32/12,w,h));
+            images.push((img,(p.width-w) as i32/2,p.height as i32-h as i32-p.height as i32/12,w,h,255));
         }
-        let layers:Vec<_>=images.iter().map(|(image,x,y,width,height)|Layer{image,x:*x,y:*y,width:*width,height:*height}).collect();
+        let layers:Vec<_>=images.iter().map(|(image,x,y,width,height,opacity)|Layer{image,x:*x,y:*y,width:*width,height:*height,opacity:*opacity}).collect();
         self.compositor.compose(p.width,p.height,&layers)
     }
 }

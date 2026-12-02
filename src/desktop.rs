@@ -63,7 +63,7 @@ impl eframe::App for Editor {
         }
         let previous_mode=self.acceleration;
         egui::TopBottomPanel::top("toolbar").show(ctx,|ui|{ui.horizontal(|ui|{
-            ui.heading("Video Editor");egui::ComboBox::from_id_salt("acceleration").selected_text(format!("{:?}",self.acceleration)).show_ui(ui,|ui|{ui.selectable_value(&mut self.acceleration,Acceleration::Auto,"Auto");ui.selectable_value(&mut self.acceleration,Acceleration::Gpu,"GPU");ui.selectable_value(&mut self.acceleration,Acceleration::Cpu,"CPU");});if ui.button("Save").clicked(){self.save()}
+            ui.heading("Video Editor");ui.add_enabled_ui(idle,|ui|{egui::ComboBox::from_id_salt("acceleration").selected_text(format!("{:?}",self.acceleration)).show_ui(ui,|ui|{ui.selectable_value(&mut self.acceleration,Acceleration::Auto,"Auto");ui.selectable_value(&mut self.acceleration,Acceleration::Gpu,"GPU");ui.selectable_value(&mut self.acceleration,Acceleration::Cpu,"CPU");});});if ui.button("Save").clicked(){self.save()}
             if ui.add_enabled(idle&&!self.undo.is_empty(),egui::Button::new("Undo")).clicked(){if let Some(p)=self.undo.pop(){self.redo.push(std::mem::replace(&mut self.p,p));self.texture=None;self.requested=None;self.displayed=None;}}
             if ui.add_enabled(idle&&!self.redo.is_empty(),egui::Button::new("Redo")).clicked(){if let Some(p)=self.redo.pop(){self.undo.push(std::mem::replace(&mut self.p,p));self.texture=None;}}
             ui.text_edit_singleline(&mut self.output);if ui.add_enabled(idle,egui::Button::new("Export MP4")).clicked(){self.playing=None;self.launch(ctx,false)}
@@ -76,7 +76,13 @@ impl eframe::App for Editor {
         egui::SidePanel::right("inspector").default_width(220.0).show(ctx,|ui|{ui.heading("Inspector");
             if let Some(c)=self.selected.as_ref().and_then(|id|self.p.clips.iter().find(|c|&c.id==id)).cloned(){ui.label(&c.id);let (mut start,mut source,mut dur,mut track)=(seconds(c.start),seconds(c.source_in),seconds(c.duration),c.track);
                 ui.add_enabled_ui(idle,|ui|{let mut m=false;ui.horizontal(|ui|{ui.label("Start (s)");m|=ui.add(egui::DragValue::new(&mut start).speed(0.01)).changed();});ui.horizontal(|ui|{ui.label("Track");m|=ui.add(egui::DragValue::new(&mut track)).changed();});if m{self.edit(&[Edit::MoveClip{id:c.id.clone(),start:(start*TICKS_PER_SECOND as f64).round() as i64,track}]);}
-                let mut t=false;ui.horizontal(|ui|{ui.label("Source in (s)");t|=ui.add(egui::DragValue::new(&mut source).speed(0.01)).changed();});ui.horizontal(|ui|{ui.label("Length (s)");t|=ui.add(egui::DragValue::new(&mut dur).speed(0.01)).changed();});if t{self.edit(&[Edit::TrimClip{id:c.id.clone(),source_in:(source*TICKS_PER_SECOND as f64).round() as i64,duration:(dur*TICKS_PER_SECOND as f64).round() as i64}]);}if ui.button("Remove").clicked(){self.edit(&[Edit::RemoveClip{id:c.id}]);self.selected=None;}});
+                let mut t=false;ui.horizontal(|ui|{ui.label("Source in (s)");t|=ui.add(egui::DragValue::new(&mut source).speed(0.01)).changed();});ui.horizontal(|ui|{ui.label("Length (s)");t|=ui.add(egui::DragValue::new(&mut dur).speed(0.01)).changed();});if t{self.edit(&[Edit::TrimClip{id:c.id.clone(),source_in:(source*TICKS_PER_SECOND as f64).round() as i64,duration:(dur*TICKS_PER_SECOND as f64).round() as i64}]);}let(mut sx,mut sy,mut opacity)=(c.scale_x.default,c.scale_y.default,c.opacity.default);
+                let mut transform=false;
+                ui.horizontal(|ui|{ui.label("Scale X");transform|=ui.add(egui::DragValue::new(&mut sx).speed(0.01).range(0.0..=16.0)).changed();});
+                ui.horizontal(|ui|{ui.label("Scale Y");transform|=ui.add(egui::DragValue::new(&mut sy).speed(0.01).range(0.0..=16.0)).changed();});
+                transform|=ui.add(egui::Slider::new(&mut opacity,0.0..=1.0).text("Opacity")).changed();
+                if transform{use video_editor::animation::Curve;let mut x=c.scale_x.clone();let mut y=c.scale_y.clone();let mut o=c.opacity.clone();if x.keys.is_empty(){x=Curve::constant(sx)}if y.keys.is_empty(){y=Curve::constant(sy)}if o.keys.is_empty(){o=Curve::constant(opacity)}self.edit(&[Edit::SetTransform{id:c.id.clone(),scale_x:x,scale_y:y,opacity:o}]);}
+                if ui.button("Remove").clicked(){self.edit(&[Edit::RemoveClip{id:c.id}]);self.selected=None;}});
             }else{ui.label("Select a clip");}
         });
         egui::TopBottomPanel::bottom("timeline").resizable(true).default_height(180.0).show(ctx,|ui|{

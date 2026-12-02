@@ -34,6 +34,7 @@ fn execute(p:&Project,project_path:&Path,output:&Path,frame:Option<u64>)->Result
     let mut last="base".to_string();
     let mut audio=vec![];
     for (i,c) in clips.iter().enumerate(){
+        if [&c.scale_x,&c.scale_y,&c.opacity].iter().any(|v|v.default!=1.0||!v.keys.is_empty()){bail!("Scale and opacity require the native-media build")}
         let a=&p.assets[&c.asset];
         let path=root.join(&a.path).canonicalize().with_context(||format!("Resolve {}",a.path.display()))?;
         if a.kind==MediaKind::Image {cmd.args(["-loop","1","-framerate",&fps]);}

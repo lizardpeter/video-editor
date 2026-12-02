@@ -9,3 +9,5 @@ video-editor acceleration-info
 video-editor preview project.json frame.png --frame 30 --acceleration auto
 video-editor render project.json output.mp4 --acceleration cpu
 ```
+
+Native clips now support independent animated scale X/Y and opacity (with center anchoring); CPU and Vulkan use identical integer alpha math. The inspector edits static transform defaults; keyframes are available through JSON transactions. Rotation, explicit anchor points and filtering beyond nearest neighbor remain planned.

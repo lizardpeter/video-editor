@@ -7,7 +7,7 @@ use serde::Serialize;
 pub enum Acceleration{#[default]Auto,Gpu,Cpu}
 #[derive(Debug,Clone,Serialize)]
 pub struct Backend{pub name:String,pub adapter:Option<String>,pub fallback_reason:Option<String>}
-pub struct Layer<'a>{pub image:&'a RgbaImage,pub x:i32,pub y:i32,pub width:u32,pub height:u32}
+pub struct Layer<'a>{pub image:&'a RgbaImage,pub x:i32,pub y:i32,pub width:u32,pub height:u32,pub opacity:u8}
 fn validate(w:u32,h:u32,layers:&[Layer<'_>])->Result<()>{
     if w==0||h==0||w>16384||h>16384{bail!("Invalid canvas")}
     for l in layers{if l.width==0||l.height==0||l.width>16384||l.height>16384||l.image.width()==0||l.image.height()==0||l.image.width()>16384||l.image.height()>16384||l.x.abs_diff(0)>1_000_000||l.y.abs_diff(0)>1_000_000{bail!("Invalid layer geometry")}}
@@ -25,7 +25,7 @@ pub fn cpu(w:u32,h:u32,layers:&[Layer<'_>])->Result<RgbaImage>{
             let right=(l.x+i32::try_from(l.width).unwrap()).max(0).min(w as i32) as u32;
             for x in left..right{
                 let sx=((x as i32-l.x) as u32*l.image.width())/l.width;
-                let p=l.image.get_pixel(sx,sy);let a=u32::from(p[3]);let d=&mut row[x as usize*4..x as usize*4+4];
+                let p=l.image.get_pixel(sx,sy);let a=(u32::from(p[3])*u32::from(l.opacity)+127)/255;let d=&mut row[x as usize*4..x as usize*4+4];
                 for k in 0..3{d[k]=((u32::from(p[k])*a+u32::from(d[k])*(255-a)+127)/255) as u8;}
             }
         });
@@ -115,7 +115,7 @@ mod gpu{
             // All passes share the GPU-resident canvas. Upload source layers, read back once.
             for l in layers{
                 let source=d.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Layer"),contents:l.image.as_raw(),usage:wgpu::BufferUsages::STORAGE});
-                let params=[w,h,l.image.width(),l.image.height(),l.x as u32,l.y as u32,l.width,l.height];
+                let params=[w,h,l.image.width(),l.image.height(),l.x as u32,l.y as u32,l.width,l.height,u32::from(l.opacity),0,0,0];
                 let uniform=d.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Geometry"),contents:bytemuck::cast_slice(&params),usage:wgpu::BufferUsages::UNIFORM});
                 let group=d.create_bind_group(&wgpu::BindGroupDescriptor{label:None,layout:&layout,entries:&[
                     wgpu::BindGroupEntry{binding:0,resource:canvas.as_entire_binding()},
@@ -142,7 +142,7 @@ mod gpu{
         let gpu=Vulkan::new(true).expect("CI Vulkan adapter");
         let a=RgbaImage::from_pixel(3,2,Rgba([255,30,10,128]));
         let b=RgbaImage::from_fn(4,3,|x,y|Rgba([x as u8*60,y as u8*80,70,190]));
-        let layers=[Layer{image:&a,x:-2,y:1,width:6,height:4},Layer{image:&b,x:3,y:-1,width:5,height:6}];
+        let layers=[Layer{image:&a,x:-2,y:1,width:6,height:4,opacity:173},Layer{image:&b,x:3,y:-1,width:5,height:6,opacity:255}];
         assert_eq!(gpu.compose(19,11,&layers).unwrap(),cpu(19,11,&layers).unwrap());
     }
 }
@@ -150,7 +150,7 @@ mod gpu{
     use super::*;
     #[test]fn alpha_and_clipping(){
         let src=RgbaImage::from_pixel(1,1,Rgba([255,0,0,128]));
-        let layers=[Layer{image:&src,x:-1,y:1,width:2,height:1}];
+        let layers=[Layer{image:&src,x:-1,y:1,width:2,height:1,opacity:255}];
         let a=cpu(3,3,&layers).unwrap();
         assert_eq!(a.get_pixel(0,1).0,[128,0,0,255]);assert_eq!(a.get_pixel(1,1).0,[0,0,0,255]);
         let mut comp=Compositor::new(Acceleration::Cpu).unwrap();assert_eq!(comp.compose(3,3,&layers).unwrap(),a);assert_eq!(comp.backend().name,"cpu");
