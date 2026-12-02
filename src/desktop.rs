@@ -104,7 +104,10 @@ impl eframe::App for Editor {
                 ui.add_enabled_ui(idle,|ui|{egui::ComboBox::from_id_salt(("caption-font",&cap.id)).selected_text(label).show_ui(ui,|ui|{
                     for f in &self.fonts{ui.selectable_value(&mut selected,Some(f.id.clone()),format!("{} {}",f.family,f.style));}
                 });});
-                if selected!=cap.font_id{if let Some(font_id)=selected{self.edit(&[Edit::SetCaptionFont{id:cap.id,font_id}]);}}
+                if selected!=cap.font_id{if let Some(font_id)=selected{self.edit(&[Edit::SetCaptionFont{id:cap.id.clone(),font_id}]);}}
+                let mut style=cap.style.clone();let mut changed=false;
+                ui.add_enabled_ui(idle,|ui|{changed|=ui.add(egui::Slider::new(&mut style.size_ratio,0.01..=0.15).text("Font size")).changed();changed|=ui.add(egui::Slider::new(&mut style.word_pop,0.0..=0.5).text("Word pop")).changed();changed|=ui.add(egui::Slider::new(&mut style.outline_em,0.0..=0.15).text("Outline")).changed();changed|=ui.add(egui::Slider::new(&mut style.shadow_opacity,0..=255).text("Shadow")).changed();ui.horizontal(|ui|{ui.label("Fill");changed|=ui.color_edit_button_srgb(&mut style.fill).changed();ui.label("Highlight");changed|=ui.color_edit_button_srgb(&mut style.highlight).changed();});});
+                if changed{self.edit(&[Edit::SetCaptionStyle{id:cap.id,style}]);}
             }
         });
         egui::TopBottomPanel::bottom("timeline").resizable(true).default_height(180.0).show(ctx,|ui|{

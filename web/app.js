@@ -96,6 +96,9 @@ function drawCaptionFonts(){
     for(const [id,info] of fontMetadata){const option=document.createElement("option");option.value=id;option.textContent=info.family+" "+info.style;select.append(option);}
     select.value=fontMetadata.has(current)?current:"";
     select.onchange=()=>{if(select.value)edit([{op:"set_caption_font",id:cap.id,font_id:select.value}]);};label.append(select);$("inspect").append(label);
+    const change=(key,value)=>edit([{op:"set_caption_style",id:cap.id,style:{...cap.style,[key]:value}}]);
+    for(const [key,name,min,max,step] of [["size_ratio","Font size",0.01,0.15,0.005],["word_pop","Word pop",0,0.5,0.025],["outline_em","Outline",0,0.15,0.005],["shadow_opacity","Shadow",0,255,1]]){const field=document.createElement("label");field.className="field";field.textContent=name;const slider=document.createElement("input");slider.type="range";slider.min=min;slider.max=max;slider.step=step;slider.value=cap.style[key];slider.onchange=()=>change(key,Number(slider.value));field.append(slider);$("inspect").append(field);}
+    for(const [key,name] of [["fill","Fill"],["highlight","Highlight"]]){const field=document.createElement("label");field.className="field";field.textContent=name;const color=document.createElement("input");color.type="color";color.value="#"+cap.style[key].map(n=>n.toString(16).padStart(2,"0")).join("");color.onchange=()=>change(key,[1,3,5].map(i=>parseInt(color.value.slice(i,i+2),16)));field.append(color);$("inspect").append(field);}
   }
 }
 function event(el,name){return new Promise((resolve,reject)=>{const done=()=>{cleanup();resolve();},fail=()=>{cleanup();reject(Error("Media load or seek failed"));};const cleanup=()=>{el.removeEventListener(name,done);el.removeEventListener("error",fail);clearTimeout(timer);};const timer=setTimeout(fail,15000);el.addEventListener(name,done,{once:true});el.addEventListener("error",fail,{once:true});});}

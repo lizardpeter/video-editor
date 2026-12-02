@@ -40,7 +40,31 @@ impl Clip {
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct Word {pub text:String,pub start:i64,pub end:i64}
 #[derive(Debug,Clone,Serialize,Deserialize)]
-pub struct Caption {pub id:String,pub words:Vec<Word>,#[serde(default,skip_serializing_if="Option::is_none")]pub font_id:Option<String>}
+pub struct Caption {pub id:String,pub words:Vec<Word>,#[serde(default,skip_serializing_if="Option::is_none")]pub font_id:Option<String>,#[serde(default)]pub style:CaptionStyle}
+/// Canvas-relative typography; distances except font size are measured in em.
+#[derive(Debug,Clone,Serialize,Deserialize)]
+#[serde(default)]
+pub struct CaptionStyle{
+    pub size_ratio:f64,pub fill:[u8;3],pub highlight:[u8;3],pub outline:[u8;3],pub outline_em:f64,
+    pub shadow:[u8;3],pub shadow_opacity:u8,pub shadow_x_em:f64,pub shadow_y_em:f64,
+    pub word_pop:f64,pub pop_ticks:i64,
+}
+impl Default for CaptionStyle{
+    fn default()->Self{Self{size_ratio:0.0625,fill:[255,255,255],highlight:[255,224,0],outline:[0,0,0],outline_em:1.0/18.0,shadow:[0,0,0],shadow_opacity:0,shadow_x_em:0.04,shadow_y_em:0.08,word_pop:0.0,pop_ticks:48000}}
+}
+impl CaptionStyle{
+    pub fn valid(&self)->bool{
+        (0.01..=0.15).contains(&self.size_ratio)&&(0.0..=0.15).contains(&self.outline_em)
+        &&(-0.5..=0.5).contains(&self.shadow_x_em)&&(-0.5..=0.5).contains(&self.shadow_y_em)
+        &&(0.0..=0.5).contains(&self.word_pop)&&(1..=240000).contains(&self.pop_ticks)
+    }
+    pub fn scale_at(&self,word:&Word,tick:i64)->f64{
+        if tick<word.start||tick>=word.end{return 1.0}
+        let duration=self.pop_ticks.min(word.end-word.start).max(1);
+        let t=((tick-word.start) as f64/duration as f64).clamp(0.0,1.0);
+        1.0+self.word_pop*(std::f64::consts::PI*t).sin()
+    }
+}
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct Project {
     pub version:u32,pub width:u32,pub height:u32,pub fps:Rate,pub duration:i64,
@@ -72,6 +96,7 @@ pub enum Edit {
     RemoveKeyframe {id:String,property:Property,tick:i64},
     AddCaption {caption:Caption},
     SetCaptionFont {id:String,font_id:String},
+    SetCaptionStyle {id:String,style:CaptionStyle},
 }
 impl Project {
     pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,assets:BTreeMap::new(),clips:vec![],captions:vec![]}}
@@ -87,7 +112,7 @@ impl Project {
         }
         for c in &self.captions {
             if c.font_id.as_ref().is_some_and(|id|id.len()!=64||!id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))) {bail!("Invalid caption font ID")}
-            if c.id.is_empty()||!ids.insert(&c.id)||c.words.is_empty(){bail!("Invalid caption {}",c.id)}
+            if c.id.is_empty()||!ids.insert(&c.id)||c.words.is_empty()||!c.style.valid(){bail!("Invalid caption {}",c.id)}
             let mut end=0;
             for w in &c.words {if w.text.is_empty()||w.start<end||w.end<=w.start||w.end>self.duration{bail!("Invalid word timing in {}",c.id)} end=w.end;}
         }
@@ -115,6 +140,7 @@ impl Project {
                 Edit::SetKeyframe{id,property,key}=>property.curve(p.clip_mut(id)?).set_key(key.clone()),
                 Edit::RemoveKeyframe{id,property,tick}=>{if !property.curve(p.clip_mut(id)?).remove_key(*tick){bail!("No keyframe at tick {tick}")}},
                 Edit::AddCaption{caption}=>p.captions.push(caption.clone()),
+                Edit::SetCaptionStyle{id,style}=>p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.style=style.clone(),
                 Edit::SetCaptionFont{id,font_id}=>p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.font_id=Some(font_id.clone()),
             }
         }

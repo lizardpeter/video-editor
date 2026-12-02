@@ -35,7 +35,7 @@ impl BrowserProject{
         let tick=self.project.fps.frame_tick(u64::from(frame))?;
         if tick<cap.words[0].start||tick>=cap.words.last().unwrap().end{return Ok(vec![])}
         let raster=CaptionRaster::from_bytes(cap,font,self.project.width,self.project.height)?;
-        let img=raster.render(cap.words.iter().position(|w|w.start<=tick&&tick<w.end));
+        let img=raster.render_at(tick);
         let mut out=Vec::with_capacity(8+img.as_raw().len());out.extend(img.width().to_le_bytes());out.extend(img.height().to_le_bytes());out.extend(img.into_raw());Ok(out)
     })())}
 }

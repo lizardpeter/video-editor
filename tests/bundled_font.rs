@@ -20,7 +20,7 @@ fn bundled_futura_identity_import_shape_and_raster(){
     assert!(!glyphs.is_empty());
     assert!(glyphs.iter().all(|g|g.id!=0));
     assert!(glyphs.iter().map(|g|g.x_advance).sum::<i32>()>0);
-    let caption=Caption{id:"futura".into(),font_id:Some(futura_id.into()),words:vec![
+    let caption=Caption{id:"futura".into(),font_id:Some(futura_id.into()),style:Default::default(),words:vec![
         Word{text:"FUTURA".into(),start:0,end:120000},
         Word{text:"BOLD".into(),start:120000,end:240000}
     ]};
@@ -37,4 +37,16 @@ fn bundled_futura_identity_import_shape_and_raster(){
     std::fs::remove_file(path).unwrap();std::fs::remove_file(dir.join("duplicate.otf")).unwrap();
     assert!(lib.list().unwrap().is_empty());assert!(lib.load(futura_id).is_err());
     assert!(Library::portable().unwrap().list().unwrap().iter().any(|f|f.id==futura_id));
+}
+
+#[test]fn word_pop_and_custom_colors(){
+    let bytes=BUNDLED_FONTS.iter().find(|(name,_)|name.ends_with("Futura Condensed Extra Bold.otf")).unwrap().1;
+    let mut cap=Caption{id:"pop".into(),font_id:None,style:Default::default(),words:vec![Word{text:"HELLO".into(),start:0,end:120000},Word{text:"WORLD".into(),start:120000,end:240000}]};
+    cap.style.word_pop=0.35;cap.style.highlight=[0,255,100];cap.style.fill=[225,225,255];cap.style.shadow_opacity=160;
+    let raster=CaptionRaster::from_bytes(&cap,bytes,1280,720).unwrap();
+    let a=raster.render_at(0);let b=raster.render_at(24000);
+    assert_eq!(a.dimensions(),b.dimensions());
+    let green=|img:&image::RgbaImage|img.pixels().filter(|p|p.0==[0,255,100,255]).count();
+    assert!(green(&a)>0);assert!(green(&b)>green(&a));assert_eq!(b,raster.render_at(24000));
+    assert!(b.pixels().any(|p|p.0==[225,225,255,255]));
 }

@@ -57,6 +57,7 @@ fn execute(p:&Project,project_path:&Path,output:&Path,frame:Option<u64>)->Result
         let library=crate::fonts::Library::portable()?;
         let mut index=clips.len();
         for (ci,cap) in p.captions.iter().enumerate(){
+            if cap.style.word_pop!=0.0{bail!("Animated captions require the native-media build")}
             let raster=crate::text::CaptionRaster::new(cap,&library,p.width,p.height)?;
             let mut states=Vec::new();
             for (wi,w) in cap.words.iter().enumerate(){
