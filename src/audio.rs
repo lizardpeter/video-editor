@@ -56,7 +56,7 @@ mod tests{
     use crate::{Asset,Clip,Edit,Rate};
     #[test]fn fades_are_sample_accurate_and_partition_independent(){
         let mut p=Project::new(160,90,Rate{num:30,den:1},100);
-        let asset=Asset{path:"a.wav".into(),kind:MediaKind::Audio,duration:100,has_audio:true};
+        let asset=Asset{path:"a.wav".into(),kind:MediaKind::Audio,duration:100,has_audio:true,generator:None};
         p.apply(&[Edit::AddAsset{id:"a".into(),asset},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),3,0,40,0)},Edit::SetAudioFades{id:"c".into(),fade_in:20,fade_out:20}]).unwrap();
         let read=|s:&Span|Ok(vec![1.0;2*s.frames as usize]);
         let full=mix(&p,0,20,read).unwrap();
@@ -67,7 +67,7 @@ mod tests{
     }
     #[test]fn trim_delay_overlap_and_partition(){
         let mut p=Project::new(160,90,Rate{num:30,den:1},100);
-        let asset=Asset{path:"audio.wav".into(),kind:MediaKind::Audio,duration:100,has_audio:true};
+        let asset=Asset{path:"audio.wav".into(),kind:MediaKind::Audio,duration:100,has_audio:true,generator:None};
         let mut c=Clip::new("c".into(),"a".into(),10,15,30,0);c.gain=0.5;
         let mut d=Clip::new("d".into(),"a".into(),20,0,20,1);d.gain=0.5;
         p.apply(&[Edit::AddAsset{id:"a".into(),asset},Edit::AddClip{clip:c},Edit::AddClip{clip:d}]).unwrap();

@@ -42,6 +42,7 @@ fn execute(p:&Project,project_path:&Path,output:&Path,frame:Option<u64>)->Result
         if c.rotation.default!=0.0||!c.rotation.keys.is_empty(){bail!("Rotation requires the native-media build")}
         if [&c.scale_x,&c.scale_y,&c.opacity].iter().any(|v|v.default!=1.0||!v.keys.is_empty()){bail!("Scale and opacity require the native-media build")}
         let a=&p.assets[&c.asset];
+        if a.generator.is_some(){bail!("Generated sources require the native-media build")}
         let path=root.join(&a.path).canonicalize().with_context(||format!("Resolve {}",a.path.display()))?;
         if a.kind==MediaKind::Image {cmd.args(["-loop","1","-framerate",&fps]);}
         cmd.arg("-i").arg(path);

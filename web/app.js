@@ -1,9 +1,11 @@
-import init,{BrowserProject,composite_cpu,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes,raster_options} from "./pkg/video_editor.js";
+import init,{BrowserProject,composite_cpu,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes,raster_options,generator_options} from "./pkg/video_editor.js";
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
 import {exportVideo} from "./export.js";
 import {BrowserAudio,wav} from "./audio.js";
 import {AnimationPanel} from "./animation-panel.js";
+import {mountGenerator} from "./generator-panel.js";
+const generatedCache=new Map();
 let animationPanel=null;
 const audio=new BrowserAudio();let audioMix=null,audioVersion=-1,preparing=null;
 const $=id=>document.getElementById(id), T=240000, media=new Map(),fonts=new Map(),bundledIds=new Set();
@@ -55,8 +57,9 @@ function refresh(){
   const p=model();frame=Math.min(frame,maxFrame(p));$("scrub").max=maxFrame(p);$("scrub").value=frame;
   $("time").textContent=(frame*p.fps.den/p.fps.num).toFixed(2)+" s";
   $("assets").replaceChildren();
+  for(const key of generatedCache.keys()){if(!p.assets[key]?.generator)generatedCache.delete(key);}
   for(const [key,a] of Object.entries(p.assets)){
-    const d=document.createElement("div");d.className="asset";d.textContent=a.path+" · "+(media.has(key)?"linked":"not linked");
+    const d=document.createElement("div");d.className="asset";d.textContent=a.path+" · "+(a.generator?"generated":media.has(key)?"linked":"not linked");
     const relink=document.createElement("input");relink.type="file";relink.hidden=true;relink.accept="video/*,image/*,audio/*";relink.onchange=async()=>{try{if(relink.files[0]){
       const file=relink.files[0];
       stopPlayback();
@@ -66,7 +69,7 @@ function refresh(){
         projectGeneration++;saveDraft();
       });
     }refresh();request();}catch(e){status(String(e));}};
-    d.append(document.createElement("br"),button("Relink",()=>relink.click()),relink,button("Insert",()=>{const start=Math.floor(frame*T*p.fps.den/p.fps.num),duration=Math.min(a.duration,p.duration-start);edit([{op:"add_clip",clip:{id:id("clip"),asset:key,start,source_in:0,duration,track:Math.max(-1,...p.clips.map(c=>c.track))+1}}]);}));
+    d.append(document.createElement("br"));if(!a.generator)d.append(button("Relink",()=>relink.click()),relink);d.append(button("Insert",()=>{const start=Math.floor(frame*T*p.fps.den/p.fps.num),duration=Math.min(a.duration,p.duration-start);edit([{op:"add_clip",clip:{id:id("clip"),asset:key,start,source_in:0,duration,track:Math.max(-1,...p.clips.map(c=>c.track))+1}}]);}));
     $("assets").append(d);
   }
   $("timeline").replaceChildren();
@@ -133,8 +136,15 @@ async function read(source,tick){
 async function framePixels(f,generation){
   const p=model(),plan=JSON.parse(engine.plan(f)),layers=[];
   for(const clip of plan){
-    if(!media.has(clip.asset))throw Error("Relink "+p.assets[clip.asset].path+" before preview");
-    const pixels=await read(media.get(clip.asset),clip.source_tick);
+    const asset=p.assets[clip.asset];let pixels;
+    if(asset.generator){
+      const g=asset.generator,animated=["angle","radius","ring_width","gradient_shift"].some(k=>g[k]?.keys?.length);
+      const signature=JSON.stringify(g);const cached=generatedCache.get(clip.asset);
+      if(!animated&&cached?.signature===signature)pixels=cached.pixels;
+      else{const bytes=engine.generated_rgba(clip.asset,clip.source_tick);const dv=new DataView(bytes.buffer,bytes.byteOffset,8);pixels={src_width:dv.getUint32(0,true),src_height:dv.getUint32(4,true),rgba:bytes.subarray(8)};
+        if(!animated){let size=pixels.rgba.byteLength;for(const entry of generatedCache.values())size+=entry.pixels.rgba.byteLength;if(size>64*1024*1024)generatedCache.clear();generatedCache.set(clip.asset,{signature,pixels});}
+      }
+    }else{if(!media.has(clip.asset))throw Error("Relink "+asset.path+" before preview");pixels=await read(media.get(clip.asset),clip.source_tick);}
     if(generation!==projectGeneration)throw Error("Project changed during frame rendering");
     const geometry=JSON.parse(engine.geometry(f,clip.clip,pixels.src_width,pixels.src_height));
     if(geometry)layers.push({...pixels,...geometry});
@@ -185,6 +195,7 @@ async function boot(){
   if(library)try{const custom=await library.get("presetCatalog");if(custom)catalog=JSON.parse(merge_presets(JSON.stringify(catalog),JSON.stringify(custom)));}catch(e){console.warn("Preset library restore failed",e);}
   animationPanel=new AnimationPanel({catalog,engine:()=>engine,edit,status,download,saveCatalog:next=>{if(library)library.set("presetCatalog",next).catch(e=>status(String(e)));refresh();}});
   comp=new BrowserCompositor(composite_cpu,compositor_shader());await comp.init();updateBackend();refresh();request();
+  mountGenerator($("generator"),JSON.parse(generator_options()),(g,name)=>{const key=id("generated");edit([{op:"add_asset",id:key,asset:{path:name,kind:"image",duration:5*T,has_audio:false,generator:g}}]);},status);
   $("mode").onchange=async()=>{modeChanging=true;stopPlayback();while(busy)await new Promise(r=>setTimeout(r,10));try{await comp.init($("mode").value);}catch(e){status(String(e));}finally{modeChanging=false;updateBackend();request();}};
   $("scrub").oninput=()=>{stopPlayback();setFrame(Number($("scrub").value));refresh();};
   $("play").onclick=async()=>{
@@ -216,7 +227,7 @@ async function boot(){
   $("import").onchange=async()=>{for(const file of $("import").files){try{const kind=file.type.startsWith("image/")?"image":file.type.startsWith("audio/")?"audio":"video",key=id("asset"),el=await bind(key,file,kind);const duration=kind==="image"?5*T:Math.floor(el.duration*T);let has_audio=kind==="audio";if(kind==="video"){try{await audio.decode(file);has_audio=true;}catch(e){console.warn("Browser could not probe video audio; use native media import for unsupported formats",e);}}edit([{op:"add_asset",id:key,asset:{path:file.name,kind,duration,has_audio}}]);}catch(e){status(String(e));}}$("import").value="";};
   $("font").onchange=async()=>{try{for(const file of $("font").files){if(!/\.(ttf|otf)$/i.test(file.name))continue;await importFont(new Uint8Array(await file.arrayBuffer()));}$("font").value="";}catch(e){status(String(e));}};
   $("save").onclick=()=>download(new Blob([engine.json()],{type:"application/json"}),"project.json");
-  $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());stopPlayback();projectGeneration++;for(const src of media.values())URL.revokeObjectURL(src.url);media.clear();engine.free();engine=replacement;frame=0;selected=null;refresh();request();saveDraft();}catch(e){status(String(e));}};
+  $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());stopPlayback();projectGeneration++;for(const src of media.values())URL.revokeObjectURL(src.url);media.clear();generatedCache.clear();engine.free();engine=replacement;frame=0;selected=null;refresh();request();saveDraft();}catch(e){status(String(e));}};
   $("png").onclick=()=>{if(displayedFrame!==frame||busy){status("Wait for the requested preview frame");return;}canvas.toBlob(b=>{if(b)download(b,"frame-"+displayedFrame+".png");},"image/png");};
   $("export").onclick=startExport;
   $("cancel").onclick=()=>exporting?.abort();

@@ -36,6 +36,11 @@ impl BrowserProject{
         if offset!=pcm.len()||index!=lengths.len(){bail!("Extra PCM input")}
         Ok(result)
     })())}
+    pub fn generated_rgba(&self,asset:&str,tick:f64)->std::result::Result<Vec<u8>,JsValue>{js((||{
+        if !tick.is_finite()||tick<0.0||tick>9007199254740991.0||tick.fract()!=0.0{bail!("Invalid generator time")}
+        let g=self.project.assets.get(asset).and_then(|a|a.generator.as_ref()).context("Unknown generated asset")?;
+        let img=g.render(tick as i64)?;let mut out=Vec::with_capacity(8+img.as_raw().len());out.extend(img.width().to_le_bytes());out.extend(img.height().to_le_bytes());out.extend(img.into_raw());Ok(out)
+    })())}
     pub fn caption_rgba(&self,index:u32,frame:u32,font:&[u8])->std::result::Result<Vec<u8>,JsValue>{js((||{
         let cap=self.project.captions.get(index as usize).context("Caption index")?;
         let tick=self.project.fps.frame_tick(u64::from(frame))?;
@@ -99,3 +104,6 @@ pub fn blend_modes()->std::result::Result<String,JsValue>{js((||Ok(serde_json::t
 
 #[wasm_bindgen]
 pub fn raster_options()->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&serde_json::json!({"sampling":crate::raster::Sampling::ALL.iter().map(|m|serde_json::json!({"id":m,"name":m.label()})).collect::<Vec<_>>(),"masks":crate::raster::MaskKind::ALL.iter().map(|m|serde_json::json!({"id":m,"name":m.label()})).collect::<Vec<_>>()}))?))())}
+
+#[wasm_bindgen]
+pub fn generator_options()->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&serde_json::json!({"default":crate::generator::Generator::default(),"shapes":crate::generator::Shape::ALL.iter().map(|m|serde_json::json!({"id":m,"name":m.label()})).collect::<Vec<_>>(),"fills":crate::generator::FillKind::ALL.iter().map(|m|serde_json::json!({"id":m,"name":m.label()})).collect::<Vec<_>>()}))?))())}

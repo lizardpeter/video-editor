@@ -1,7 +1,7 @@
 use video_editor::{Project,Rate,Clip,Asset,MediaKind,Edit,Property,presets::Catalog,animation::Easing};
 fn project(w:u32,h:u32)->Project{
  let mut p=Project::new(w,h,Rate{num:30,den:1},240000);
- p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"a.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)}]).unwrap();p
+ p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"a.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false,generator:None}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)}]).unwrap();p
 }
 #[test]fn bundled_presets_are_valid_and_resolve_without_runtime_dependency(){
  let c=Catalog::bundled().unwrap();assert!(c.easings.len()>=20);assert!(c.animations.len()>=20);

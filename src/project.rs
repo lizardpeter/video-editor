@@ -18,7 +18,10 @@ impl Rate {
 #[serde(rename_all="snake_case")]
 pub enum MediaKind { Video, Audio, Image }
 #[derive(Debug,Clone,Serialize,Deserialize)]
-pub struct Asset {pub path:PathBuf,pub kind:MediaKind,pub duration:i64,#[serde(default)]pub has_audio:bool}
+pub struct Asset {pub path:PathBuf,pub kind:MediaKind,pub duration:i64,#[serde(default)]pub has_audio:bool,#[serde(default,skip_serializing_if="Option::is_none")]pub generator:Option<crate::generator::Generator>}
+impl Asset{
+    pub fn generated(name:String,duration:i64,generator:crate::generator::Generator)->Self{Self{path:name.into(),kind:MediaKind::Image,duration,has_audio:false,generator:Some(generator)}}
+}
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct Clip {
     pub id:String,pub asset:String,pub start:i64,pub source_in:i64,pub duration:i64,pub track:i32,
@@ -96,6 +99,7 @@ impl Property{
 #[serde(tag="op",rename_all="snake_case")]
 pub enum Edit {
     AddAsset {id:String,asset:Asset},
+    SetGenerator {id:String,generator:crate::generator::Generator},
     RelinkAsset {id:String,asset:Asset},
     AddClip {clip:Clip},
     MoveClip {id:String,start:i64,track:i32},
@@ -124,7 +128,7 @@ impl Project {
         if self.version!=1 {bail!("Unsupported project version {}",self.version)}
         if self.width==0 || self.height==0 || self.width%2!=0 || self.height%2!=0 || self.width>16384 || self.height>16384 {bail!("Canvas must have positive even dimensions at most 16384")}
         if self.fps.num==0 || self.fps.den==0 || self.fps.num as f64/self.fps.den as f64>240.0 || self.duration<=0 {bail!("Invalid frame rate or duration")}
-        for (id,a) in &self.assets {if id.is_empty()||a.path.as_os_str().is_empty()||a.duration<=0 {bail!("Invalid asset {id}")}}
+        for (id,a) in &self.assets {if id.is_empty()||a.path.as_os_str().is_empty()||a.duration<=0 {bail!("Invalid asset {id}")}if let Some(g)=&a.generator{if a.kind!=MediaKind::Image||a.has_audio{bail!("Generated asset must be a silent image")};g.validate().with_context(||format!("Invalid generator {id}"))?;}}
         let mut ids=BTreeSet::new();
         for c in &self.clips {
             let a=self.assets.get(&c.asset).ok_or_else(||anyhow!("Unknown asset {}",c.asset))?;
@@ -143,8 +147,10 @@ impl Project {
         for edit in edits {
             match edit {
                 Edit::AddAsset{id,asset}=>{if p.assets.insert(id.clone(),asset.clone()).is_some(){bail!("Duplicate asset {id}")}},
+                Edit::SetGenerator{id,generator}=>{let a=p.assets.get_mut(id).ok_or_else(||anyhow!("Unknown asset {id}"))?;if a.generator.is_none(){bail!("Cannot replace file-backed asset with a generator")};a.generator=Some(generator.clone());},
                 Edit::RelinkAsset{id,asset}=>{
                     let original=p.assets.get_mut(id).ok_or_else(||anyhow!("Unknown asset {id}"))?;
+                    if original.generator.is_some()||asset.generator.is_some(){bail!("Cannot relink a generated asset")}
                     if original.kind!=asset.kind{bail!("Relink cannot change media kind")}
                     *original=asset.clone();
                 },
@@ -180,7 +186,7 @@ impl Project {
     pub fn save(&self,path:&Path)->Result<()>{
         self.validate()?;
         let root=project_root(path);
-        if let Ok(out)=path.canonicalize(){for a in self.assets.values(){if root.join(&a.path).canonicalize().ok().as_ref()==Some(&out){bail!("Project path aliases a source asset")}}}
+        if let Ok(out)=path.canonicalize(){for a in self.assets.values(){if a.generator.is_none()&&root.join(&a.path).canonicalize().ok().as_ref()==Some(&out){bail!("Project path aliases a source asset")}}}
         let mut f=tempfile::NamedTempFile::new_in(root)?;
         serde_json::to_writer_pretty(&mut f,self)?;f.write_all(b"\n")?;f.as_file().sync_all()?;f.persist(path).map_err(|e|e.error)?;Ok(())
     }
@@ -200,13 +206,13 @@ pub fn probe(path:&Path,kind:Option<MediaKind>)->Result<Asset>{
     if (kind==MediaKind::Audio&&!audio)||(kind!=MediaKind::Audio&&!video){bail!("Asset stream type mismatch")}
     let dur=j["format"]["duration"].as_str().and_then(|s|s.parse::<f64>().ok()).filter(|v|v.is_finite()&&*v>0.0);
     let duration=if kind==MediaKind::Image{TICKS_PER_SECOND*5}else{(dur.ok_or_else(||anyhow!("Missing source duration"))?*TICKS_PER_SECOND as f64).floor() as i64};
-    Ok(Asset{path,kind,duration,has_audio:audio})
+    Ok(Asset{path,kind,duration,has_audio:audio,generator:None})
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]fn ntsc(){assert_eq!(Rate{num:30000,den:1001}.frame_tick(1).unwrap(),8008)}
-    #[test]fn transactions(){let mut p=Project::new(1920,1080,Rate{num:30,den:1},240000);let asset=Asset{path:"x.mp4".into(),kind:MediaKind::Video,duration:240000,has_audio:false};assert!(p.apply(&[Edit::AddAsset{id:"a".into(),asset:asset.clone()},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240001,0)}]).is_err());assert!(p.assets.is_empty());p.apply(&[Edit::AddAsset{id:"a".into(),asset},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)}]).unwrap();assert_eq!(p.active_clips(239999).len(),1);assert!(p.active_clips(240000).is_empty());}
+    #[test]fn transactions(){let mut p=Project::new(1920,1080,Rate{num:30,den:1},240000);let asset=Asset{path:"x.mp4".into(),kind:MediaKind::Video,duration:240000,has_audio:false,generator:None};assert!(p.apply(&[Edit::AddAsset{id:"a".into(),asset:asset.clone()},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240001,0)}]).is_err());assert!(p.assets.is_empty());p.apply(&[Edit::AddAsset{id:"a".into(),asset},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)}]).unwrap();assert_eq!(p.active_clips(239999).len(),1);assert!(p.active_clips(240000).is_empty());}
 }
 
 #[cfg(all(feature="native-media",not(target_arch="wasm32")))]
@@ -217,5 +223,5 @@ pub fn probe(path:&Path,kind:Option<MediaKind>)->Result<Asset>{
     let kind=kind.unwrap_or(if info.video&&matches!(ext.as_str(),"png"|"jpg"|"jpeg"|"webp"|"bmp"){MediaKind::Image}else if info.video{MediaKind::Video}else{MediaKind::Audio});
     if (kind==MediaKind::Audio&&!info.audio)||(kind!=MediaKind::Audio&&!info.video){bail!("Asset stream type mismatch")}
     let duration=if kind==MediaKind::Image{TICKS_PER_SECOND*5}else{i64::try_from(i128::from(info.duration_us.context("Missing duration")?)*i128::from(TICKS_PER_SECOND)/1_000_000)?};
-    Ok(Asset{path,kind,duration,has_audio:info.audio})
+    Ok(Asset{path,kind,duration,has_audio:info.audio,generator:None})
 }

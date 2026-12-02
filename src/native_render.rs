@@ -31,7 +31,7 @@ impl Source{
 }
 pub struct Session{
     project:Project,root:PathBuf,compositor:Compositor,mode:Acceleration,sources:BTreeMap<String,Source>,
-    captions:Vec<CaptionRaster>,
+    captions:Vec<CaptionRaster>,generated:BTreeMap<String,RgbaImage>,
 }
 impl Session{
     pub fn new(project:&Project,path:&Path,mode:Acceleration)->Result<Self>{
@@ -41,7 +41,7 @@ impl Session{
             let library=crate::fonts::Library::portable()?;
             for c in &project.captions{captions.push(CaptionRaster::new(c,&library,project.width,project.height)?);}
         }
-        Ok(Self{project:project.clone(),root:project_root(path).canonicalize()?,compositor:Compositor::new(mode)?,mode,sources:BTreeMap::new(),captions})
+        Ok(Self{project:project.clone(),root:project_root(path).canonicalize()?,compositor:Compositor::new(mode)?,mode,sources:BTreeMap::new(),captions,generated:BTreeMap::new()})
     }
     pub fn backend(&self)->&Backend{self.compositor.backend()}
     pub fn frame(&mut self,frame:u64)->Result<RgbaImage>{
@@ -50,13 +50,21 @@ impl Session{
         let active=p.active_clips(tick);
         let ids:BTreeSet<_>=active.iter().map(|c|c.id.as_str()).collect();
         self.sources.retain(|id,_|ids.contains(id.as_str()));
+        let active_assets:BTreeSet<_>=active.iter().map(|c|c.asset.as_str()).collect();self.generated.retain(|id,_|active_assets.contains(id.as_str()));
         let mut images:Vec<(RgbaImage,i32,i32,u32,u32,u8,i32,i32,crate::color::Matrix,crate::color::BlendMode,crate::raster::Raster)>=vec![];
         for c in active{
             let a=&p.assets[&c.asset];if a.kind==MediaKind::Audio{continue}
             let local=tick-c.start;
-            if !self.sources.contains_key(&c.id){self.sources.insert(c.id.clone(),Source::open(&self.root.join(&a.path),self.mode!=Acceleration::Cpu&&a.kind==MediaKind::Video)?);}
-            let f=self.sources.get_mut(&c.id).unwrap().at(c.source_in+local,a.kind==MediaKind::Image)?;
-            let img=RgbaImage::from_raw(f.width(),f.height(),f.rgba().to_vec()).context("Invalid frame buffer")?;
+            let img=if let Some(generator)=&a.generator{
+                if generator.animated(){generator.render(c.source_in+local)?}else{
+                    if !self.generated.contains_key(&c.asset){let image=generator.render(0)?;if self.generated.values().map(|v|v.as_raw().len()).sum::<usize>()+image.as_raw().len()>128*1024*1024{self.generated.clear();}self.generated.insert(c.asset.clone(),image);}
+                    self.generated[&c.asset].clone()
+                }
+            }else{
+                if !self.sources.contains_key(&c.id){self.sources.insert(c.id.clone(),Source::open(&self.root.join(&a.path),self.mode!=Acceleration::Cpu&&a.kind==MediaKind::Video)?);}
+                let f=self.sources.get_mut(&c.id).unwrap().at(c.source_in+local,a.kind==MediaKind::Image)?;
+                RgbaImage::from_raw(f.width(),f.height(),f.rgba().to_vec()).context("Invalid frame buffer")?
+            };
             let sample=crate::frame_plan::Sample::from_clip(c,tick);
             if let Some(g)=sample.geometry(p.width,p.height,img.width(),img.height())?{images.push((img,g.x,g.y,g.width,g.height,g.opacity,g.cos_q,g.sin_q,g.color,crate::color::BlendMode::from_code(g.blend_code)?,g.raster));}
         }

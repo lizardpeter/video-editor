@@ -2,7 +2,7 @@ use video_editor::{Project,Rate,Edit,Clip,Asset,MediaKind,animation::{Curve,Keyf
 use image::{Rgba,RgbaImage};
 #[test]fn transform_and_opacity(){
     let mut p=Project::new(160,90,Rate{num:30,den:1},240000);
-    p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"image.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)}]).unwrap();
+    p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"image.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false,generator:None}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)}]).unwrap();
     let opacity=Curve{default:1.0,keys:vec![Keyframe{tick:0,value:0.0,easing:Easing::Linear},Keyframe{tick:240000,value:1.0,easing:Easing::Linear}]};
     p.apply(&[Edit::SetTransform{id:"c".into(),scale_x:Curve::constant(2.0),scale_y:Curve::constant(0.5),opacity}]).unwrap();
     assert_eq!(p.clips[0].opacity.sample(120000),0.5);
@@ -20,14 +20,14 @@ use image::{Rgba,RgbaImage};
     let result=cpu(2,2,&[Layer{image:&img,x:0,y:0,width:2,height:2,opacity:255,cos_q,sin_q,color:Default::default(),blend:Default::default(),raster:Default::default()}]).unwrap();
     assert_eq!(result.pixels().map(|p|p[0]).collect::<Vec<_>>(),vec![3,1,4,2]);
     let mut p=Project::new(2,2,Rate{num:30,den:1},240000);
-    p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"image.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)},Edit::SetRotation{id:"c".into(),rotation:Curve{default:0.0,keys:vec![Keyframe{tick:0,value:0.0,easing:Easing::Linear},Keyframe{tick:240000,value:180.0,easing:Easing::Linear}]}}]).unwrap();
+    p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"image.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false,generator:None}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)},Edit::SetRotation{id:"c".into(),rotation:Curve{default:0.0,keys:vec![Keyframe{tick:0,value:0.0,easing:Easing::Linear},Keyframe{tick:240000,value:180.0,easing:Easing::Linear}]}}]).unwrap();
     let g=video_editor::frame_plan::samples(&p,15).unwrap()[0].geometry(2,2,2,2).unwrap().unwrap();
     assert_eq!((g.cos_q,g.sin_q),(0,16384));
 }
 
 #[test]fn custom_anchor_preserves_pivot_and_old_json(){
     let mut p=Project::new(100,100,Rate{num:30,den:1},240000);
-    p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"image.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)}]).unwrap();
+    p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"image.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false,generator:None}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)}]).unwrap();
     p.apply(&[Edit::SetAnchor{id:"c".into(),x:0.0,y:0.0},Edit::SetTransform{id:"c".into(),scale_x:Curve::constant(0.5),scale_y:Curve::constant(0.5),opacity:Curve::constant(1.0)}]).unwrap();
     let sample=|p:&Project|video_editor::frame_plan::samples(p,0).unwrap()[0].geometry(100,100,100,100).unwrap().unwrap();
     let g=sample(&p);assert_eq!((g.x,g.y,g.width,g.height),(0,0,50,50));
@@ -41,7 +41,7 @@ use image::{Rgba,RgbaImage};
 #[test]fn animated_grade_uses_shared_frame_clock(){
     use video_editor::{Property,color::Matrix};
     let mut p=Project::new(160,90,Rate{num:30,den:1},240000);
-    p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"a.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)},Edit::SetCurve{id:"c".into(),property:Property::Saturation,curve:Curve{default:1.0,keys:vec![Keyframe{tick:0,value:1.0,easing:Easing::Linear},Keyframe{tick:120000,value:0.0,easing:Easing::Linear}]}}]).unwrap();
+    p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"a.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false,generator:None}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)},Edit::SetCurve{id:"c".into(),property:Property::Saturation,curve:Curve{default:1.0,keys:vec![Keyframe{tick:0,value:1.0,easing:Easing::Linear},Keyframe{tick:120000,value:0.0,easing:Easing::Linear}]}}]).unwrap();
     assert_eq!(video_editor::frame_plan::samples(&p,0).unwrap()[0].color,Matrix::default());
     let color=video_editor::frame_plan::samples(&p,15).unwrap()[0].color;
     let img=RgbaImage::from_pixel(1,1,Rgba([255,0,0,128]));
@@ -60,7 +60,7 @@ use image::{Rgba,RgbaImage};
 #[test]fn subpixel_geometry_and_mask_tracks(){
     use video_editor::Property;
     let mut p=Project::new(100,100,Rate{num:30,den:1},240000);
-    p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"a.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)},Edit::SetCurve{id:"c".into(),property:Property::X,curve:Curve::constant(0.25)},Edit::SetCurve{id:"c".into(),property:Property::MaskRight,curve:Curve::constant(0.5)}]).unwrap();
+    p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"a.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false,generator:None}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)},Edit::SetCurve{id:"c".into(),property:Property::X,curve:Curve::constant(0.25)},Edit::SetCurve{id:"c".into(),property:Property::MaskRight,curve:Curve::constant(0.5)}]).unwrap();
     let g=video_editor::frame_plan::samples(&p,0).unwrap()[0].geometry(100,100,100,100).unwrap().unwrap();
     assert_eq!(g.x,0);assert_eq!(g.raster.offset_x_q8,64);assert_eq!(g.raster.mask[4],16384);
     assert_eq!(g.raster.coverage(25*32768,50*32768,100,100),255);

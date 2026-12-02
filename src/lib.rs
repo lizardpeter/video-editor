@@ -25,3 +25,4 @@ pub mod native_audio;
 pub mod presets;
 pub mod color;
 pub mod raster;
+pub mod generator;
