@@ -5,6 +5,7 @@ import {exportVideo} from "./export.js";
 import {BrowserAudio,wav} from "./audio.js";
 import {AnimationPanel} from "./animation-panel.js";
 import {mountGenerator} from "./generator-panel.js";
+import {mountTimeline} from "./timeline.js";
 const generatedCache=new Map();
 let animationPanel=null;
 const audio=new BrowserAudio();let audioMix=null,audioVersion=-1,preparing=null;
@@ -62,6 +63,8 @@ function id(prefix){return prefix+"-"+crypto.randomUUID();}
 function updateBackend(){$("backend").textContent=comp.backend+(comp.reason?" · fallback":"");}
 function refresh(){
   const p=model();frame=Math.min(frame,maxFrame(p));$("scrub").max=maxFrame(p);$("scrub").value=frame;
+  $("canvas-width").value=p.width;$("canvas-height").value=p.height;$("fps-num").value=p.fps.num;$("fps-den").value=p.fps.den;
+  $("duration-seconds").value=p.duration/T;
   $("undo").disabled=!undoStack.length;$("redo").disabled=!redoStack.length;
   if(selected&&!p.clips.some(c=>c.id===selected))selected=null;
   $("shutter-samples").value=p.motion_blur.samples;$("shutter-angle").value=p.motion_blur.shutter_angle;
@@ -82,12 +85,11 @@ function refresh(){
     d.append(document.createElement("br"));if(!a.generator)d.append(button("Relink",()=>relink.click()),relink);d.append(button("Insert",()=>{const start=Math.floor(frame*T*p.fps.den/p.fps.num),duration=Math.min(a.duration,p.duration-start);edit([{op:"add_clip",clip:{id:id("clip"),asset:key,start,source_in:0,duration,track:Math.max(-1,...p.clips.map(c=>c.track))+1}}]);}));
     $("assets").append(d);
   }
-  $("timeline").replaceChildren();
-  for(const track of [...new Set(p.clips.map(c=>c.track))].sort((a,b)=>a-b)){
-    const row=document.createElement("div");row.className="track";
-    for(const c of p.clips.filter(c=>c.track===track)){const el=button(c.id,()=>{selected=c.id;refresh();});el.className="clip"+(selected===c.id?" selected":"");el.style.left=100*c.start/p.duration+"%";el.style.width=100*c.duration/p.duration+"%";row.append(el);}
-    $("timeline").append(row);
-  }
+  mountTimeline($("timeline"),p,selected,{
+    preview:(id,kind,desired,track,threshold,playhead,snap)=>JSON.parse(engine.timeline_drag(id,kind,desired,track,threshold,playhead,snap)),
+    commit:(op,id)=>{try{selected=id;edit([op]);}catch(e){status(String(e));refresh();}},
+    select:id=>{selected=id;refresh();},stop:stopPlayback,playhead:()=>Math.floor(frame*T*p.fps.den/p.fps.num),snap:()=>$("snap").checked
+  });
   const c=p.clips.find(c=>c.id===selected);$("inspect").replaceChildren();
   if(!c){$("inspect").textContent="Select a clip";drawCaptionFonts();return;}
   const field=(name,value,apply)=>{const l=document.createElement("label");l.className="field";l.textContent=name;const input=document.createElement("input");input.type="number";input.step="0.01";input.value=value;input.onchange=()=>{try{apply(Number(input.value));}catch(e){status(String(e));}};l.append(input);$("inspect").append(l);};
@@ -95,8 +97,8 @@ function refresh(){
   field("Length (s)",c.duration/T,v=>edit([{op:"trim_clip",id:c.id,source_in:c.source_in,duration:Math.round(v*T)}]));
   field("Source in (s)",c.source_in/T,v=>edit([{op:"trim_clip",id:c.id,source_in:Math.round(v*T),duration:c.duration}]));
   field("Audio gain",c.gain,v=>edit([{op:"set_gain",id:c.id,gain:v}]));
-  field("Fade in (s)",c.fade_in/T,v=>edit([{op:"set_audio_fades",id:c.id,fade_in:Math.round(v*T),fade_out:c.fade_out}]));
-  field("Fade out (s)",c.fade_out/T,v=>edit([{op:"set_audio_fades",id:c.id,fade_in:c.fade_in,fade_out:Math.round(v*T)}]));
+  field("Fade in (s)",Math.min(c.fade_in,c.duration)/T,v=>edit([{op:"set_audio_fades",id:c.id,fade_in:Math.round(v*T),fade_out:Math.min(c.fade_out,c.duration)}]));
+  field("Fade out (s)",Math.min(c.fade_out,c.duration)/T,v=>edit([{op:"set_audio_fades",id:c.id,fade_in:Math.min(c.fade_in,c.duration),fade_out:Math.round(v*T)}]));
   field("Anchor X",c.anchor_x,v=>edit([{op:"set_anchor",id:c.id,x:v,y:c.anchor_y}]));
   field("Anchor Y",c.anchor_y,v=>edit([{op:"set_anchor",id:c.id,x:c.anchor_x,y:v}]));
   const blendLabel=document.createElement("label");blendLabel.className="field";blendLabel.textContent="Blend mode";const blend=document.createElement("select");
@@ -224,6 +226,7 @@ async function boot(){
   comp=new BrowserCompositor(composite_cpu,compositor_shader());await comp.init();updateBackend();refresh();request();
   mountGenerator($("generator"),JSON.parse(generator_options()),(g,name)=>{const key=id("generated");edit([{op:"add_asset",id:key,asset:{path:name,kind:"image",duration:5*T,has_audio:false,generator:g}}]);},status);
   const applyShutter=()=>{try{edit([{op:"set_motion_blur",settings:{samples:Number($("shutter-samples").value),shutter_angle:Number($("shutter-angle").value)}}]);}catch(e){status(String(e));refresh();}};
+  $("apply-canvas").onclick=()=>{try{edit([{op:"set_canvas",width:Number($("canvas-width").value),height:Number($("canvas-height").value),fps:{num:Number($("fps-num").value),den:Number($("fps-den").value)}},{op:"set_duration",duration:Math.round(Number($("duration-seconds").value)*T)}]);}catch(e){status(String(e));refresh();}};
   $("shutter-samples").onchange=applyShutter;$("shutter-angle").onchange=applyShutter;
   $("mode").onchange=async()=>{modeChanging=true;stopPlayback();while(busy)await new Promise(r=>setTimeout(r,10));try{await comp.init($("mode").value);}catch(e){status(String(e));}finally{modeChanging=false;updateBackend();request();}};
   $("scrub").oninput=()=>{stopPlayback();setFrame(Number($("scrub").value));refresh();};

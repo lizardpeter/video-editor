@@ -18,6 +18,11 @@ impl BrowserProject{
     pub fn empty(width:u32,height:u32,fps:u32,seconds:u32)->std::result::Result<BrowserProject,JsValue>{js((||{let project=Project::new(width,height,Rate{num:fps,den:1},i64::from(seconds)*crate::TICKS_PER_SECOND);project.validate()?;Ok(Self{project})})())}
     pub fn json(&self)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string_pretty(&self.project)?))())}
     pub fn apply(&mut self,json:&str)->std::result::Result<(),JsValue>{js((||{let edits:Vec<Edit>=serde_json::from_str(json)?;self.project.apply(&edits)})())}
+    pub fn timeline_drag(&self,id:&str,kind:&str,desired:f64,track:i32,threshold:f64,playhead:f64,snap:bool)->std::result::Result<String,JsValue>{js((||{
+        let kind:crate::timeline::DragKind=serde_json::from_value(serde_json::Value::String(kind.into()))?;
+        if !desired.is_finite()||desired.abs()>9007199254740991.0||desired.fract()!=0.0{bail!("Invalid drag time")}
+        Ok(serde_json::to_string(&crate::timeline::drag(&self.project,id,kind,desired as i64,track,tick_value(threshold)?,tick_value(playhead)?,snap)?)?)
+    })())}
     pub fn capture_preset(&self,clip:&str,id:&str,name:&str)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string_pretty(&crate::presets::Catalog::capture(&self.project,clip,id,name)?)?))())}
     pub fn preset_edits(&self,catalog:&str,clip:&str,id:&str,offset:f64,length:f64,replace:bool)->std::result::Result<String,JsValue>{js((||{
         if !offset.is_finite()||!length.is_finite()||offset.fract()!=0.0||length.fract()!=0.0||offset.abs()>9007199254740991.0||length.abs()>9007199254740991.0{bail!("Invalid preset timing")}

@@ -112,10 +112,12 @@ pub enum Edit {
     AddClip {clip:Clip},
     MoveClip {id:String,start:i64,track:i32},
     TrimClip {id:String,source_in:i64,duration:i64},
+    TrimWindow {id:String,start:i64,end:i64},
     RemoveClip {id:String},
     SplitClip {id:String,new_id:String,tick:i64},
     DuplicateClip {id:String,new_id:String,start:i64,track:i32},
     SetDuration {duration:i64},
+    SetCanvas {width:u32,height:u32,fps:Rate},
     SetMotionBlur {settings:crate::temporal::MotionBlur},
     SetGain {id:String,gain:f64},
     SetAudioFades {id:String,fade_in:i64,fade_out:i64},
@@ -171,10 +173,12 @@ impl Project {
                 Edit::AddClip{clip}=>p.clips.push(clip.clone()),
                 Edit::MoveClip{id,start,track}=>{let c=p.clip_mut(id)?;c.start=*start;c.track=*track;},
                 Edit::TrimClip{id,source_in,duration}=>{let c=p.clip_mut(id)?;c.source_in=*source_in;c.duration=*duration;c.fade_in=c.fade_in.min(*duration);c.fade_out=c.fade_out.min(*duration);c.fade_window=None;},
+                Edit::TrimWindow{id,start,end}=>{let c=p.clip_mut(id)?;*c=crate::timeline::trim_window(c,*start,*end)?;},
                 Edit::SplitClip{id,new_id,tick}=>p.split_clip(id,new_id,*tick)?,
                 Edit::DuplicateClip{id,new_id,start,track}=>{let mut c=p.clip_mut(id)?.clone();c.id=new_id.clone();c.start=*start;c.track=*track;p.clips.push(c);},
                 Edit::RemoveClip{id}=>{let n=p.clips.len();p.clips.retain(|c|&c.id!=id);if n==p.clips.len(){bail!("Unknown clip {id}")}},
                 Edit::SetDuration{duration}=>p.duration=*duration,
+                Edit::SetCanvas{width,height,fps}=>{p.width=*width;p.height=*height;p.fps=*fps;},
                 Edit::SetMotionBlur{settings}=>p.motion_blur=*settings,
                 Edit::SetGain{id,gain}=>p.clip_mut(id)?.gain=*gain,
                 Edit::SetAudioFades{id,fade_in,fade_out}=>{let c=p.clip_mut(id)?;c.fade_in=*fade_in;c.fade_out=*fade_out;c.fade_window=None;},
@@ -197,18 +201,10 @@ impl Project {
     }
     fn split_clip(&mut self,id:&str,new_id:&str,tick:i64)->Result<()>{
         let idx=self.clips.iter().position(|c|c.id==id).ok_or_else(||anyhow!("Unknown clip {id}"))?;
-        let mut left=self.clips[idx].clone();
-        let cut=tick.checked_sub(left.start).context("Split time overflow")?;
-        if cut<=0||cut>=left.duration{bail!("Split must be strictly inside the clip")}
-        let mut right=left.clone();right.id=new_id.into();right.start=tick;
-        right.source_in=right.source_in.checked_add(cut).context("Source trim overflow")?;
-        right.duration-=cut;left.duration=cut;
-        for property in Property::ALL{let shifted=property.get(&right).shifted(-cut)?;*property.curve(&mut right)=shifted;}
-        if left.fade_in!=0||left.fade_out!=0||left.fade_window.is_some(){
-            let original=self.clips[idx].envelope();
-            left.fade_window=Some(original);
-            right.fade_window=Some(FadeWindow{offset:original.offset.checked_add(cut).context("Fade offset overflow")?,duration:original.duration});
-        }
+        let original=&self.clips[idx];let end=original.end().context("Clip end overflow")?;
+        if tick<=original.start||tick>=end{bail!("Split must be strictly inside the clip")}
+        let left=crate::timeline::trim_window(original,original.start,tick)?;
+        let mut right=crate::timeline::trim_window(original,tick,end)?;right.id=new_id.into();
         self.clips[idx]=left;self.clips.insert(idx+1,right);Ok(())
     }
     fn clip_mut(&mut self,id:&str)->Result<&mut Clip>{self.clips.iter_mut().find(|c|c.id==id).ok_or_else(||anyhow!("Unknown clip {id}"))}

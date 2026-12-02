@@ -3,3 +3,5 @@
 .animation-panel{margin:16px 0;padding-top:14px;border-top:1px solid #414750}.animation-panel h2{margin-top:16px}.animation-panel select{max-width:155px}.animation-panel input[type=checkbox]{width:auto}.animation-panel button{display:block;margin:5px 0;width:100%}.curve-graph{display:block;width:100%;height:auto;touch-action:none;border-radius:6px;border:1px solid #414750}.animation-panel input[type=file]{max-width:150px;padding:3px;font-size:11px}
 
 #generator{margin-bottom:24px}#generator select{max-width:124px}#generator input{max-width:100px}#generator button{width:100%}
+
+.timeline-tools{display:flex;align-items:center;justify-content:space-between;gap:8px}.clip{touch-action:none;cursor:grab;padding-inline:10px}.clip.dragging{cursor:grabbing;z-index:5;opacity:.9;outline:1px solid #cde6ff}.trim-handle{position:absolute;top:0;bottom:0;width:8px;background:#85b7e7;cursor:ew-resize;opacity:.7}.trim-handle.left{left:0}.trim-handle.right{right:0}.clip.selected .trim-handle{opacity:1}#apply-canvas{margin-bottom:18px}

@@ -29,3 +29,4 @@ pub mod color;
 pub mod raster;
 pub mod generator;
 pub mod temporal;
+pub mod timeline;

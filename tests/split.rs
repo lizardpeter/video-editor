@@ -16,3 +16,12 @@ use video_editor::{Asset,Clip,Edit,MediaKind,Project,Property,Rate,animation::{C
  p.apply(&[Edit::DuplicateClip{id:"third".into(),new_id:"copy".into(),start:90003,track:4}]).unwrap();
  assert_eq!(p.clips[3].source_in,p.clips[2].source_in);assert_eq!(p.clips[3].volume,p.clips[2].volume);
 }
+
+#[test]fn trim_window_preserves_all_remaining_curve_samples(){
+ let mut c=Clip::new("c".into(),"a".into(),100,50,1000,0);
+ c.x=Curve{default:0.0,keys:vec![Keyframe{tick:0,value:0.0,easing:Easing::EaseInOut},Keyframe{tick:1000,value:100.0,easing:Easing::Linear}]};
+ c.fade_in=500;c.fade_out=200;
+ let q=video_editor::timeline::trim_window(&c,350,900).unwrap();assert_eq!((q.start,q.source_in,q.duration),(350,300,550));
+ for tick in 0..550{assert_eq!(q.x.sample(tick),c.x.sample(tick+250));}
+ assert_eq!(q.envelope().offset,250);assert_eq!(q.envelope().duration,1000);
+}

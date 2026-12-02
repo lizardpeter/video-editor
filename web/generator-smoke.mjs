@@ -24,5 +24,9 @@ try{
  await page.waitForFunction(()=>window.editorTest.getProject().clips.length===1);
  await page.getByRole("button",{name:"Redo",exact:true}).click();
  await page.waitForFunction(()=>window.editorTest.getProject().clips.length===2);
- console.log("Generated media, temporal accumulation, split and undo/redo passed");
+ const target=page.locator("#timeline .clip").first();const box=await target.boundingBox();assert.ok(box);
+ await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+40,box.y+box.height/2,{steps:6});await page.mouse.up();
+ await page.waitForFunction(()=>window.editorTest.getProject().clips[0].start>0);
+ await page.locator("#canvas-width").fill("640");await page.locator("#canvas-height").fill("360");await page.getByRole("button",{name:"Apply project format",exact:true}).click();await page.waitForFunction(()=>window.editorTest.getProject().width===640&&window.editorTest.getProject().height===360);
+ console.log("Generated media, temporal accumulation, split, history, drag and project format passed");
 }finally{await browser.close();}
