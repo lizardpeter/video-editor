@@ -64,3 +64,5 @@ Native compositor selects Vulkan on Linux, Vulkan or D3D12 on Windows, Metal on 
 
 ## Downloadable builds
 See [Build downloadable editor](https://github.com/lizardpeter/video-editor/actions/workflows/distribution.yml) for Windows x86-64, Linux x86-64 and web archives. See [distribution instructions](docs/distribution.md) for dependencies and hosting.
+
+The [web build and deployment](https://github.com/lizardpeter/video-editor/actions/workflows/web-deploy.yml) runs independently of the native package jobs.

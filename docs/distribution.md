@@ -13,3 +13,5 @@ Extract video-editor-web.zip into a static web server directory; serve over HTTP
 
 ## Third-party dependencies
 The bundled FFmpeg SDK is FFmpeg 9.1, built as shared LGPL libraries. The separate FFmpeg tools are built with GPL libx264 support and libass. License notices are included where available. Build scripts and versions are in this repository; upstream source is at https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz, https://code.videolan.org/videolan/x264 and https://github.com/libass/libass. These CI artifacts are development builds; complete release-grade third-party source/license inventory and redistribution review remain outstanding. Repository-provided fonts retain their own notices.
+
+The web distribution and Pages deployment now run independently in [Build and deploy web editor](https://github.com/lizardpeter/video-editor/actions/workflows/web-deploy.yml). Windows and Linux compilation cannot block retrying a failed deployment. Pages must use GitHub Actions as its source; the workflow does not attempt to modify repository settings.

@@ -1,0 +1,67 @@
+name: Build and deploy web editor
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    concurrency:
+      group: editor-distribution-web-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen*
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ hashFiles('Cargo.toml') }}
+      - run: bash scripts/build-web.sh
+      - run: cd web && npm install && npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8080 > /tmp/video-editor-http.log 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          cd web
+          node gpu-smoke.mjs
+          node export-smoke.mjs
+          node audio-smoke.mjs
+          node font-smoke.mjs
+          node preset-smoke.mjs
+      - run: bash scripts/package-web.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-editor-web
+          path: |
+            dist/video-editor-web.zip
+            dist/video-editor-web.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/web
+  host:
+    concurrency:
+      group: editor-deploy-web-${{ github.ref }}
+      cancel-in-progress: true
+    needs: web
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - id: deployment
+        uses: actions/deploy-pages@v4
