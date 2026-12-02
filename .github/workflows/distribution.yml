@@ -1,0 +1,126 @@
+name: Build downloadable editor
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: distribution-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y build-essential nasm pkg-config libx264-dev libass-dev libva-dev libdrm-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libudev-dev patchelf
+      - uses: actions/cache@v4
+        with:
+          path: target/ffmpeg-sdk
+          key: dist-linux-24-ffmpeg-sdk-9.1-${{ hashFiles('scripts/build-native-ffmpeg.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: target/release/media
+          key: dist-linux-24-ffmpeg-tools-9.1-${{ hashFiles('scripts/build-ffmpeg.sh') }}
+      - run: |
+          test -f target/ffmpeg-sdk/lib/pkgconfig/libavformat.pc || bash scripts/build-native-ffmpeg.sh
+          test -x target/release/media/ffmpeg || bash scripts/build-ffmpeg.sh
+          PKG_CONFIG_PATH="$PWD/target/ffmpeg-sdk/lib/pkgconfig" cargo build --release --features native-media,desktop --bins
+          bash scripts/package-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-editor-linux-x86_64
+          path: |
+            dist/video-editor-linux-x86_64.tar.gz
+            dist/video-editor-linux-x86_64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          path-type: inherit
+          update: true
+          install: >-
+            base-devel curl tar xz python
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-nasm
+            mingw-w64-x86_64-x264
+            mingw-w64-x86_64-libass
+      - uses: actions/cache@v4
+        with:
+          path: target/ffmpeg-sdk
+          key: dist-windows-mingw64-ffmpeg-sdk-9.1-${{ hashFiles('scripts/build-native-ffmpeg.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: target/x86_64-pc-windows-gnu/release/media
+          key: dist-windows-mingw64-ffmpeg-tools-9.1-${{ hashFiles('scripts/build-ffmpeg.sh') }}
+      - run: |
+          export CARGO_BUILD_TARGET=x86_64-pc-windows-gnu
+          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=gcc
+          export CC_x86_64_pc_windows_gnu=gcc
+          export PKG_CONFIG_ALLOW_CROSS=1
+          export PKG_CONFIG_PATH="$PWD/target/ffmpeg-sdk/lib/pkgconfig"
+          export VE_RELEASE_DIR="$PWD/target/x86_64-pc-windows-gnu/release"
+          test -f target/ffmpeg-sdk/lib/pkgconfig/libavformat.pc || bash scripts/build-native-ffmpeg.sh
+          test -x "$VE_RELEASE_DIR/media/ffmpeg.exe" || bash scripts/build-ffmpeg.sh "$VE_RELEASE_DIR/media"
+          cargo build --release --features native-media,desktop --bins
+          bash scripts/package-windows.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-editor-windows-x86_64
+          path: |
+            dist/video-editor-windows-x86_64.zip
+            dist/video-editor-windows-x86_64.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
+  web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: cargo install wasm-pack --locked
+      - run: wasm-pack build --target web --out-dir web/pkg --no-default-features --features web
+      - run: bash scripts/package-web.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-editor-web
+          path: |
+            dist/video-editor-web.zip
+            dist/video-editor-web.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/web
+  host:
+    needs: web
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - id: deployment
+        uses: actions/deploy-pages@v4
