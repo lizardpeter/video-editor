@@ -1,0 +1,31 @@
+name: Build and smoke test
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libudev-dev
+      - run: cargo test --all-targets
+      - run: cargo check --features desktop --all-targets
+  media:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y build-essential nasm pkg-config libx264-dev libass-dev
+      - uses: actions/cache@v4
+        with:
+          path: target/release/media
+          key: ffmpeg-9.1-linux-${{ hashFiles('scripts/build-ffmpeg.sh') }}
+      - run: cargo build --release
+      - run: if [ ! -x target/release/media/ffmpeg ]; then bash scripts/build-ffmpeg.sh target/release/media; fi
+      - run: bash scripts/smoke-test.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: media-smoke-test
+          path: smoke-output/

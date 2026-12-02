@@ -72,7 +72,7 @@ fn execute(p:&Project,project_path:&Path,output:&Path,frame:Option<u64>)->Result
         filters.push(format!("{}amix=inputs={}:normalize=0:duration=longest,atrim=duration={}[outa]",audio.join(""),audio.len(),s(p.duration)));
     }
     fs::write(temp.path().join("graph.txt"),filters.join(";"))?;
-    cmd.args(["-filter_complex_script","graph.txt","-map","[outv]"]);
+    cmd.args(["-/filter_complex","graph.txt","-map","[outv]"]);
     if let Some(frame)=frame {
         let t=p.fps.frame_tick(frame)?;
         if t>=p.duration {bail!("Frame outside project")}
