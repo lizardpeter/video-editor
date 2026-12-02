@@ -14,3 +14,6 @@ pub mod text;
 pub mod compositor;
 #[cfg(feature="native-media")]
 pub mod native_render;
+
+#[cfg(feature="native-media")]
+pub mod encoder;
