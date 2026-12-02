@@ -11,6 +11,7 @@ enum Commands{
     AccelerationInfo{#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     FontImport{file:PathBuf},
     FontList,
+    FontInstallBundled{#[arg(long)]make_default:bool},
     FontDefault{id:String},
     FontShape{id:String,text:String},
     #[cfg(feature="native-media")]
@@ -36,6 +37,12 @@ fn main()->Result<()>{
         Commands::AccelerationInfo{acceleration}=>println!("{}",serde_json::to_string_pretty(Compositor::new(acceleration)?.backend())?),
         Commands::FontImport{file}=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.import(&file)?)?),
         Commands::FontDefault{id}=>video_editor::fonts::Library::portable()?.set_default(&id)?,
+        Commands::FontInstallBundled{make_default}=>{
+            let lib=video_editor::fonts::Library::portable()?;
+            let info=lib.install_bundled()?;
+            if make_default{lib.set_default(&info.id)?;}
+            println!("{}",serde_json::to_string_pretty(&info)?);
+        },
         Commands::FontList=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.list()?)?),
         Commands::FontShape{id,text}=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.shape(&id,&text)?)?),
         #[cfg(feature="native-media")]

@@ -1,0 +1,24 @@
+import {chromium} from "playwright";
+import assert from "node:assert/strict";
+const id="7b2a2ee8f09aa0b57ad689dac5a64efc4a04fc367684fce1600986d138619ef6";
+const browser=await chromium.launch({headless:true,args:["--disable-gpu"]});
+try{
+ const page=await browser.newPage();
+ await page.goto("http://127.0.0.1:8080/web/");
+ await page.waitForSelector('body[data-ready="true"]',{timeout:60000});
+ await page.selectOption("#mode","cpu");
+ await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
+ await page.getByRole("button",{name:"Install bundled Futura",exact:true}).click();
+ await page.waitForFunction(id=>window.editorTest.fontIds().includes(id),id);
+ assert.equal(await page.evaluate(()=>window.editorTest.defaultFont()),id);
+ await page.evaluate(()=>window.editorTest.apply([{op:"add_caption",caption:{id:"futura-test",words:[{text:"FUTURA",start:0,end:120000},{text:"BOLD",start:120000,end:240000}]}}]));
+ assert.equal(await page.evaluate(()=>window.editorTest.getProject().captions[0].font_id),id);
+ await page.waitForFunction(()=>{const c=document.getElementById("view"),d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;for(let i=0;i<d.length;i+=4)if(d[i]===255&&d[i+1]===224&&d[i+2]===0)return true;return false;});
+ await page.screenshot({path:"web-futura.png"});
+ await page.evaluate(()=>window.editorTest.flushDraft());
+ await page.reload();await page.waitForSelector('body[data-ready="true"]');
+ assert.deepEqual(await page.evaluate(()=>window.editorTest.fontIds()),[id]);
+ assert.equal(await page.evaluate(()=>window.editorTest.defaultFont()),id);
+ assert.equal(await page.evaluate(()=>window.editorTest.getProject().captions[0].font_id),id);
+ console.log("Bundled Futura import, exact hash, CFF caption rendering and persistence passed");
+}finally{await browser.close();}

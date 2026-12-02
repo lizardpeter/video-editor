@@ -3,6 +3,8 @@ use anyhow::{bail,Context,Result};
 use serde::{Serialize,Deserialize};
 use sha2::{Digest,Sha256};
 use std::{fs,io::Write,path::{Path,PathBuf}};
+pub const FUTURA_OTF:&[u8]=include_bytes!("../fonts/bundled/Futura Condensed Extra Bold.otf");
+pub const FUTURA_ID:&str="7b2a2ee8f09aa0b57ad689dac5a64efc4a04fc367684fce1600986d138619ef6";
 const MAX_FONT:u64=64*1024*1024;
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct FontInfo {pub id:String,pub family:String,pub style:String,pub glyphs:u16,pub units_per_em:u16}
@@ -26,11 +28,18 @@ impl Library{
     pub fn new(root:PathBuf)->Self{Self{root}}
     pub fn import(&self,path:&Path)->Result<FontInfo>{
         let bytes=read_font(path)?;
-        if ttf_parser::fonts_in_collection(&bytes).is_some(){bail!("Import individual TTF/OTF faces; collections not supported yet")}
-        let meta=info(&bytes)?;fs::create_dir_all(&self.root)?;
+        self.import_bytes(&bytes)
+    }
+    pub fn install_bundled(&self)->Result<FontInfo>{
+        let meta=info(FUTURA_OTF)?;
+        if meta.id!=FUTURA_ID{bail!("Bundled font checksum mismatch")}
+        self.import_bytes(FUTURA_OTF)
+    }
+    pub fn import_bytes(&self,bytes:&[u8])->Result<FontInfo>{
+        let meta=info(bytes)?;fs::create_dir_all(&self.root)?;
         let out=self.root.join(format!("{}.font",meta.id));
         if out.exists(){self.load(&meta.id)?;return Ok(meta)}
-        let mut tmp=tempfile::NamedTempFile::new_in(&self.root)?;tmp.write_all(&bytes)?;tmp.as_file().sync_all()?;
+        let mut tmp=tempfile::NamedTempFile::new_in(&self.root)?;tmp.write_all(bytes)?;tmp.as_file().sync_all()?;
         match tmp.persist_noclobber(&out){Ok(_)=>{},Err(e) if e.error.kind()==std::io::ErrorKind::AlreadyExists=>{self.load(&meta.id)?;},Err(e)=>return Err(e.error.into())}
         Ok(meta)
     }

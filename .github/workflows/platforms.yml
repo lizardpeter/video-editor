@@ -47,6 +47,7 @@ jobs:
           node gpu-smoke.mjs
           node export-smoke.mjs
           node audio-smoke.mjs
+          node font-smoke.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: browser-smoke
@@ -55,6 +56,7 @@ jobs:
             web/web-export.webm
             web/web-project-export.webm
             web/web-audio.wav
+            web/web-futura.png
       - uses: actions/upload-artifact@v4
         with:
           name: browser-editor

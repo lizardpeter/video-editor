@@ -39,6 +39,13 @@ impl BrowserProject{
     })())}
 }
 #[wasm_bindgen]
+pub fn bundled_futura()->std::result::Result<Vec<u8>,JsValue>{
+    js((||{let bytes=crate::fonts::FUTURA_OTF;let meta=crate::fonts::info(bytes)?;
+        if meta.id!=crate::fonts::FUTURA_ID{bail!("Bundled font checksum mismatch")}
+        Ok(bytes.to_vec())
+    })())
+}
+#[wasm_bindgen]
 pub fn font_info(font:&[u8])->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::fonts::info(font)?)?))())}
 #[wasm_bindgen]
 pub fn compositor_shader()->String{include_str!("composite.wgsl").into()}
