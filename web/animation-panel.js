@@ -1,6 +1,6 @@
 // Shared WASM evaluator; UI never approximates easing with JavaScript.
-import {sample_curve,sample_easing,merge_presets} from "./pkg/video_editor.js";
-const PROPS=["x","y","scale_x","scale_y","opacity","rotation"];
+import {sample_curve,sample_easing,merge_presets,animation_properties} from "./pkg/video_editor.js";
+// Property IDs and ranges come directly from the Rust registry.
 const T=240000;
 function node(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;}
 function option(value,text){const o=node("option",text);o.value=value;return o;}
@@ -9,7 +9,7 @@ function number(value,min,max,step){const i=node("input");i.type="number";i.valu
 function button(parent,label,action){const b=node("button",label);b.onclick=action;parent.append(b);return b;}
 export class AnimationPanel{
  constructor({catalog,engine,edit,status,saveCatalog,download}){
-   this.catalog=catalog;this.engine=engine;this.edit=edit;this.status=status;this.saveCatalog=saveCatalog;this.download=download;
+   this.properties=JSON.parse(animation_properties());this.catalog=catalog;this.engine=engine;this.edit=edit;this.status=status;this.saveCatalog=saveCatalog;this.download=download;
    this.property="x";this.easing="silk";this.custom={type:"cubic_bezier",x1:.2,y1:.0,x2:.3,y2:1};this.preset="pop-in";this.placement="start";this.duration=null;this.replace=false;this.name="My animation";this.id="custom.my-animation";
  }
  merge(pack){const next=JSON.parse(merge_presets(JSON.stringify(this.catalog),typeof pack==="string"?pack:JSON.stringify(pack)));this.catalog=next;this.saveCatalog(next);}
@@ -29,7 +29,7 @@ export class AnimationPanel{
    button(section,"Apply animation",run(()=>{const length=Math.round(Number(duration.value)*240);const offset=place.value==="end"?clip.duration-length:place.value==="playhead"?getTick():0;const ops=this.engine().preset_edits(JSON.stringify(this.catalog),clip.id,pick.value,offset,length,replace.checked);this.edit(JSON.parse(ops));this.status("Animation applied");}));
    const hint=node("p","Only the preset's properties change. Existing keys require explicit replacement; endpoints hold outside the chosen window.");hint.className="hint";section.append(hint);
    section.append(node("h2","Curve editor"));
-   const property=node("select");for(const prop of PROPS)property.append(option(prop,prop));property.value=this.property;field(section,"Property",property);
+   const property=node("select");for(const prop of this.properties)property.append(option(prop.id,prop.name));property.value=this.property;field(section,"Property",property);
    const value=number(0,-1000000,1000000,.01);field(section,"Key value",value);
    const ease=node("select");for(const [id,e] of Object.entries(this.catalog.easings))ease.append(option(id,e.name));ease.append(option("custom","Custom cubic Bézier"));ease.value=this.easing;if(!ease.value)ease.value="silk";field(section,"Outgoing easing",ease);
    const handles=node("div");section.append(handles);
@@ -58,7 +58,7 @@ export class AnimationPanel{
    curveCanvas.onpointerdown=e=>{if(ease.value!=="custom")return;const box=curveCanvas.getBoundingClientRect(),x=(e.clientX-box.left)*curveCanvas.width/box.width,y=(e.clientY-box.top)*curveCanvas.height/box.height;const g=draw();const distances=[1,2].map(i=>Math.hypot(g.X(this.custom["x"+i])-x,g.Y(this.custom["y"+i])-y));const i=distances[0]<distances[1]?1:2;if(distances[i-1]>25)return;drag=i;dragScale=g;curveCanvas.setPointerCapture(e.pointerId);};
    curveCanvas.onpointermove=e=>{if(!drag)return;const box=curveCanvas.getBoundingClientRect(),x=(e.clientX-box.left)*curveCanvas.width/box.width,y=(e.clientY-box.top)*curveCanvas.height/box.height;const g=dragScale;this.custom={...this.custom,["x"+drag]:Math.max(0,Math.min(1,(x-18)/(curveCanvas.width-36))),["y"+drag]:Math.max(-2,Math.min(3,g.low+(curveCanvas.height-16-y)/(curveCanvas.height-32)*(g.high-g.low)))};for(const [name,input] of handleFields)input.value=this.custom[name].toFixed(3);draw();};
    curveCanvas.onpointerup=curveCanvas.onpointercancel=()=>{drag=null;dragScale=null;};
-   const setValue=()=>{value.value=Number(sample_curve(JSON.stringify(clip[property.value]),getTick()).toFixed(5));};
+   const setValue=()=>{const meta=this.properties.find(p=>p.id===property.value);value.min=meta.min;value.max=meta.max;value.value=Number(sample_curve(JSON.stringify(clip[property.value]),getTick()).toFixed(5));};
    property.onchange=()=>{this.property=property.value;setValue();};
    ease.onchange=()=>{this.easing=ease.value;draw();};
    button(section,"Set key at playhead",run(()=>{this.edit([{op:"set_keyframe",id:clip.id,property:property.value,key:{tick:getTick(),value:Number(value.value),easing:currentEasing()}}]);}));

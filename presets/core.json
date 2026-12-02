@@ -1292,6 +1292,181 @@
           ]
         }
       ]
+    },
+    "color-reveal": {
+      "name": "Black and white to color",
+      "category": "Color",
+      "duration_ms": 700,
+      "tracks": [
+        {
+          "property": "saturation",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "color-drain": {
+      "name": "Drain color",
+      "category": "Color",
+      "duration_ms": 700,
+      "tracks": [
+        {
+          "property": "saturation",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "warm-reveal": {
+      "name": "Warm cinematic reveal",
+      "category": "Color",
+      "duration_ms": 700,
+      "tracks": [
+        {
+          "property": "warmth",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 0.65,
+              "easing": "silk"
+            }
+          ]
+        },
+        {
+          "property": "contrast",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1.18,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "cool-reveal": {
+      "name": "Cool cinematic reveal",
+      "category": "Color",
+      "duration_ms": 700,
+      "tracks": [
+        {
+          "property": "warmth",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": -0.65,
+              "easing": "silk"
+            }
+          ]
+        },
+        {
+          "property": "saturation",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 0.8,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "exposure-flash": {
+      "name": "Exposure flash",
+      "category": "Color",
+      "duration_ms": 700,
+      "tracks": [
+        {
+          "property": "exposure",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "smooth"
+            },
+            {
+              "at": 0.5,
+              "value": 1.5,
+              "easing": "smooth"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "smooth"
+            }
+          ]
+        }
+      ]
+    },
+    "contrast-reveal": {
+      "name": "Contrast reveal",
+      "category": "Color",
+      "duration_ms": 700,
+      "tracks": [
+        {
+          "property": "contrast",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.65,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1.2,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
     }
   }
 }

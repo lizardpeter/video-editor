@@ -7,7 +7,7 @@ use crate::{Project,Rate,Edit,frame_plan,compositor::{Layer,cpu},text::CaptionRa
 fn js<T>(r:Result<T>)->std::result::Result<T,JsValue>{r.map_err(|e|JsValue::from_str(&format!("{e:#}")))}
 fn default_cos()->i32{crate::compositor::ROT_Q}
 #[derive(Deserialize)]
-struct Input{src_width:u32,src_height:u32,x:i32,y:i32,width:u32,height:u32,opacity:u8,#[serde(default="default_cos")]cos_q:i32,#[serde(default)]sin_q:i32}
+struct Input{src_width:u32,src_height:u32,x:i32,y:i32,width:u32,height:u32,opacity:u8,#[serde(default="default_cos")]cos_q:i32,#[serde(default)]sin_q:i32,#[serde(default)]color:crate::color::Matrix}
 #[wasm_bindgen]
 pub struct BrowserProject{project:Project}
 #[wasm_bindgen]
@@ -70,13 +70,14 @@ pub fn composite_cpu(width:u32,height:u32,geometry:&str,rgba:&[u8])->std::result
         if inputs.len()>256{bail!("Too many layers")}
         let mut offset=0usize;let mut images=vec![];
         for i in &inputs{
+            if i.src_width==0||i.src_height==0||i.src_width>16384||i.src_height>16384{bail!("Invalid source dimensions")}
             let len=usize::try_from(u64::from(i.src_width)*u64::from(i.src_height)*4)?;
             let end=offset.checked_add(len).context("Layer size overflow")?;
             let data=rgba.get(offset..end).context("Truncated layer pixels")?;
             images.push(RgbaImage::from_raw(i.src_width,i.src_height,data.to_vec()).context("Invalid image")?);offset=end;
         }
         if offset!=rgba.len(){bail!("Extra layer bytes")}
-        let layers:Vec<_>=images.iter().zip(inputs.iter()).map(|(image,i)|Layer{image,x:i.x,y:i.y,width:i.width,height:i.height,opacity:i.opacity,cos_q:i.cos_q,sin_q:i.sin_q}).collect();
+        let layers:Vec<_>=images.iter().zip(inputs.iter()).map(|(image,i)|Layer{image,x:i.x,y:i.y,width:i.width,height:i.height,opacity:i.opacity,cos_q:i.cos_q,sin_q:i.sin_q,color:i.color}).collect();
         Ok(cpu(width,height,&layers)?.into_raw())
     })())
 }
@@ -89,3 +90,6 @@ pub fn merge_presets(catalog:&str,pack:&str)->std::result::Result<String,JsValue
 pub fn sample_curve(curve:&str,tick:f64)->std::result::Result<f64,JsValue>{js((||{let c:crate::animation::Curve=serde_json::from_str(curve)?;if !c.valid()||!tick.is_finite()||tick.abs()>9007199254740991.0{bail!("Invalid curve or time")}Ok(c.sample(tick.round() as i64))})())}
 #[wasm_bindgen]
 pub fn sample_easing(easing:&str,count:u32)->std::result::Result<Vec<f64>,JsValue>{js((||{let e:crate::animation::Easing=serde_json::from_str(easing)?;if !e.valid()||!(2..=4096).contains(&count){bail!("Invalid easing or sample count")}Ok((0..count).map(|i|e.sample(i as f64/(count-1) as f64)).collect())})())}
+
+#[wasm_bindgen]
+pub fn animation_properties()->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::Property::ALL.iter().map(|p|{let(min,max)=p.range();serde_json::json!({"id":p,"name":p.label(),"min":min,"max":max})}).collect::<Vec<_>>())?))())}

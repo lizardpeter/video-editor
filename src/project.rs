@@ -33,13 +33,14 @@ pub struct Clip {
     #[serde(default="unit_curve")]pub scale_y:Curve,
     #[serde(default="unit_curve")]pub opacity:Curve,
     #[serde(default="zero")]pub rotation:Curve,
+    #[serde(flatten)]pub grade:crate::color::Grade,
 }
 fn one()->f64{1.0}
 fn half()->f64{0.5}
 fn zero()->Curve{Curve::constant(0.0)}
 fn unit_curve()->Curve{Curve::constant(1.0)}
 impl Clip {
-    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,fade_in:0,fade_out:0,anchor_x:0.5,anchor_y:0.5,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero()}}
+    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,fade_in:0,fade_out:0,anchor_x:0.5,anchor_y:0.5,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero(),grade:Default::default()}}
     pub fn end(&self)->Option<i64>{self.start.checked_add(self.duration)}
 }
 #[derive(Debug,Clone,Serialize,Deserialize)]
@@ -79,11 +80,13 @@ pub struct Project {
 }
 #[derive(Debug,Clone,Copy,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(rename_all="snake_case")]
-pub enum Property { X,Y,ScaleX,ScaleY,Opacity,Rotation }
+pub enum Property { X,Y,ScaleX,ScaleY,Opacity,Rotation,Exposure,Brightness,Contrast,Saturation,Warmth,Tint }
 impl Property{
-    pub const ALL:[Self;6]=[Self::X,Self::Y,Self::ScaleX,Self::ScaleY,Self::Opacity,Self::Rotation];
-    pub fn get(self,clip:&Clip)->&Curve{match self{Self::X=>&clip.x,Self::Y=>&clip.y,Self::ScaleX=>&clip.scale_x,Self::ScaleY=>&clip.scale_y,Self::Opacity=>&clip.opacity,Self::Rotation=>&clip.rotation}}
-    pub fn curve(self,clip:&mut Clip)->&mut Curve{match self{Self::X=>&mut clip.x,Self::Y=>&mut clip.y,Self::ScaleX=>&mut clip.scale_x,Self::ScaleY=>&mut clip.scale_y,Self::Opacity=>&mut clip.opacity,Self::Rotation=>&mut clip.rotation}}
+    pub fn label(self)->&'static str{match self{Self::X=>"Position X",Self::Y=>"Position Y",Self::ScaleX=>"Scale X",Self::ScaleY=>"Scale Y",Self::Opacity=>"Opacity",Self::Rotation=>"Rotation",Self::Exposure=>"Exposure (stops)",Self::Brightness=>"Brightness",Self::Contrast=>"Contrast",Self::Saturation=>"Saturation",Self::Warmth=>"Warmth",Self::Tint=>"Tint"}}
+    pub fn range(self)->(f64,f64){match self{Self::X|Self::Y=>(-500000.0,500000.0),Self::ScaleX|Self::ScaleY=>(0.0,16.0),Self::Opacity=>(0.0,1.0),Self::Rotation=>(-36000.0,36000.0),Self::Exposure=>(-4.0,4.0),Self::Brightness=>(-1.0,1.0),Self::Contrast=>(0.0,3.0),Self::Saturation=>(0.0,3.0),Self::Warmth=>(-1.0,1.0),Self::Tint=>(-1.0,1.0)}}
+    pub const ALL:[Self;12]=[Self::X,Self::Y,Self::ScaleX,Self::ScaleY,Self::Opacity,Self::Rotation,Self::Exposure,Self::Brightness,Self::Contrast,Self::Saturation,Self::Warmth,Self::Tint];
+    pub fn get(self,clip:&Clip)->&Curve{match self{Self::X=>&clip.x,Self::Y=>&clip.y,Self::ScaleX=>&clip.scale_x,Self::ScaleY=>&clip.scale_y,Self::Opacity=>&clip.opacity,Self::Rotation=>&clip.rotation,Self::Exposure=>&clip.grade.exposure,Self::Brightness=>&clip.grade.brightness,Self::Contrast=>&clip.grade.contrast,Self::Saturation=>&clip.grade.saturation,Self::Warmth=>&clip.grade.warmth,Self::Tint=>&clip.grade.tint}}
+    pub fn curve(self,clip:&mut Clip)->&mut Curve{match self{Self::X=>&mut clip.x,Self::Y=>&mut clip.y,Self::ScaleX=>&mut clip.scale_x,Self::ScaleY=>&mut clip.scale_y,Self::Opacity=>&mut clip.opacity,Self::Rotation=>&mut clip.rotation,Self::Exposure=>&mut clip.grade.exposure,Self::Brightness=>&mut clip.grade.brightness,Self::Contrast=>&mut clip.grade.contrast,Self::Saturation=>&mut clip.grade.saturation,Self::Warmth=>&mut clip.grade.warmth,Self::Tint=>&mut clip.grade.tint}}
 }
 #[derive(Debug,Clone,Serialize,Deserialize)]
 #[serde(tag="op",rename_all="snake_case")]
@@ -118,7 +121,7 @@ impl Project {
         let mut ids=BTreeSet::new();
         for c in &self.clips {
             let a=self.assets.get(&c.asset).ok_or_else(||anyhow!("Unknown asset {}",c.asset))?;
-            if c.id.is_empty()||!ids.insert(&c.id)||c.start<0||c.source_in<0||c.duration<=0||c.end().filter(|e|*e<=self.duration).is_none()||c.source_in.checked_add(c.duration).filter(|e|a.kind==MediaKind::Image||*e<=a.duration).is_none()||!c.gain.is_finite()||c.gain<0.0||c.gain>64.0||c.fade_in<0||c.fade_out<0||c.fade_in>c.duration||c.fade_out>c.duration||!(0.0..=1.0).contains(&c.anchor_x)||!(0.0..=1.0).contains(&c.anchor_y)||!c.x.valid()||!c.y.valid()||!c.scale_x.valid()||!c.scale_y.valid()||!c.opacity.valid()||!c.rotation.valid(){bail!("Invalid clip {}",c.id)}
+            if c.id.is_empty()||!ids.insert(&c.id)||c.start<0||c.source_in<0||c.duration<=0||c.end().filter(|e|*e<=self.duration).is_none()||c.source_in.checked_add(c.duration).filter(|e|a.kind==MediaKind::Image||*e<=a.duration).is_none()||!c.gain.is_finite()||c.gain<0.0||c.gain>64.0||c.fade_in<0||c.fade_out<0||c.fade_in>c.duration||c.fade_out>c.duration||!(0.0..=1.0).contains(&c.anchor_x)||!(0.0..=1.0).contains(&c.anchor_y)||!c.x.valid()||!c.y.valid()||!c.scale_x.valid()||!c.scale_y.valid()||!c.opacity.valid()||!c.rotation.valid()||!c.grade.valid(){bail!("Invalid clip {}",c.id)}
         }
         for c in &self.captions {
             if c.font_id.as_ref().is_some_and(|id|id.len()!=64||!id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))) {bail!("Invalid caption font ID")}
