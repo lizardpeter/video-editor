@@ -1,4 +1,4 @@
-import init,{BrowserProject,composite_cpu,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes} from "./pkg/video_editor.js";
+import init,{BrowserProject,composite_cpu,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes,raster_options} from "./pkg/video_editor.js";
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
 import {exportVideo} from "./export.js";
@@ -89,6 +89,11 @@ function refresh(){
   const blendLabel=document.createElement("label");blendLabel.className="field";blendLabel.textContent="Blend mode";const blend=document.createElement("select");
   for(const m of JSON.parse(blend_modes())){const o=document.createElement("option");o.value=m.id;o.textContent=m.name;blend.append(o);}
   blend.value=c.blend;blend.onchange=()=>{try{edit([{op:"set_blend",id:c.id,blend:blend.value}]);}catch(e){status(String(e));}};blendLabel.append(blend);$("inspect").append(blendLabel);
+  const ro=JSON.parse(raster_options());
+  function selectSetting(name,items,current,apply){const label=document.createElement("label");label.className="field";label.textContent=name;const s=document.createElement("select");for(const m of items){const o=document.createElement("option");o.value=m.id;o.textContent=m.name;s.append(o);}s.value=current;s.onchange=()=>{try{apply(s.value);}catch(e){status(String(e));}};label.append(s);$("inspect").append(label);}
+  selectSetting("Sampling",ro.sampling,c.sampling,v=>edit([{op:"set_sampling",id:c.id,sampling:v}]));
+  selectSetting("Mask shape",ro.masks,c.mask.kind,v=>edit([{op:"set_mask",id:c.id,kind:v,invert:c.mask.invert}]));
+  const inv=document.createElement("label");inv.className="field";inv.textContent="Invert mask";const check=document.createElement("input");check.type="checkbox";check.checked=c.mask.invert;check.onchange=()=>edit([{op:"set_mask",id:c.id,kind:c.mask.kind,invert:check.checked}]);inv.append(check);$("inspect").append(inv);
   if(animationPanel)animationPanel.mount($("inspect"),p,c,()=>Math.min(c.duration,Math.max(0,Math.floor(frame*T*p.fps.den/p.fps.num)-c.start)));
   $("inspect").append(button("Remove clip",()=>{selected=null;edit([{op:"remove_clip",id:c.id}]);}));
   drawCaptionFonts();

@@ -3,11 +3,11 @@ use anyhow::{bail,Result};
 use serde::Serialize;
 use crate::{Project,MediaKind,Clip};
 #[derive(Debug,Clone,Serialize)]
-pub struct Sample {pub clip:String,pub asset:String,pub source_tick:i64,pub x:f64,pub y:f64,pub scale_x:f64,pub scale_y:f64,pub opacity:u8,pub rotation:f64,pub anchor_x:f64,pub anchor_y:f64,pub color:crate::color::Matrix,pub blend:crate::color::BlendMode}
+pub struct Sample {pub clip:String,pub asset:String,pub source_tick:i64,pub x:f64,pub y:f64,pub scale_x:f64,pub scale_y:f64,pub opacity:u8,pub rotation:f64,pub anchor_x:f64,pub anchor_y:f64,pub color:crate::color::Matrix,pub blend:crate::color::BlendMode,pub raster:crate::raster::Raster}
 #[derive(Debug,Clone,Serialize)]
-pub struct Geometry{pub x:i32,pub y:i32,pub width:u32,pub height:u32,pub opacity:u8,pub cos_q:i32,pub sin_q:i32,pub color:crate::color::Matrix,pub blend_code:u32}
+pub struct Geometry{pub x:i32,pub y:i32,pub width:u32,pub height:u32,pub opacity:u8,pub cos_q:i32,pub sin_q:i32,pub color:crate::color::Matrix,pub blend_code:u32,pub raster:crate::raster::Raster}
 impl Sample {
-    pub fn from_clip(c:&Clip,tick:i64)->Self{let local=tick-c.start;Self{clip:c.id.clone(),asset:c.asset.clone(),source_tick:c.source_in+local,x:c.x.sample(local),y:c.y.sample(local),scale_x:c.scale_x.sample(local).clamp(0.0,16.0),scale_y:c.scale_y.sample(local).clamp(0.0,16.0),opacity:(c.opacity.sample(local).clamp(0.0,1.0)*255.0).round() as u8,rotation:c.rotation.sample(local),anchor_x:c.anchor_x,anchor_y:c.anchor_y,color:c.grade.matrix(local),blend:c.blend}}
+    pub fn from_clip(c:&Clip,tick:i64)->Self{let local=tick-c.start;Self{clip:c.id.clone(),asset:c.asset.clone(),source_tick:c.source_in+local,x:c.x.sample(local),y:c.y.sample(local),scale_x:c.scale_x.sample(local).clamp(0.0,16.0),scale_y:c.scale_y.sample(local).clamp(0.0,16.0),opacity:(c.opacity.sample(local).clamp(0.0,1.0)*255.0).round() as u8,rotation:c.rotation.sample(local),anchor_x:c.anchor_x,anchor_y:c.anchor_y,color:c.grade.matrix(local),blend:c.blend,raster:crate::raster::Raster{sampling_code:c.sampling as u32,mask:c.mask.sample(local),..Default::default()}}}
     pub fn geometry(&self,cw:u32,ch:u32,sw:u32,sh:u32)->Result<Option<Geometry>>{
         if cw==0||ch==0||sw==0||sh==0{bail!("Invalid image dimensions")}
         if self.scale_x==0.0||self.scale_y==0.0||self.opacity==0{return Ok(None)}
@@ -24,7 +24,11 @@ impl Sample {
         let sin=f64::from(sin_q)/f64::from(crate::compositor::ROT_Q);
         let shift_x=ax*base_w-(cos*ax*f64::from(w)-sin*ay*f64::from(h));
         let shift_y=ay*base_h-(sin*ax*f64::from(w)+cos*ay*f64::from(h));
-        Ok(Some(Geometry{x:(cw as i32-w as i32)/2+self.x.round().clamp(-500_000.0,500_000.0) as i32+shift_x.round() as i32,y:(ch as i32-h as i32)/2+self.y.round().clamp(-500_000.0,500_000.0) as i32+shift_y.round() as i32,width:w,height:h,opacity:self.opacity,cos_q,sin_q,color:self.color,blend_code:self.blend as u32}))
+        let finite=|v:f64|if v.is_finite(){v.clamp(-500000.0,500000.0)}else{0.0};
+        let px=finite(self.x)+shift_x;let py=finite(self.y)+shift_y;
+        let ix=px.round() as i32;let iy=py.round() as i32;
+        let raster=crate::raster::Raster{offset_x_q8:((px-f64::from(ix))*256.0).round() as i32,offset_y_q8:((py-f64::from(iy))*256.0).round() as i32,..self.raster};
+        Ok(Some(Geometry{x:(cw as i32-w as i32)/2+ix,y:(ch as i32-h as i32)/2+iy,width:w,height:h,opacity:self.opacity,cos_q,sin_q,color:self.color,blend_code:self.blend as u32,raster}))
     }
 }
 pub fn samples(p:&Project,frame:u64)->Result<Vec<Sample>>{

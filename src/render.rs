@@ -36,6 +36,7 @@ fn execute(p:&Project,project_path:&Path,output:&Path,frame:Option<u64>)->Result
     for (i,c) in clips.iter().enumerate(){
         if c.fade_in!=0||c.fade_out!=0{bail!("Sample-accurate audio fades require the native-media build")}
         if c.anchor_x!=0.5||c.anchor_y!=0.5{bail!("Custom anchors require the native-media build")}
+        if !c.mask.neutral(){bail!("Masks require the native-media build")}
         if c.blend!=crate::color::BlendMode::Normal{bail!("Blend modes require the native-media build")}
         if !c.grade.neutral(){bail!("Color grading requires the native-media build")}
         if c.rotation.default!=0.0||!c.rotation.keys.is_empty(){bail!("Rotation requires the native-media build")}

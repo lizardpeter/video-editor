@@ -1,5 +1,11 @@
 // Same WGSL and RGBA8 integer math as native; never assume WebGPU is available.
 const IDENTITY=[1024,0,0,0,0,1024,0,0,0,0,1024,0];
+const DEFAULT_RASTER={sampling_code:1,offset_x_q8:0,offset_y_q8:0,mask:[0,0,0,0,32768,32768,0,0]};
+function raster(l){return {...DEFAULT_RASTER,...(l.raster??{})};}
+function validateRaster(l){
+  const r=raster(l);
+  if(![0,1].includes(r.sampling_code)||![r.offset_x_q8,r.offset_y_q8].every(v=>Number.isInteger(v)&&Math.abs(v)<=128)||!Array.isArray(r.mask)||r.mask.length!==8||r.mask.some((v,i)=>!Number.isInteger(v)||v<0||v>(i<2?1:i===7?0:32768)))throw Error("Invalid raster parameters");
+}
 export class BrowserCompositor {
   constructor(cpu, shader) { this.cpu=cpu; this.shader=shader; this.device=null; this.pipeline=null; this.mode="auto"; this.reason=null; }
   async init(mode="auto",allowSoftware=false) {
@@ -26,6 +32,7 @@ export class BrowserCompositor {
   async compose(w,h,layers) {
     if(!Number.isInteger(w)||!Number.isInteger(h)||w<=0||h<=0||w>16384||h>16384)throw Error("Invalid canvas");
     for(const l of layers){
+      validateRaster(l);
       if(!Number.isInteger(l.blend_code??0)||(l.blend_code??0)<0||(l.blend_code??0)>7)throw Error("Invalid blend mode");
       const color=l.color??IDENTITY;if(!Array.isArray(color)||color.length!==12||color.some((v,i)=>!Number.isInteger(v)||Math.abs(v)>(i%4===3?1048576:131072)))throw Error("Invalid color matrix");
       if(!Number.isInteger(l.src_width)||!Number.isInteger(l.src_height)||l.src_width<1||l.src_height<1||l.src_width>16384||l.src_height>16384||l.rgba.byteLength!==l.src_width*l.src_height*4||
@@ -55,7 +62,8 @@ export class BrowserCompositor {
       for(const l of layers){
         if(l.rgba.byteLength>d.limits.maxStorageBufferBindingSize)throw Error("GPU source storage limit");
         const src=buffer(l.rgba.byteLength,GPUBufferUsage.STORAGE,l.rgba);
-        const params=new Uint32Array([w,h,l.src_width,l.src_height,l.x,l.y,l.width,l.height,l.opacity,l.cos_q??16384,l.sin_q??0,l.blend_code??0,...(l.color??IDENTITY)]);
+        const r=raster(l);
+        const params=new Uint32Array([w,h,l.src_width,l.src_height,l.x,l.y,l.width,l.height,l.opacity,l.cos_q??16384,l.sin_q??0,l.blend_code??0,...(l.color??IDENTITY),r.sampling_code,r.offset_x_q8,r.offset_y_q8,0,...r.mask]);
         const uniform=buffer(params.byteLength,GPUBufferUsage.UNIFORM,params);
         const bind=d.createBindGroup({layout:p.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:canvas}},{binding:1,resource:{buffer:src}},{binding:2,resource:{buffer:uniform}}]});
         const pass=enc.beginComputePass();pass.setPipeline(p);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(Math.ceil(w/16),Math.ceil(h/16));pass.end();

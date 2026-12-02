@@ -7,7 +7,7 @@ use crate::{Project,Rate,Edit,frame_plan,compositor::{Layer,cpu},text::CaptionRa
 fn js<T>(r:Result<T>)->std::result::Result<T,JsValue>{r.map_err(|e|JsValue::from_str(&format!("{e:#}")))}
 fn default_cos()->i32{crate::compositor::ROT_Q}
 #[derive(Deserialize)]
-struct Input{src_width:u32,src_height:u32,x:i32,y:i32,width:u32,height:u32,opacity:u8,#[serde(default="default_cos")]cos_q:i32,#[serde(default)]sin_q:i32,#[serde(default)]color:crate::color::Matrix,#[serde(default)]blend_code:u32}
+struct Input{src_width:u32,src_height:u32,x:i32,y:i32,width:u32,height:u32,opacity:u8,#[serde(default="default_cos")]cos_q:i32,#[serde(default)]sin_q:i32,#[serde(default)]color:crate::color::Matrix,#[serde(default)]blend_code:u32,#[serde(default)]raster:crate::raster::Raster}
 #[wasm_bindgen]
 pub struct BrowserProject{project:Project}
 #[wasm_bindgen]
@@ -77,7 +77,7 @@ pub fn composite_cpu(width:u32,height:u32,geometry:&str,rgba:&[u8])->std::result
             images.push(RgbaImage::from_raw(i.src_width,i.src_height,data.to_vec()).context("Invalid image")?);offset=end;
         }
         if offset!=rgba.len(){bail!("Extra layer bytes")}
-        let layers:Vec<_>=images.iter().zip(inputs.iter()).map(|(image,i)|Ok(Layer{image,x:i.x,y:i.y,width:i.width,height:i.height,opacity:i.opacity,cos_q:i.cos_q,sin_q:i.sin_q,color:i.color,blend:crate::color::BlendMode::from_code(i.blend_code)?})).collect::<Result<Vec<_>>>()?;
+        let layers:Vec<_>=images.iter().zip(inputs.iter()).map(|(image,i)|Ok(Layer{image,x:i.x,y:i.y,width:i.width,height:i.height,opacity:i.opacity,cos_q:i.cos_q,sin_q:i.sin_q,color:i.color,blend:crate::color::BlendMode::from_code(i.blend_code)?,raster:i.raster})).collect::<Result<Vec<_>>>()?;
         Ok(cpu(width,height,&layers)?.into_raw())
     })())
 }
@@ -92,7 +92,10 @@ pub fn sample_curve(curve:&str,tick:f64)->std::result::Result<f64,JsValue>{js((|
 pub fn sample_easing(easing:&str,count:u32)->std::result::Result<Vec<f64>,JsValue>{js((||{let e:crate::animation::Easing=serde_json::from_str(easing)?;if !e.valid()||!(2..=4096).contains(&count){bail!("Invalid easing or sample count")}Ok((0..count).map(|i|e.sample(i as f64/(count-1) as f64)).collect())})())}
 
 #[wasm_bindgen]
-pub fn animation_properties()->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::Property::ALL.iter().map(|p|{let(min,max)=p.range();serde_json::json!({"id":p,"name":p.label(),"min":min,"max":max})}).collect::<Vec<_>>())?))())}
+pub fn animation_properties()->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::Property::ALL.iter().map(|p|{let(min,max)=p.range();serde_json::json!({"id":p,"name":p.label(),"min":min,"max":max,"path":p.path()})}).collect::<Vec<_>>())?))())}
 
 #[wasm_bindgen]
 pub fn blend_modes()->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::color::BlendMode::ALL.iter().map(|m|serde_json::json!({"id":m,"name":m.label(),"code":*m as u32})).collect::<Vec<_>>())?))())}
+
+#[wasm_bindgen]
+pub fn raster_options()->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&serde_json::json!({"sampling":crate::raster::Sampling::ALL.iter().map(|m|serde_json::json!({"id":m,"name":m.label()})).collect::<Vec<_>>(),"masks":crate::raster::MaskKind::ALL.iter().map(|m|serde_json::json!({"id":m,"name":m.label()})).collect::<Vec<_>>()}))?))())}

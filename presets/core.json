@@ -1467,6 +1467,98 @@
           ]
         }
       ]
+    },
+    "wipe-right": {
+      "name": "Wipe right",
+      "category": "Mask",
+      "duration_ms": 600,
+      "tracks": [
+        {
+          "property": "mask_right",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "wipe-left": {
+      "name": "Wipe left",
+      "category": "Mask",
+      "duration_ms": 600,
+      "tracks": [
+        {
+          "property": "mask_left",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "wipe-down": {
+      "name": "Wipe down",
+      "category": "Mask",
+      "duration_ms": 600,
+      "tracks": [
+        {
+          "property": "mask_bottom",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "wipe-up": {
+      "name": "Wipe up",
+      "category": "Mask",
+      "duration_ms": 600,
+      "tracks": [
+        {
+          "property": "mask_top",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
     }
   }
 }
