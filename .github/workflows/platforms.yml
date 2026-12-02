@@ -29,8 +29,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: cargo install wasm-pack --locked
-      - run: wasm-pack build --target web --out-dir web/pkg --no-default-features --features web
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen*
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ hashFiles('Cargo.toml') }}
+      - run: bash scripts/build-web.sh
       - run: cd web && npm install && npx playwright install --with-deps chromium
       - run: |
           curl --fail --location --retry 3 https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.015/NotoSans-v2.015.zip -o /tmp/editor-fonts.zip

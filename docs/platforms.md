@@ -12,8 +12,7 @@ This builds the editor and CLI. The media backend still requires the bundled FFm
 ## Browser build
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install wasm-pack --locked
-wasm-pack build --target web --out-dir web/pkg --no-default-features --features web
+bash scripts/build-web.sh
 python3 -m http.server 8080
 ```
 Open http://localhost:8080/web/. Deploy static web files and pkg/ under HTTPS for WebGPU. No server is required for local preview. The browser uses File objects and object URLs; opening a JSON project requires relinking media by asset ID. Media sources are read only; no upload or remote fetching. Imported fonts are stored in origin-local IndexedDB, revalidated by SHA-256 on reload, with an explicit default. The most recent project JSON is automatically saved locally. Media bytes are never persisted; users relink original files after reopening. Browser storage quotas and eviction apply; save JSON separately for backup. Browser decoding uses HTML media elements and may differ in exact seek behavior from native FFmpeg. Supported codecs depend on browser. Browser export saves a composed PNG or silent VP8/VP9 WebM via WebCodecs. VideoEncoder is probed using hardware then software preferences; actual hardware usage is browser-controlled. Each frame is rendered at its exact timeline timestamp; output is verified for frame count and timestamps. The muxer writes finite WebM with duration metadata but no seek index. Export is cancellable and capped at 512 MiB encoded bytes. Browser playback uses an audio-device clock and shared Rust audio mixing; separate float WAV export is implemented. Audio muxing, WebCodecs decoding and FFmpeg WASM fallback remain outstanding. Browsers without a working WebCodecs encoder must use native export. No browser server-side processing is implied.
@@ -27,3 +26,5 @@ Windows, Linux and macOS build checks, WASM compilation and Chromium local-image
 Bundled repository fonts are discovered recursively at build time and automatically available on browser startup. Native apps also scan their sibling fonts folder directly at runtime. Browser-local files require explicit browser file permission.
 
 The distribution workflow builds portable Windows/Linux packages and a static WebAssembly package, with optional GitHub Pages deployment. See distribution.md. Browser WebM export now supports Opus audio when the browser provides the encoder.
+
+Native Rust builds produce only an rlib and the executables, avoiding an unnecessary PE DLL export table. The web build explicitly requests a wasm cdylib and uses the exact wasm-bindgen CLI version selected by Cargo.
