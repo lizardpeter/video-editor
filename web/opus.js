@@ -6,13 +6,15 @@ export async function encodeOpus(pcm,signal){
  // Chromium supports raw Opus packets, not Ogg-formatted encoder output. WebM muxing is handled separately.
  const support=await AudioEncoder.isConfigSupported(config);
  if(!support.supported)throw Error("Opus encoding unavailable; use WAV or native MP4 export");
- let header=null,failure=null,bytes=0;
+ let header=null,failure=null,bytes=0,firstTimestamp=null;
  const packets=[];
  const encoder=new AudioEncoder({error:e=>{failure=e;},output:(chunk,metadata)=>{
    if(metadata?.decoderConfig?.description){const desc=metadata.decoderConfig.description;const d=ArrayBuffer.isView(desc)?new Uint8Array(desc.buffer,desc.byteOffset,desc.byteLength):new Uint8Array(desc);header=d.slice();}
    bytes+=chunk.byteLength;if(bytes>128*1024*1024){failure=Error("Encoded audio exceeds memory limit");return;}
    if(chunk.duration!==null&&chunk.duration!==20000){failure=Error("Unexpected Opus packet duration");return;}
-   if(chunk.timestamp!==packets.length*20000){failure=Error("Non-contiguous Opus timestamps");return;}
+   if(firstTimestamp===null)firstTimestamp=chunk.timestamp;
+   const expected=firstTimestamp+packets.length*20000;
+   if(Math.abs(chunk.timestamp-expected)>1){failure=Error("Non-contiguous Opus timestamp: packet "+packets.length+", first="+firstTimestamp+", expected="+expected+", actual="+chunk.timestamp);return;}
    const data=new Uint8Array(chunk.byteLength);chunk.copyTo(data);packets.push(data);
  }});
  try{
@@ -31,6 +33,9 @@ export async function encodeOpus(pcm,signal){
    await encoder.flush();signal?.throwIfAborted();if(failure)throw failure;
    if(!header||header.length<19||new TextDecoder().decode(header.subarray(0,8))!=="OpusHead"||header[9]!==2)throw Error("Encoder did not supply valid stereo Opus metadata");
    const skip=new DataView(header.buffer,header.byteOffset,header.byteLength).getUint16(10,true);
+   // The WebM CodecDelay carries priming. Normalize packets to the encoded sample clock.
+   const primingUs=Math.round(skip*1000000/48000);
+   if(firstTimestamp===null||Math.min(Math.abs(firstTimestamp),Math.abs(firstTimestamp+primingUs))>1)throw Error("Unexpected first Opus timestamp "+firstTimestamp+" (pre-skip "+skip+")");
    const count=Math.ceil((samples+skip)/step);
    if(packets.length<count)throw Error("Incomplete Opus stream");
    const tail=count*step-skip-samples;

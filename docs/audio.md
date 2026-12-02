@@ -8,3 +8,5 @@ Browser audio uses OfflineAudioContext to decode/resample local files to 48 kHz 
 Browser WebM export now encodes the same mixed 48 kHz PCM as Opus when audio is present. The muxer carries the encoder's OpusHead, codec delay, seek preroll and end discard padding, and interleaves audio with the video timestamps. Unsupported Opus encoding fails explicitly rather than silently discarding audio. Browser runtime and round-trip decode tests verify this path; native MP4 and WAV remain available.
 
 WebCodecs requests raw Opus packet output (`opus.format = "opus"`), which Chromium supports, rather than Ogg format. The OpusHead must be supplied by the encoder, and discontinuous packet timestamps fail explicitly. The export smoke fixture uses a 440 Hz tone rather than a DC signal because perceptual codecs may remove DC.
+
+Opus packet timing is validated relative to the first packet. A zero timestamp or a negative timestamp matching codec pre-skip is accepted; WebM stores normalized packet timecodes and the codec delay independently. Discontinuities and unexplained offsets report actual/expected timestamps rather than silently shifting audio.
