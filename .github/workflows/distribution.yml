@@ -97,6 +97,16 @@ jobs:
           node-version: '24'
       - run: cargo install wasm-pack --locked
       - run: wasm-pack build --target web --out-dir web/pkg --no-default-features --features web
+      - run: cd web && npm install && npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8080 > /tmp/video-editor-http.log 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          cd web
+          node gpu-smoke.mjs
+          node export-smoke.mjs
+          node audio-smoke.mjs
+          node font-smoke.mjs
       - run: bash scripts/package-web.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -122,5 +132,7 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/configure-pages@v5
+        with:
+          enablement: true
       - id: deployment
         uses: actions/deploy-pages@v4

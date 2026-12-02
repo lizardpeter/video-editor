@@ -13,5 +13,18 @@ try{
  const result=await page.evaluate(async()=>{const pcm=await window.editorTest.mixAudio();return {length:pcm.length,before:pcm[47998],left:pcm[48000],right:pcm[48001],after:pcm[144000]};});
  assert.equal(result.length,192000);assert.equal(result.before,0);assert.ok(Math.abs(result.left-0.125)<0.00001);assert.ok(Math.abs(result.right+0.125)<0.00001);assert.equal(result.after,0);
  const download=page.waitForEvent("download");await page.getByRole("button",{name:"Export WAV",exact:true}).click();const file=await download;await file.saveAs("web-audio.wav");
- console.log("Browser WAV import, shared trim/gain/delay mixer and export passed");
+ await page.selectOption("#mode","cpu");
+ await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
+ const av=await page.evaluate(async()=>{
+   const {exportVideo}=await import("./export.js");
+   const pcm=await window.editorTest.mixAudio();
+   const result=await exportVideo({width:160,height:90,fpsNum:30,fpsDen:1,frames:60,mode:"cpu",pcm,render:async()=>{const frame=new Uint8Array(160*90*4);for(let i=3;i<frame.length;i+=4)frame[i]=255;return frame;}});
+   const bytes=await result.blob.arrayBuffer();
+   const ctx=new OfflineAudioContext(2,1,48000),decoded=await ctx.decodeAudioData(bytes.slice(0));
+   const mean=(a,b)=>{let s=0;const ch=decoded.getChannelData(0);for(let i=a;i<b;i++)s+=Math.abs(ch[i]);return s/(b-a);};
+   return {length:decoded.length,silent:mean(4800,19200),active:mean(30000,60000),tail:mean(80000,90000)};
+ });
+ assert.ok(Math.abs(av.length-96000)<=960,JSON.stringify(av));
+ assert.ok(av.silent<0.01&&av.active>0.05&&av.tail<0.01,JSON.stringify(av));
+ console.log("Browser audio mixing, WAV and synchronized WebM audio decode passed");
 }finally{await browser.close();}

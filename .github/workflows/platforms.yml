@@ -68,6 +68,7 @@ jobs:
             web/storage.js
             web/export.js
             web/webm.js
+            web/opus.js
             web/audio.js
             web/pkg/
   native-media-macos:

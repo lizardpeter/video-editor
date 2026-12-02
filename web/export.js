@@ -1,11 +1,13 @@
 import {muxWebM} from "./webm.js";
+import {encodeOpus} from "./opus.js";
 // Explicit frame clock, bounded encoder queue, real codec probing, software retry.
-export async function exportVideo({width,height,fpsNum,fpsDen,frames,render,progress=()=>{},signal,mode="auto"}){
+export async function exportVideo({width,height,fpsNum,fpsDen,frames,render,progress=()=>{},signal,mode="auto",pcm=null}){
  if(typeof VideoEncoder==="undefined"||typeof VideoFrame==="undefined")throw Error("WebCodecs video encoding unavailable on this browser; use native export");
  if(!Number.isSafeInteger(frames)||frames<1||frames>1000000)throw Error("Invalid export frame count");
  const fps=fpsNum/fpsDen,durationUs=Math.round(frames*1000000*fpsDen/fpsNum);
  const bitrate=Math.max(250000,Math.min(60000000,Math.round(width*height*fps*0.12)));
  const preferences=mode==="cpu"?["prefer-software"]:["prefer-hardware","prefer-software","no-preference"];
+ const audio=pcm?await encodeOpus(pcm,signal):null;
  const errors=[];
  for(const codec of ["vp8","vp09.00.51.08"]){
    for(const hardwareAcceleration of preferences){
@@ -41,7 +43,7 @@ export async function exportVideo({width,height,fpsNum,fpsDen,frames,render,prog
        if(chunks.length!==frames)throw Error("Encoder dropped frames: "+chunks.length+"/"+frames);
        const timestamps=chunks.map(c=>c.timestamp);
        if(timestamps.some((t,i)=>t!==Math.round(i*1000000*fpsDen/fpsNum)))throw Error("Encoder timestamp mismatch");
-       return {blob:muxWebM(chunks,{width,height,fpsNum,fpsDen,codec:codec==="vp8"?"V_VP8":"V_VP9",durationUs}),codec,preference:hardwareAcceleration,frames};
+       return {blob:muxWebM(chunks,{width,height,fpsNum,fpsDen,codec:codec==="vp8"?"V_VP8":"V_VP9",durationUs,audio}),codec,preference:hardwareAcceleration,frames};
      }catch(e){
        if(signal?.aborted||pipelineFailure)throw e;
        errors.push(codec+"/"+hardwareAcceleration+": "+e);

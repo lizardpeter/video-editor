@@ -155,10 +155,12 @@ async function startExport(){
   try{
     while(busy)await new Promise(r=>setTimeout(r,10));
     const p=model(),generation=projectGeneration;
-    const result=await exportVideo({width:p.width,height:p.height,fpsNum:p.fps.num,fpsDen:p.fps.den,frames:maxFrame(p)+1,mode:$("mode").value,signal:controller.signal,
+    const hasAudio=p.clips.some(c=>c.gain>0&&(p.assets[c.asset].has_audio||p.assets[c.asset].kind==="audio"));
+    const pcm=hasAudio?await audio.mix(engine,p,media,(n,total)=>status("Mixing audio "+Math.round(n*100/total)+"%"),controller.signal):null;
+    const result=await exportVideo({pcm,width:p.width,height:p.height,fpsNum:p.fps.num,fpsDen:p.fps.den,frames:maxFrame(p)+1,mode:$("mode").value,signal:controller.signal,
       render:async f=>(await framePixels(f,generation)).rgba,
       progress:({frame,frames,codec,preference})=>status("Exporting "+frame+"/"+frames+" · "+codec+" · "+preference)});
-    download(result.blob,"output.webm");status("Silent WebM export complete · "+result.frames+" frames");
+    download(result.blob,"output.webm");status("WebM export complete · "+result.frames+" frames"+(hasAudio?" · audio":" · silent"));
   }catch(e){status(controller.signal.aborted?"Export cancelled":String(e));}
   finally{exporting=null;$("cancel").hidden=true;$("workspace").inert=false;$("toolbar").inert=false;$("export").disabled=false;$("wav").disabled=false;pending=false;}
 }

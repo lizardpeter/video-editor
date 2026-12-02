@@ -61,3 +61,6 @@ See [animation and frame-range rendering](docs/animation.md) for CSS easing, key
 
 ## Cross-platform
 Native compositor selects Vulkan on Linux, Vulkan or D3D12 on Windows, Metal on macOS. The WebAssembly build uses the shared Rust project, timeline, font and CPU compositor with a WebGPU bridge. See `docs/platforms.md` for build and capability details.
+
+## Downloadable builds
+See [Build downloadable editor](https://github.com/lizardpeter/video-editor/actions/workflows/distribution.yml) for Windows x86-64, Linux x86-64 and web archives. See [distribution instructions](docs/distribution.md) for dependencies and hosting.
