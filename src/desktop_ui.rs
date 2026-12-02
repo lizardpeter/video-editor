@@ -61,3 +61,17 @@ pub fn scope_texture(ctx:&egui::Context,mode:video_editor::scopes::Scope,image:&
  let rgba=egui::ColorImage::from_rgba_unmultiplied([scope.width() as usize,scope.height() as usize],scope.as_raw());
  Some(ctx.load_texture("program-scope",rgba,egui::TextureOptions::NEAREST))
 }
+
+pub fn value_graph(ui:&mut egui::Ui,c:&Clip,property:Property,tick:i64)->Option<Edit>{
+ let curve=property.get(c);let points:Vec<_>=(0..=128).map(|i|{let t=(i128::from(c.duration)*i/128) as i64;(t,curve.sample(t))}).collect();
+ let (mut lo,mut hi)=(f64::INFINITY,f64::NEG_INFINITY);for (_,v) in &points{if v.is_finite(){lo=lo.min(*v);hi=hi.max(*v);}}
+ if !lo.is_finite()||!hi.is_finite(){lo=0.;hi=1.;}let pad=(hi-lo).abs().mul_add(0.12,0.05).max(lo.abs()*0.04);lo-=pad;hi+=pad;
+ let (rect,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(60.0),128.0),egui::Sense::hover());let p=ui.painter_at(rect);p.rect_filled(rect,3.0,Color32::from_rgb(21,22,24));
+ let x=|t:i64|rect.left()+8.0+(rect.width()-16.0)*(t as f64/c.duration as f64) as f32;let y=|v:f64|rect.bottom()-8.0-(rect.height()-16.0)*((v-lo)/(hi-lo)) as f32;
+ for i in 0..=4{let xx=rect.left()+rect.width()*i as f32/4.0;let yy=rect.top()+rect.height()*i as f32/4.0;p.line_segment([Pos2::new(xx,rect.top()),Pos2::new(xx,rect.bottom())],Stroke::new(1.0_f32,Color32::from_gray(52)));p.line_segment([Pos2::new(rect.left(),yy),Pos2::new(rect.right(),yy)],Stroke::new(1.0_f32,Color32::from_gray(52)));}
+ p.add(egui::Shape::line(points.iter().filter(|(_,v)|v.is_finite()).map(|(t,v)|Pos2::new(x(*t),y(*v))).collect(),Stroke::new(2.0_f32,Color32::from_rgb(130,183,220))));
+ p.line_segment([Pos2::new(x(tick),rect.top()),Pos2::new(x(tick),rect.bottom())],Stroke::new(1.0_f32,Color32::from_rgb(237,169,85)));
+ for k in curve.keys.iter().filter(|k|k.tick>=0&&k.tick<=c.duration){p.circle_filled(Pos2::new(x(k.tick),y(k.value)),3.5,Color32::from_rgb(237,169,85));}
+ let mut edit=None;egui::ScrollArea::vertical().id_salt("key-list").max_height(140.0).show(ui,|ui|{for k in curve.keys.iter().filter(|k|k.tick>=0&&k.tick<=c.duration).take(128){ui.push_id(k.tick,|ui|{let mut time=k.tick as f64/TICKS_PER_SECOND as f64;let mut value=k.value;ui.horizontal(|ui|{let a=ui.add(egui::DragValue::new(&mut time).range(0.0..=c.duration as f64/TICKS_PER_SECOND as f64).speed(0.001).suffix(" s"));let b=ui.add(egui::DragValue::new(&mut value).speed(0.01));if a.changed()||b.changed(){edit=Some(Edit::MoveKeyframe{id:c.id.clone(),property,from:k.tick,to:(time*TICKS_PER_SECOND as f64).round() as i64,value});}});});}});
+ edit
+}

@@ -1,5 +1,6 @@
 // Shared WASM evaluator; UI never approximates easing with JavaScript.
 import {sample_curve,sample_easing,merge_presets,animation_properties} from "./pkg/video_editor.js";
+import {mountValueGraph} from "./value-graph.js";
 // Property IDs and ranges come directly from the Rust registry.
 const T=240000;
 function node(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;}
@@ -59,7 +60,8 @@ export class AnimationPanel{
    curveCanvas.onpointermove=e=>{if(!drag)return;const box=curveCanvas.getBoundingClientRect(),x=(e.clientX-box.left)*curveCanvas.width/box.width,y=(e.clientY-box.top)*curveCanvas.height/box.height;const g=dragScale;this.custom={...this.custom,["x"+drag]:Math.max(0,Math.min(1,(x-18)/(curveCanvas.width-36))),["y"+drag]:Math.max(-2,Math.min(3,g.low+(curveCanvas.height-16-y)/(curveCanvas.height-32)*(g.high-g.low)))};for(const [name,input] of handleFields)input.value=this.custom[name].toFixed(3);draw();};
    curveCanvas.onpointerup=curveCanvas.onpointercancel=()=>{drag=null;dragScale=null;};
    const setValue=()=>{const meta=this.properties.find(p=>p.id===property.value);value.min=meta.min;value.max=meta.max;value.value=Number(sample_curve(JSON.stringify(meta.path.length?meta.path.reduce((o,k)=>o[k],clip):clip[property.value]),getTick()).toFixed(5));};
-   property.onchange=()=>{this.property=property.value;setValue();};
+   const refreshGraph=mountValueGraph(section,{clip,meta:()=>this.properties.find(p=>p.id===property.value),getTick,edit:this.edit,status:this.status});
+   property.onchange=()=>{this.property=property.value;setValue();refreshGraph();};
    ease.onchange=()=>{this.easing=ease.value;draw();};
    button(section,"Set key at playhead",run(()=>{this.edit([{op:"set_keyframe",id:clip.id,property:property.value,key:{tick:getTick(),value:Number(value.value),easing:currentEasing()}}]);}));
    button(section,"Remove key at playhead",run(()=>this.edit([{op:"remove_keyframe",id:clip.id,property:property.value,tick:getTick()}])));

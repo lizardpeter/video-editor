@@ -137,6 +137,7 @@ pub enum Edit {
     SetCurve {id:String,property:Property,curve:Curve},
     SetKeyframe {id:String,property:Property,key:Keyframe},
     RemoveKeyframe {id:String,property:Property,tick:i64},
+    MoveKeyframe {id:String,property:Property,from:i64,to:i64,value:f64},
     AddCaption {caption:Caption},
     SetCaptionFont {id:String,font_id:String},
     SetCaptionStyle {id:String,style:CaptionStyle},
@@ -208,6 +209,12 @@ impl Project {
                 Edit::SetTransform{id,scale_x,scale_y,opacity}=>{let c=p.clip_mut(id)?;c.scale_x=scale_x.clone();c.scale_y=scale_y.clone();c.opacity=opacity.clone();},
                 Edit::SetCurve{id,property,curve}=>*property.curve(p.clip_mut(id)?)=curve.clone(),
                 Edit::SetKeyframe{id,property,key}=>{if key.tick<0{bail!("New keyframes require nonnegative clip-local time")};property.curve(p.clip_mut(id)?).set_key(key.clone())},
+                Edit::MoveKeyframe{id,property,from,to,value}=>{
+                    let c=p.clip_mut(id)?;if *to<0||*to>c.duration||!value.is_finite(){bail!("Invalid keyframe destination")}
+                    let curve=property.curve(c);let index=curve.keys.binary_search_by_key(from,|k|k.tick).map_err(|_|anyhow!("No keyframe at tick {from}"))?;
+                    if from!=to&&curve.keys.binary_search_by_key(to,|k|k.tick).is_ok(){bail!("Keyframe destination is occupied")}
+                    let mut key=curve.keys.remove(index);key.tick=*to;key.value=*value;curve.set_key(key);
+                },
                 Edit::RemoveKeyframe{id,property,tick}=>{if !property.curve(p.clip_mut(id)?).remove_key(*tick){bail!("No keyframe at tick {tick}")}},
                 Edit::AddCaption{caption}=>p.captions.push(caption.clone()),
                 Edit::SetCaptionStyle{id,style}=>p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.style=style.clone(),

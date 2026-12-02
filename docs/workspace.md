@@ -8,3 +8,6 @@ Each track has optional name, visual visibility, audio mute, audio solo and lock
 ## Color and Deliver
 Color workspace shows luma waveform, RGB histogram, RGB parade and vectorscope from the actual composed SDR pixels. Native Scopes tab uses the same Rust algorithms. Scopes use a bounded 320×180 sampling grid and are diagnostic display-referred estimates, not calibrated HDR instruments. Deliver summarizes current output and invokes existing WebM/WAV exports.
 The web smoke tests exercise the actual controls and capture desktop Edit, Color and narrow-screen screenshots. The UI is inspired by professional NLE workflows, not a reproduction of proprietary assets or branding.
+
+## Keyframe value graph
+The browser graph samples the actual selected clip property in Rust over its entire clip duration. Drag visible key diamonds to change time and value with one atomic move_keyframe operation; numeric inputs are also available. Easing stays attached to the key, duplicate key times are rejected, and out-of-clip inherited keys remain unchanged. Native presents the same value graph and numeric key editing. The separate easing graph controls interpolation shape.

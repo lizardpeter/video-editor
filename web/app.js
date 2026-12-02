@@ -10,6 +10,7 @@ import {mountWorkspace} from "./workspace.js";
 import {mountProperties,updateProperties,section} from "./property-panel.js";
 import {SourceViewer,thumbnail} from "./source-viewer.js";
 import {ScopesPanel} from "./scopes-panel.js";
+import {updateValueGraph} from "./value-graph.js";
 const generatedCache=new Map();
 let animationPanel=null,sourceViewer=null,scopesPanel=null,importing=false,workspaceMode="edit";
 const audio=new BrowserAudio();let audioMix=null,audioVersion=-1,preparing=null;
@@ -20,7 +21,7 @@ let engine,comp,library=null,defaultFont=null,fontMetadata=new Map(),saveChain=P
 const canvas=$("view"),ctx=canvas.getContext("2d",{alpha:false}),scratch=document.createElement("canvas"),sc=scratch.getContext("2d",{willReadFrequently:true});
 const status=s=>$("status").textContent=s;
 function timecode(f,p){const nominal=Math.max(1,Math.round(p.fps.num/p.fps.den));const sec=Math.floor(f/nominal);return [Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60,f%nominal].map(v=>String(v).padStart(2,"0")).join(":");}
-function updateTransport(p=model()){updateProperties(Math.floor(frame*T*p.fps.den/p.fps.num));$("time").textContent=timecode(frame,p);$("total-time").textContent=timecode(maxFrame(p)+1,p);$("viewer-format").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps";$("delivery-summary").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps · "+(p.duration/T).toFixed(2)+" s · "+(maxFrame(p)+1)+" frames";updateTimelinePlayhead($("timeline"),Math.floor(frame*T*p.fps.den/p.fps.num),p.duration);const c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);$("split-tool").disabled=!c||p.tracks?.[c.track]?.locked||tick<=c.start||tick>=c.start+c.duration;$("delete-tool").disabled=!c||!!p.tracks?.[c.track]?.locked;const split=$("inspector-split");if(split)split.disabled=$("split-tool").disabled;}
+function updateTransport(p=model()){updateValueGraph();updateProperties(Math.floor(frame*T*p.fps.den/p.fps.num));$("time").textContent=timecode(frame,p);$("total-time").textContent=timecode(maxFrame(p)+1,p);$("viewer-format").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps";$("delivery-summary").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps · "+(p.duration/T).toFixed(2)+" s · "+(maxFrame(p)+1)+" frames";updateTimelinePlayhead($("timeline"),Math.floor(frame*T*p.fps.den/p.fps.num),p.duration);const c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);$("split-tool").disabled=!c||p.tracks?.[c.track]?.locked||tick<=c.start||tick>=c.start+c.duration;$("delete-tool").disabled=!c||!!p.tracks?.[c.track]?.locked;const split=$("inspector-split");if(split)split.disabled=$("split-tool").disabled;}
 function splitSelected(){const p=model(),c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);if(!c||tick<=c.start||tick>=c.start+c.duration)return;const newId=id("clip");edit([{op:"split_clip",id:c.id,new_id:newId,tick}]);selected=newId;refresh();}
 function deleteSelected(){if(!selected)return;const id=selected;selected=null;edit([{op:"remove_clip",id}]);}
 function seekFrame(f){stopPlayback();setFrame(f);updateTransport();}

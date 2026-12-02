@@ -239,6 +239,7 @@ impl eframe::App for Editor {
                 let paint=ui.painter();paint.rect_filled(r,4.0,Color32::from_gray(25));
                 let points=samples.iter().enumerate().map(|(i,&v)|egui::pos2(r.left()+r.width()*i as f32/100.0,r.bottom()-r.height()*((v-low)/(high-low)) as f32)).collect();
                 paint.add(egui::Shape::line(points,egui::Stroke::new(2.0,Color32::from_rgb(110,180,255))));
+                ui.label("Property over time");if let Some(op)=desktop_ui::value_graph(ui,&c,self.curve_property,local){self.edit(&[op]);}
                 let mut value=self.curve_property.get(&c).sample(local);
                 // Dragging creates or updates a key, while preserving other properties.
                 if ui.add(egui::DragValue::new(&mut value).speed(0.02)).changed(){self.edit(&[Edit::SetKeyframe{id:c.id.clone(),property:self.curve_property,key:Keyframe{tick:local,value,easing}}]);}

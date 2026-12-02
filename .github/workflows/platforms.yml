@@ -81,6 +81,7 @@ jobs:
             web/property-panel.js
             web/source-viewer.js
             web/scopes-panel.js
+            web/value-graph.js
             web/compositor.js
             web/storage.js
             web/export.js

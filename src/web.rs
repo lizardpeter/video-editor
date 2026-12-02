@@ -141,3 +141,10 @@ pub fn scope_options()->std::result::Result<String,JsValue>{js((||Ok(serde_json:
 
 #[wasm_bindgen]
 pub fn audio_peaks(pcm:&[f32],bins:u32)->std::result::Result<Vec<f32>,JsValue>{js(crate::audio::peak_envelope(pcm,bins as usize))}
+
+#[wasm_bindgen]
+pub fn sample_curve_range(curve:&str,start:f64,end:f64,count:u32)->std::result::Result<Vec<f64>,JsValue>{js((||{
+ let c:crate::animation::Curve=serde_json::from_str(curve)?;let a=tick_value(start)?;let b=tick_value(end)?;
+ if !c.valid()||b<a||!(2..=4096).contains(&count){bail!("Invalid curve sampling range")}
+ Ok((0..count).map(|i|c.sample(a+((i128::from(b-a)*i128::from(i))/i128::from(count-1)) as i64)).collect())
+})())}
