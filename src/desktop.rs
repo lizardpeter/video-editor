@@ -1,22 +1,23 @@
+use video_editor::compositor::Acceleration;
 use eframe::egui::{self,Color32,Pos2,Rect,Sense,Vec2};
 use std::{path::PathBuf,sync::mpsc::{self,Receiver},thread};
 use video_editor::{Project,Rate,Clip,Edit,probe,TICKS_PER_SECOND,seconds,render};
 enum Job { Preview(Result<egui::ColorImage,String>), Export(Result<(),String>) }
-struct Editor {p:Project,path:PathBuf,selected:Option<String>,frame:u64,media:String,output:String,status:String,undo:Vec<Project>,redo:Vec<Project>,texture:Option<egui::TextureHandle>,pending:Option<Receiver<Job>>,disk:Option<Vec<u8>>}
+struct Editor {acceleration:Acceleration,p:Project,path:PathBuf,selected:Option<String>,frame:u64,media:String,output:String,status:String,undo:Vec<Project>,redo:Vec<Project>,texture:Option<egui::TextureHandle>,pending:Option<Receiver<Job>>,disk:Option<Vec<u8>>}
 impl Editor {
     fn new(path:PathBuf)->anyhow::Result<Self>{
         let disk=if path.exists(){Some(std::fs::read(&path)?)}else{None};
         let p=if disk.is_some(){Project::load(&path)?}else{Project::new(1920,1080,Rate{num:30,den:1},10*TICKS_PER_SECOND)};
-        Ok(Self{p,path,selected:None,frame:0,media:String::new(),output:"output.mp4".into(),status:"Ready".into(),undo:vec![],redo:vec![],texture:None,pending:None,disk})
+        Ok(Self{acceleration:Acceleration::Auto,p,path,selected:None,frame:0,media:String::new(),output:"output.mp4".into(),status:"Ready".into(),undo:vec![],redo:vec![],texture:None,pending:None,disk})
     }
     fn edit(&mut self,ops:&[Edit]){let before=self.p.clone();match self.p.apply(ops){Ok(())=>{self.undo.push(before);self.redo.clear();self.texture=None;self.status="Edited".into()},Err(e)=>self.status=e.to_string()}}
     fn save(&mut self){if std::fs::read(&self.path).ok()!=self.disk{self.status="External edit detected; reload before saving".into();return}match self.p.save(&self.path){Ok(())=>{self.disk=std::fs::read(&self.path).ok();self.status="Saved".into()},Err(e)=>self.status=e.to_string()}}
     fn unique(&self,prefix:&str)->String{(1..).map(|i|format!("{prefix}-{i}")).find(|id|!self.p.assets.contains_key(id)&&!self.p.clips.iter().any(|c|&c.id==id)).unwrap()}
     fn launch(&mut self,ctx:&egui::Context,preview:bool){
         if self.pending.is_some(){return}let (tx,rx)=mpsc::channel();self.pending=Some(rx);
-        let p=self.p.clone();let path=self.path.clone();let frame=self.frame;let output=PathBuf::from(&self.output);let ctx=ctx.clone();
+        let acceleration=self.acceleration;let p=self.p.clone();let path=self.path.clone();let frame=self.frame;let output=PathBuf::from(&self.output);let ctx=ctx.clone();
         self.status=if preview{"Previewing"}else{"Exporting"}.into();
-        thread::spawn(move||{let job=if preview{Job::Preview((||->anyhow::Result<egui::ColorImage>{let tmp=tempfile::tempdir()?;let png=tmp.path().join("preview.png");render::preview(&p,&path,&png,frame)?;let img=image::open(png)?.to_rgba8();Ok(egui::ColorImage::from_rgba_unmultiplied([img.width() as usize,img.height() as usize],img.as_raw()))})().map_err(|e|format!("{e:#}")))}else{Job::Export(render::render(&p,&path,&output).map_err(|e|format!("{e:#}")))};let _=tx.send(job);ctx.request_repaint();});
+        thread::spawn(move||{let job=if preview{Job::Preview((||->anyhow::Result<egui::ColorImage>{let tmp=tempfile::tempdir()?;let png=tmp.path().join("preview.png");render::preview_with(&p,&path,&png,frame,acceleration)?;let img=image::open(png)?.to_rgba8();Ok(egui::ColorImage::from_rgba_unmultiplied([img.width() as usize,img.height() as usize],img.as_raw()))})().map_err(|e|format!("{e:#}")))}else{Job::Export(render::render_with(&p,&path,&output,acceleration).map_err(|e|format!("{e:#}")))};let _=tx.send(job);ctx.request_repaint();});
     }
 }
 impl eframe::App for Editor {
@@ -25,7 +26,7 @@ impl eframe::App for Editor {
         if let Some(job)=done{self.pending=None;match job{Job::Preview(Ok(img))=>{self.texture=Some(ctx.load_texture("preview",img,egui::TextureOptions::LINEAR));self.status="Preview ready".into()},Job::Export(Ok(()))=>self.status="Export complete".into(),Job::Preview(Err(e))|Job::Export(Err(e))=>self.status=e}}
         let idle=self.pending.is_none();
         egui::TopBottomPanel::top("toolbar").show(ctx,|ui|{ui.horizontal(|ui|{
-            ui.heading("Video Editor");if ui.button("Save").clicked(){self.save()}
+            ui.heading("Video Editor");egui::ComboBox::from_id_salt("acceleration").selected_text(format!("{:?}",self.acceleration)).show_ui(ui,|ui|{ui.selectable_value(&mut self.acceleration,Acceleration::Auto,"Auto");ui.selectable_value(&mut self.acceleration,Acceleration::Gpu,"GPU");ui.selectable_value(&mut self.acceleration,Acceleration::Cpu,"CPU");});if ui.button("Save").clicked(){self.save()}
             if ui.add_enabled(idle&&!self.undo.is_empty(),egui::Button::new("Undo")).clicked(){if let Some(p)=self.undo.pop(){self.redo.push(std::mem::replace(&mut self.p,p));self.texture=None;}}
             if ui.add_enabled(idle&&!self.redo.is_empty(),egui::Button::new("Redo")).clicked(){if let Some(p)=self.redo.pop(){self.undo.push(std::mem::replace(&mut self.p,p));self.texture=None;}}
             ui.text_edit_singleline(&mut self.output);if ui.add_enabled(idle,egui::Button::new("Export MP4")).clicked(){self.launch(ctx,false)}

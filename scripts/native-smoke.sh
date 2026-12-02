@@ -22,3 +22,12 @@ PY
 sha256sum -c input.sha256
 if "$bin" decode-frame input.mp4 input.mp4; then exit 1; fi
 sha256sum -c input.sha256
+
+"$bin" add-clip project.json clip input --duration 240000
+"$bin" acceleration-info --acceleration cpu > backend.json
+"$bin" preview project.json preview.png --frame 15 --acceleration cpu
+"$bin" preview project.json auto.png --frame 15
+cmp preview.png auto.png
+"$bin" render project.json output.mp4 --acceleration cpu
+test -s output.mp4
+sha256sum -c input.sha256

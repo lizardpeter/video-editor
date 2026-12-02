@@ -1,4 +1,5 @@
 use anyhow::Result;
+use video_editor::compositor::{Acceleration,Compositor};
 use clap::{Parser,Subcommand};
 use std::{path::PathBuf,fs};
 use video_editor::{Project,Rate,Edit,Clip,probe,TICKS_PER_SECOND,render};
@@ -7,6 +8,7 @@ use video_editor::{Project,Rate,Edit,Clip,probe,TICKS_PER_SECOND,render};
 struct Args{#[command(subcommand)] command:Commands}
 #[derive(Subcommand)]
 enum Commands{
+    AccelerationInfo{#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     FontImport{file:PathBuf},
     FontList,
     FontDefault{id:String},
@@ -21,11 +23,12 @@ enum Commands{
     Import{project:PathBuf,id:String,media:PathBuf},
     AddClip{project:PathBuf,id:String,asset:String,#[arg(long,default_value_t=0)]start:i64,#[arg(long,default_value_t=0)]source_in:i64,#[arg(long)]duration:i64,#[arg(long,default_value_t=0)]track:i32},
     Apply{project:PathBuf,edits:PathBuf},
-    Render{project:PathBuf,output:PathBuf},
-    Preview{project:PathBuf,output:PathBuf,#[arg(long,default_value_t=0)]frame:u64},
+    Render{project:PathBuf,output:PathBuf,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
+    Preview{project:PathBuf,output:PathBuf,#[arg(long,default_value_t=0)]frame:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
 }
 fn main()->Result<()>{
     match Args::parse().command{
+        Commands::AccelerationInfo{acceleration}=>println!("{}",serde_json::to_string_pretty(Compositor::new(acceleration)?.backend())?),
         Commands::FontImport{file}=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.import(&file)?)?),
         Commands::FontDefault{id}=>video_editor::fonts::Library::portable()?.set_default(&id)?,
         Commands::FontList=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.list()?)?),
@@ -48,8 +51,8 @@ fn main()->Result<()>{
         Commands::Import{project,id,media}=>{let mut p=Project::load(&project)?;p.apply(&[Edit::AddAsset{id,asset:probe(&media,None)?}])?;p.save(&project)?;},
         Commands::AddClip{project,id,asset,start,source_in,duration,track}=>{let mut p=Project::load(&project)?;p.apply(&[Edit::AddClip{clip:Clip::new(id,asset,start,source_in,duration,track)}])?;p.save(&project)?;},
         Commands::Apply{project,edits}=>{let mut p=Project::load(&project)?;let ops:Vec<Edit>=serde_json::from_slice(&fs::read(edits)?)?;p.apply(&ops)?;p.save(&project)?;},
-        Commands::Render{project,output}=>render::render(&Project::load(&project)?,&project,&output)?,
-        Commands::Preview{project,output,frame}=>render::preview(&Project::load(&project)?,&project,&output,frame)?,
+        Commands::Render{project,output,acceleration}=>render::render_with(&Project::load(&project)?,&project,&output,acceleration)?,
+        Commands::Preview{project,output,frame,acceleration}=>render::preview_with(&Project::load(&project)?,&project,&output,frame,acceleration)?,
     }
     Ok(())
 }

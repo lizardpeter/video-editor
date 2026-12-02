@@ -92,5 +92,18 @@ fn execute(p:&Project,project_path:&Path,output:&Path,frame:Option<u64>)->Result
     if !output.is_file(){bail!("Renderer produced no output")}
     Ok(())
 }
-pub fn render(p:&Project,project_path:&Path,output:&Path)->Result<()>{execute(p,project_path,output,None)}
-pub fn preview(p:&Project,project_path:&Path,output:&Path,frame:u64)->Result<()>{execute(p,project_path,output,Some(frame))}
+use crate::compositor::Acceleration;
+pub fn render_with(p:&Project,path:&Path,out:&Path,mode:Acceleration)->Result<()>{
+    #[cfg(feature="native-media")]
+    {crate::native_render::render(p,path,out,mode)}
+    #[cfg(not(feature="native-media"))]
+    {if mode==Acceleration::Gpu{bail!("GPU rendering requires the native-media build")}execute(p,path,out,None)}
+}
+pub fn preview_with(p:&Project,path:&Path,out:&Path,frame:u64,mode:Acceleration)->Result<()>{
+    #[cfg(feature="native-media")]
+    {crate::native_render::preview(p,path,out,frame,mode)}
+    #[cfg(not(feature="native-media"))]
+    {if mode==Acceleration::Gpu{bail!("GPU rendering requires the native-media build")}execute(p,path,out,Some(frame))}
+}
+pub fn render(p:&Project,path:&Path,out:&Path)->Result<()>{render_with(p,path,out,Acceleration::Auto)}
+pub fn preview(p:&Project,path:&Path,out:&Path,frame:u64)->Result<()>{preview_with(p,path,out,frame,Acceleration::Auto)}

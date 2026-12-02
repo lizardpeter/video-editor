@@ -52,3 +52,6 @@ target/release/video-editor font-list
 The native-media feature uses the pinned LGPL FFmpeg SDK for probing and sequential frame decoding, independent of CLI subprocesses. The temporary FFmpeg command renderer is still used for preview/export. Native hardware frames, seeking, encoding and composition are upcoming. See [font library](docs/fonts.md).
 
 Install the pinned default font pack with `bash scripts/install-font-pack.sh target/release/video-editor`. Use `font-default <id>` to set a local default. Captions can specify `font_id` to lock exact font bytes across machines.
+
+## Acceleration
+Native-media builds now use our shared compositor for preview/export. Default Auto prefers Vulkan hardware and falls back to multithreaded CPU. Select `--acceleration auto|gpu|cpu` or the desktop toolbar setting. See [acceleration details](docs/acceleration.md). Decoding and encoding remain CPU for now.

@@ -1,0 +1,111 @@
+//! Shared native frame pipeline for preview and export. FFmpeg handles I/O only
+//! (temporary subprocess encoder and audio mixer until their native replacements).
+use anyhow::{bail,Context,Result};
+use std::{collections::{BTreeMap,BTreeSet},path::{Path,PathBuf},io::{Write,BufWriter},process::Stdio};
+use image::RgbaImage;
+use crate::{Project,MediaKind,project_root,TICKS_PER_SECOND,seconds,native_media::{Decoder,DecodedFrame},compositor::{Acceleration,Compositor,Layer,Backend},text::CaptionRaster};
+struct Source{decoder:Decoder,current:Option<DecodedFrame>,next:Option<DecodedFrame>,eof:bool}
+impl Source{
+    fn open(path:&Path)->Result<Self>{Ok(Self{decoder:Decoder::open(path)?,current:None,next:None,eof:false})}
+    fn at(&mut self,t:i64,still:bool)->Result<&DecodedFrame>{
+        if self.current.is_none(){self.current=self.decoder.next_frame()?;}
+        if still{return self.current.as_ref().context("Empty image")}
+        let us=i64::try_from((i128::from(t)*1_000_000+i128::from(TICKS_PER_SECOND)-1)/i128::from(TICKS_PER_SECOND))?;
+        if self.current.as_ref().context("Empty video")?.pts_us().is_none(){bail!("Video frame missing PTS")}
+        loop{
+            if self.next.is_none()&&!self.eof{self.next=self.decoder.next_frame()?;self.eof=self.next.is_none();}
+            let Some(next)=&self.next else{break};
+            if next.pts_us().context("Video frame missing PTS")?>us{break}
+            self.current=self.next.take();
+        }
+        self.current.as_ref().context("Empty video")
+    }
+}
+pub struct Session<'a>{
+    project:&'a Project,root:PathBuf,compositor:Compositor,sources:BTreeMap<String,Source>,
+    captions:Vec<CaptionRaster>,last:Option<i64>,
+}
+impl<'a> Session<'a>{
+    pub fn new(project:&'a Project,path:&Path,mode:Acceleration)->Result<Self>{
+        project.validate()?;
+        let mut captions=vec![];
+        if !project.captions.is_empty(){
+            let library=crate::fonts::Library::portable()?;
+            for c in &project.captions{captions.push(CaptionRaster::new(c,&library,project.width,project.height)?);}
+        }
+        Ok(Self{project,root:project_root(path).canonicalize()?,compositor:Compositor::new(mode)?,sources:BTreeMap::new(),captions,last:None})
+    }
+    pub fn backend(&self)->&Backend{self.compositor.backend()}
+    pub fn frame(&mut self,frame:u64)->Result<RgbaImage>{
+        let p=self.project;let tick=p.fps.frame_tick(frame)?;
+        if tick>=p.duration{bail!("Frame outside project")}
+        if self.last.is_some_and(|t|tick<t){self.sources.clear();}
+        self.last=Some(tick);
+        let active=p.active_clips(tick);
+        let ids:BTreeSet<_>=active.iter().map(|c|c.id.as_str()).collect();
+        self.sources.retain(|id,_|ids.contains(id.as_str()));
+        let mut images:Vec<(RgbaImage,i32,i32,u32,u32)>=vec![];
+        for c in active{
+            let a=&p.assets[&c.asset];if a.kind==MediaKind::Audio{continue}
+            let local=tick-c.start;
+            if !self.sources.contains_key(&c.id){self.sources.insert(c.id.clone(),Source::open(&self.root.join(&a.path))?);}
+            let f=self.sources.get_mut(&c.id).unwrap().at(c.source_in+local,a.kind==MediaKind::Image)?;
+            let img=RgbaImage::from_raw(f.width(),f.height(),f.rgba().to_vec()).context("Invalid frame buffer")?;
+            let scale=(p.width as f64/img.width() as f64).min(p.height as f64/img.height() as f64);
+            let w=(img.width() as f64*scale).round().clamp(1.0,p.width as f64) as u32;
+            let h=(img.height() as f64*scale).round().clamp(1.0,p.height as f64) as u32;
+            let x=(p.width-w) as i32/2+c.x.sample(local).round().clamp(-500_000.0,500_000.0) as i32;
+            let y=(p.height-h) as i32/2+c.y.sample(local).round().clamp(-500_000.0,500_000.0) as i32;
+            images.push((img,x,y,w,h));
+        }
+        for (cap,raster) in p.captions.iter().zip(&self.captions){
+            if tick<cap.words[0].start||tick>=cap.words.last().unwrap().end{continue}
+            let active=cap.words.iter().position(|w|w.start<=tick&&tick<w.end);
+            let img=raster.render(active);let (w,h)=img.dimensions();
+            images.push((img,(p.width-w) as i32/2,p.height as i32-h as i32-p.height as i32/12,w,h));
+        }
+        let layers:Vec<_>=images.iter().map(|(image,x,y,width,height)|Layer{image,x:*x,y:*y,width:*width,height:*height}).collect();
+        self.compositor.compose(p.width,p.height,&layers)
+    }
+}
+fn report(session:&Session<'_>){eprintln!("{}",serde_json::to_string(session.backend()).unwrap_or_default());}
+pub fn preview(p:&Project,path:&Path,out:&Path,frame:u64,mode:Acceleration)->Result<()>{
+    if out.exists(){bail!("Output already exists")}
+    let mut session=Session::new(p,path,mode)?;
+    let img=session.frame(frame)?;report(&session);
+    let mut file=tempfile::NamedTempFile::new_in(project_root(out))?;
+    img.write_to(&mut file,image::ImageFormat::Png)?;
+    file.persist_noclobber(out).map_err(|e|e.error)?;Ok(())
+}
+pub fn render(p:&Project,path:&Path,out:&Path,mode:Acceleration)->Result<()>{
+    if out.exists(){bail!("Output already exists")}
+    let mut session=Session::new(p,path,mode)?;
+    let temp=tempfile::tempdir_in(project_root(out))?;
+    let tmp=temp.path().join("export.mp4").canonicalize().unwrap_or_else(|_|temp.path().canonicalize().unwrap().join("export.mp4"));
+    let mut cmd=crate::media::command("ffmpeg")?;
+    let fps=format!("{}/{}",p.fps.num,p.fps.den);
+    cmd.args(["-hide_banner","-loglevel","error","-nostdin","-n","-f","rawvideo","-pixel_format","rgba","-video_size",&format!("{}x{}",p.width,p.height),"-framerate",&fps,"-i","pipe:0"]);
+    let mut filters=vec![];let mut inputs=vec![];let mut index=1;
+    for c in &p.clips{
+        let a=&p.assets[&c.asset];if a.kind!=MediaKind::Audio&&!a.has_audio{continue}
+        cmd.arg("-i").arg(session.root.join(&a.path).canonicalize()?);
+        let delay=i128::from(c.start)*48_000/i128::from(TICKS_PER_SECOND);
+        filters.push(format!("[{index}:a]atrim=start={:.9}:duration={:.9},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={:.9},adelay={delay}S:all=1[a{index}]",seconds(c.source_in),seconds(c.duration),c.gain));
+        inputs.push(format!("[a{index}]"));index+=1;
+    }
+    filters.push(format!("anullsrc=r=48000:cl=stereo:d={:.9}[silence]",seconds(p.duration)));inputs.push("[silence]".into());
+    filters.push(format!("{}amix=inputs={}:normalize=0:duration=longest,atrim=duration={:.9}[outa]",inputs.join(""),inputs.len(),seconds(p.duration)));
+    cmd.args(["-filter_complex",&filters.join(";"),"-map","0:v","-map","[outa]","-t",&format!("{:.9}",seconds(p.duration)),"-c:v","libx264","-preset","fast","-crf","18","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-movflags","+faststart","-f","mp4"]).arg(&tmp).stdin(Stdio::piped()).stderr(Stdio::inherit()).stdout(Stdio::null());
+    let mut child=cmd.spawn().context("Start media encoder")?;
+    let result=(||->Result<()>{
+        let mut writer=BufWriter::new(child.stdin.take().context("Encoder stdin")?);
+        let mut i=0;
+        while p.fps.frame_tick(i)?<p.duration{let img=session.frame(i)?;writer.write_all(img.as_raw())?;i+=1;}
+        writer.flush()?;Ok(())
+    })();
+    if result.is_err(){let _=child.kill();}
+    let status=child.wait()?;result?;if !status.success(){bail!("Encoder failed: {status}")}
+    report(&session);
+    // Hard-link publication is atomic and never replaces a source or existing output.
+    std::fs::hard_link(&tmp,out).context("Publish export without overwrite")?;Ok(())
+}

@@ -10,3 +10,7 @@ pub mod fonts;
 pub mod native_media;
 
 pub mod text;
+
+pub mod compositor;
+#[cfg(feature="native-media")]
+pub mod native_render;
