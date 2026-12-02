@@ -7,6 +7,7 @@ import {AnimationPanel} from "./animation-panel.js";
 import {mountGenerator} from "./generator-panel.js";
 import {mountTimeline,updateTimelinePlayhead} from "./timeline.js";
 import {mountWorkspace} from "./workspace.js";
+import {mountProperties,updateProperties,section} from "./property-panel.js";
 const generatedCache=new Map();
 let animationPanel=null;
 const audio=new BrowserAudio();let audioMix=null,audioVersion=-1,preparing=null;
@@ -17,14 +18,14 @@ let engine,comp,library=null,defaultFont=null,fontMetadata=new Map(),saveChain=P
 const canvas=$("view"),ctx=canvas.getContext("2d",{alpha:false}),scratch=document.createElement("canvas"),sc=scratch.getContext("2d",{willReadFrequently:true});
 const status=s=>$("status").textContent=s;
 function timecode(f,p){const nominal=Math.max(1,Math.round(p.fps.num/p.fps.den));const sec=Math.floor(f/nominal);return [Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60,f%nominal].map(v=>String(v).padStart(2,"0")).join(":");}
-function updateTransport(p=model()){$("time").textContent=timecode(frame,p);$("total-time").textContent=timecode(maxFrame(p)+1,p);$("viewer-format").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps";updateTimelinePlayhead($("timeline"),Math.floor(frame*T*p.fps.den/p.fps.num),p.duration);const c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);$("split-tool").disabled=!c||tick<=c.start||tick>=c.start+c.duration;$("delete-tool").disabled=!c;}
+function updateTransport(p=model()){updateProperties(Math.floor(frame*T*p.fps.den/p.fps.num));$("time").textContent=timecode(frame,p);$("total-time").textContent=timecode(maxFrame(p)+1,p);$("viewer-format").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps";updateTimelinePlayhead($("timeline"),Math.floor(frame*T*p.fps.den/p.fps.num),p.duration);const c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);$("split-tool").disabled=!c||tick<=c.start||tick>=c.start+c.duration;$("delete-tool").disabled=!c;const split=$("inspector-split");if(split)split.disabled=$("split-tool").disabled;}
 function splitSelected(){const p=model(),c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);if(!c||tick<=c.start||tick>=c.start+c.duration)return;const newId=id("clip");edit([{op:"split_clip",id:c.id,new_id:newId,tick}]);selected=newId;refresh();}
 function deleteSelected(){if(!selected)return;const id=selected;selected=null;edit([{op:"remove_clip",id}]);}
-function seekFrame(f){stopPlayback();setFrame(f);refresh();}
+function seekFrame(f){stopPlayback();setFrame(f);updateTransport();}
 function renderTimeline(p=model()){mountTimeline($("timeline"),p,selected,{
     preview:(id,kind,desired,track,threshold,playhead,snap)=>JSON.parse(engine.timeline_drag(id,kind,desired,track,threshold,playhead,snap)),
     commit:(op,id)=>{try{selected=id;edit([op]);}catch(e){status(String(e));refresh();}},
-    select:id=>{selected=id;refresh();},stop:stopPlayback,playhead:()=>Math.floor(frame*T*p.fps.den/p.fps.num),snap:()=>$("snap").checked,
+    select:id=>{selected=id;document.querySelector("[data-tab=inspect]")?.click();refresh();},stop:stopPlayback,playhead:()=>Math.floor(frame*T*p.fps.den/p.fps.num),snap:()=>$("snap").checked,
     seek:tick=>setFrame(Math.round(tick*p.fps.num/(T*p.fps.den))),zoom:Number($("timeline-zoom").value)
   });}
 
@@ -100,29 +101,33 @@ function refresh(){
   }
   renderTimeline(p);
   const c=p.clips.find(c=>c.id===selected);$("selected-name").textContent=c?p.assets[c.asset].path:"No selection";$("inspect").replaceChildren();
-  if(!c){$("inspect").textContent="Select a clip";drawCaptionFonts();return;}
-  const field=(name,value,apply)=>{const l=document.createElement("label");l.className="field";l.textContent=name;const input=document.createElement("input");input.type="number";input.step="0.01";input.value=value;input.onchange=()=>{try{apply(Number(input.value));}catch(e){status(String(e));}};l.append(input);$("inspect").append(l);};
+  if(!c){$("inspect").textContent="Select a clip in the timeline to edit its properties.";drawCaptionFonts();return;}
+  mountProperties($("inspect"),p,c,()=>Math.floor(frame*T*p.fps.den/p.fps.num),edit,status);
+  let group=section($("inspect"),"Timing",true);
+  const field=(name,value,apply)=>{const l=document.createElement("label");l.className="field";l.textContent=name;const input=document.createElement("input");input.type="number";input.step="0.01";input.value=value;input.onchange=()=>{try{apply(Number(input.value));}catch(e){status(String(e));}};l.append(input);group.append(l);};
   field("Start (s)",c.start/T,v=>edit([{op:"move_clip",id:c.id,start:Math.round(v*T),track:c.track}]));
   field("Length (s)",c.duration/T,v=>edit([{op:"trim_clip",id:c.id,source_in:c.source_in,duration:Math.round(v*T)}]));
   field("Source in (s)",c.source_in/T,v=>edit([{op:"trim_clip",id:c.id,source_in:Math.round(v*T),duration:c.duration}]));
+  group=section($("inspect"),"Audio settings",false);
   field("Audio gain",c.gain,v=>edit([{op:"set_gain",id:c.id,gain:v}]));
   field("Fade in (s)",Math.min(c.fade_in,c.duration)/T,v=>edit([{op:"set_audio_fades",id:c.id,fade_in:Math.round(v*T),fade_out:Math.min(c.fade_out,c.duration)}]));
   field("Fade out (s)",Math.min(c.fade_out,c.duration)/T,v=>edit([{op:"set_audio_fades",id:c.id,fade_in:Math.min(c.fade_in,c.duration),fade_out:Math.round(v*T)}]));
+  group=section($("inspect"),"Compositing",false);
   field("Anchor X",c.anchor_x,v=>edit([{op:"set_anchor",id:c.id,x:v,y:c.anchor_y}]));
   field("Anchor Y",c.anchor_y,v=>edit([{op:"set_anchor",id:c.id,x:c.anchor_x,y:v}]));
   const blendLabel=document.createElement("label");blendLabel.className="field";blendLabel.textContent="Blend mode";const blend=document.createElement("select");
   for(const m of JSON.parse(blend_modes())){const o=document.createElement("option");o.value=m.id;o.textContent=m.name;blend.append(o);}
-  blend.value=c.blend;blend.onchange=()=>{try{edit([{op:"set_blend",id:c.id,blend:blend.value}]);}catch(e){status(String(e));}};blendLabel.append(blend);$("inspect").append(blendLabel);
+  blend.value=c.blend;blend.onchange=()=>{try{edit([{op:"set_blend",id:c.id,blend:blend.value}]);}catch(e){status(String(e));}};blendLabel.append(blend);group.append(blendLabel);
   const ro=JSON.parse(raster_options());
-  function selectSetting(name,items,current,apply){const label=document.createElement("label");label.className="field";label.textContent=name;const s=document.createElement("select");for(const m of items){const o=document.createElement("option");o.value=m.id;o.textContent=m.name;s.append(o);}s.value=current;s.onchange=()=>{try{apply(s.value);}catch(e){status(String(e));}};label.append(s);$("inspect").append(label);}
+  function selectSetting(name,items,current,apply){const label=document.createElement("label");label.className="field";label.textContent=name;const s=document.createElement("select");for(const m of items){const o=document.createElement("option");o.value=m.id;o.textContent=m.name;s.append(o);}s.value=current;s.onchange=()=>{try{apply(s.value);}catch(e){status(String(e));}};label.append(s);group.append(label);}
   selectSetting("Sampling",ro.sampling,c.sampling,v=>edit([{op:"set_sampling",id:c.id,sampling:v}]));
   selectSetting("Mask shape",ro.masks,c.mask.kind,v=>edit([{op:"set_mask",id:c.id,kind:v,invert:c.mask.invert}]));
-  const inv=document.createElement("label");inv.className="field";inv.textContent="Invert mask";const check=document.createElement("input");check.type="checkbox";check.checked=c.mask.invert;check.onchange=()=>edit([{op:"set_mask",id:c.id,kind:c.mask.kind,invert:check.checked}]);inv.append(check);$("inspect").append(inv);
-  if(animationPanel)animationPanel.mount($("inspect"),p,c,()=>Math.min(c.duration,Math.max(0,Math.floor(frame*T*p.fps.den/p.fps.num)-c.start)));
+  const inv=document.createElement("label");inv.className="field";inv.textContent="Invert mask";const check=document.createElement("input");check.type="checkbox";check.checked=c.mask.invert;check.onchange=()=>edit([{op:"set_mask",id:c.id,kind:c.mask.kind,invert:check.checked}]);inv.append(check);group.append(inv);
+  if(animationPanel)animationPanel.mount(section($("inspect"),"Animation and curves",true),p,c,()=>Math.min(c.duration,Math.max(0,Math.floor(frame*T*p.fps.den/p.fps.num)-c.start)));
   const split=button("Split at playhead",()=>{try{const newId=id("clip"),tick=Math.floor(frame*T*p.fps.den/p.fps.num);edit([{op:"split_clip",id:c.id,new_id:newId,tick}]);selected=newId;refresh();}catch(e){status(String(e));}});
-  const local=Math.floor(frame*T*p.fps.den/p.fps.num)-c.start;split.disabled=local<=0||local>=c.duration;
+  const local=Math.floor(frame*T*p.fps.den/p.fps.num)-c.start;split.id="inspector-split";split.disabled=local<=0||local>=c.duration;
   const duplicate=button("Duplicate on new track",()=>{try{const newId=id("clip");edit([{op:"duplicate_clip",id:c.id,new_id:newId,start:c.start,track:Math.max(...p.clips.map(v=>v.track))+1}]);selected=newId;refresh();}catch(e){status(String(e));}});
-  $("inspect").append(split,duplicate,button("Remove clip",()=>{selected=null;edit([{op:"remove_clip",id:c.id}]);}));
+  const actions=section($("inspect"),"Clip actions",true);actions.append(split,duplicate,button("Remove clip",()=>{selected=null;edit([{op:"remove_clip",id:c.id}]);}));
   drawCaptionFonts();
 }
 function drawCaptionFonts(){
@@ -243,7 +248,7 @@ async function boot(){
   $("first-frame").onclick=()=>seekFrame(0);$("last-frame").onclick=()=>seekFrame(maxFrame());$("prev-frame").onclick=()=>seekFrame(frame-1);$("next-frame").onclick=()=>seekFrame(frame+1);
   $("timeline-zoom").oninput=()=>renderTimeline();$("fit-timeline").onclick=()=>{$("timeline-zoom").value=1;renderTimeline();};
   $("split-tool").onclick=()=>{try{splitSelected();}catch(e){status(String(e));}};$("delete-tool").onclick=()=>{try{deleteSelected();}catch(e){status(String(e));}};
-  $("scrub").oninput=()=>{stopPlayback();setFrame(Number($("scrub").value));refresh();};
+  $("scrub").oninput=()=>{stopPlayback();setFrame(Number($("scrub").value));updateTransport();};
   new ResizeObserver(()=>{if(!exporting&&!modeChanging)renderTimeline();}).observe($("timeline"));
   $("play").onclick=async()=>{
     if(playing||preparing){stopPlayback();return;}

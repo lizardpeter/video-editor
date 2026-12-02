@@ -1,0 +1,56 @@
+//! Native workspace presentation helpers. All edits go through the engine's typed API.
+use eframe::egui::{self,Color32,Pos2,Rect,Stroke,Vec2,Align2,FontId};
+use video_editor::{Clip,Asset,MediaKind,Edit,Property,Rate,TICKS_PER_SECOND,animation::{Curve,Keyframe,Easing}};
+pub fn theme(ctx:&egui::Context){
+ let mut style=(*ctx.style()).clone();
+ style.visuals=egui::Visuals::dark();
+ style.visuals.panel_fill=Color32::from_rgb(34,35,38);style.visuals.window_fill=Color32::from_rgb(36,37,40);style.visuals.extreme_bg_color=Color32::from_rgb(16,17,19);
+ style.visuals.widgets.noninteractive.bg_fill=Color32::from_rgb(39,40,43);
+ style.visuals.widgets.inactive.bg_fill=Color32::from_rgb(48,49,52);
+ style.visuals.widgets.hovered.bg_fill=Color32::from_rgb(66,67,70);
+ style.visuals.widgets.active.bg_fill=Color32::from_rgb(106,79,46);
+ style.visuals.selection.bg_fill=Color32::from_rgb(107,79,46);
+ style.visuals.selection.stroke=Stroke::new(1.0,Color32::from_rgb(237,169,85));
+ style.spacing.item_spacing=Vec2::new(7.0,7.0);style.spacing.interact_size=Vec2::new(35.0,25.0);
+ ctx.set_style(style);
+}
+pub fn timecode(frame:u64,rate:Rate)->String{let fps=(rate.num as f64/rate.den as f64).round().max(1.0) as u64;let s=frame/fps;format!("{:02}:{:02}:{:02}:{:02}",s/3600,s/60%60,s%60,frame%fps)}
+pub fn timeline_grid(p:&egui::Painter,r:Rect,tracks:&[i32],duration:i64){
+ let head=84.0;let w=(r.width()-head).max(1.0);let base=r.left()+head;
+ p.rect_filled(Rect::from_min_size(r.min,Vec2::new(r.width(),28.0)),0.0,Color32::from_rgb(41,42,45));
+ p.rect_filled(Rect::from_min_size(r.min,Vec2::new(head,r.height())),0.0,Color32::from_rgb(46,47,50));
+ p.text(r.min+Vec2::new(9.0,8.0),Align2::LEFT_TOP,"Time",FontId::proportional(11.0),Color32::LIGHT_GRAY);
+ let ideal=duration as f64/TICKS_PER_SECOND as f64/(w/100.0).max(1.0);
+ let step=[0.1,0.25,0.5,1.,2.,5.,10.,15.,30.,60.,120.,300.,600.,1800.,3600.].into_iter().find(|v|*v>=ideal).unwrap_or((ideal/3600.0).ceil()*3600.0);
+ let ticks=(step*TICKS_PER_SECOND as f64).round().max(1.0) as i64;
+ for t in (0..=duration).step_by(ticks as usize).take(5000){
+  let x=base+w*t as f32/duration as f32;p.line_segment([Pos2::new(x,r.top()+20.0),Pos2::new(x,r.bottom())],Stroke::new(1.0,Color32::from_gray(54)));
+  let s=t as f64/TICKS_PER_SECOND as f64;p.text(Pos2::new(x+3.0,r.top()+3.0),Align2::LEFT_TOP,format!("{s:.1}s"),FontId::monospace(10.0),Color32::LIGHT_GRAY);
+ }
+ for (i,t) in tracks.iter().enumerate(){let y=r.top()+30.0+i as f32*42.0;p.line_segment([Pos2::new(r.left(),y),Pos2::new(r.right(),y)],Stroke::new(1.0,Color32::from_gray(19)));p.text(Pos2::new(r.left()+10.0,y+18.0),Align2::LEFT_CENTER,format!("Track {t}"),FontId::proportional(11.0),Color32::LIGHT_GRAY);}
+}
+pub fn clip(p:&egui::Painter,r:Rect,a:&Asset,selected:bool){
+ let color=if a.generator.is_some(){Color32::from_rgb(85,70,105)}else{match a.kind{MediaKind::Audio=>Color32::from_rgb(52,90,69),MediaKind::Image=>Color32::from_rgb(102,81,59),MediaKind::Video=>Color32::from_rgb(48,85,112)}};
+ p.rect_filled(r,4.0,color);
+ if selected{p.rect_stroke(r,4.0,Stroke::new(2.0,Color32::from_rgb(237,169,85)),egui::StrokeKind::Inside);}
+ p.with_clip_rect(r).text(r.left_center()+Vec2::new(9.0,0.0),Align2::LEFT_CENTER,a.path.file_name().map(|s|s.to_string_lossy()).unwrap_or_else(||a.path.to_string_lossy()),FontId::proportional(12.0),Color32::WHITE);
+}
+pub fn properties(ui:&mut egui::Ui,c:&Clip,local:i64)->Vec<Edit>{
+ let mut ops=vec![];
+ let groups:[(&str,&[Property],bool);4]=[
+ ("Transform",&[Property::X,Property::Y,Property::ScaleX,Property::ScaleY,Property::Rotation,Property::Opacity],true),
+ ("Color correction",&[Property::Exposure,Property::Brightness,Property::Contrast,Property::Saturation,Property::Warmth,Property::Tint],false),
+ ("Mask",&[Property::MaskLeft,Property::MaskTop,Property::MaskRight,Property::MaskBottom,Property::MaskFeather],false),
+ ("Audio automation",&[Property::Volume,Property::Pan],false)];
+ for (name,props,open) in groups{egui::CollapsingHeader::new(name).default_open(open).show(ui,|ui|{
+  for &property in props{let curve=property.get(c);let mut value=curve.sample(local);let key=curve.keys.iter().find(|k|k.tick==local);let (min,max)=property.range();ui.horizontal(|ui|{
+   ui.label(property.label());
+   if ui.add(egui::DragValue::new(&mut value).range(min..=max).speed(if matches!(property,Property::X|Property::Y|Property::Rotation){1.0}else{0.01})).changed(){
+    if curve.keys.is_empty(){ops.push(Edit::SetCurve{id:c.id.clone(),property,curve:Curve::constant(value)});}
+    else{ops.push(Edit::SetKeyframe{id:c.id.clone(),property,key:Keyframe{tick:local,value,easing:key.map(|k|k.easing).unwrap_or(Easing::Linear)}});}
+   }
+   if ui.button(if key.is_some(){"◆"}else{"◇"}).on_hover_text("Toggle keyframe at playhead").clicked(){ops.push(if key.is_some(){Edit::RemoveKeyframe{id:c.id.clone(),property,tick:local}}else{Edit::SetKeyframe{id:c.id.clone(),property,key:Keyframe{tick:local,value,easing:Easing::Linear}}});}
+  });}
+ });}
+ ops
+}

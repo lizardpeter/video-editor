@@ -74,6 +74,9 @@ jobs:
             web/app.js
             web/animation-panel.js
             web/generator-panel.js
+            web/timeline.js
+            web/workspace.js
+            web/property-panel.js
             web/compositor.js
             web/storage.js
             web/export.js

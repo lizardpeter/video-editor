@@ -9,6 +9,7 @@ try{
  await page.selectOption("#mode","cpu");
  await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
  await page.waitForFunction(id=>window.editorTest.fontIds().includes(id),id);
+ await page.getByRole("tab",{name:"Fonts",exact:true}).click();
  await page.locator("#fonts .asset").filter({hasText:"7b2a2ee8"}).getByRole("button",{name:"Set default",exact:true}).click();
  await page.waitForFunction(id=>window.editorTest.defaultFont()===id,id);
  await page.evaluate(()=>window.editorTest.apply([{op:"add_caption",caption:{id:"futura-test",words:[{text:"FUTURA",start:0,end:120000},{text:"BOLD",start:120000,end:240000}]}}]));
