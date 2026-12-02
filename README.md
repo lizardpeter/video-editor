@@ -57,3 +57,5 @@ Install the pinned default font pack with `bash scripts/install-font-pack.sh tar
 Native-media builds now use our shared compositor for preview/export. Default Auto prefers Vulkan hardware and falls back to multithreaded CPU. Select `--acceleration auto|gpu|cpu` or the desktop toolbar setting. See [acceleration details](docs/acceleration.md). Native decoding now negotiates available hardware APIs with CPU fallback. Export probes hardware encoders and falls back to CPU libx264 if unavailable or unsuccessful.
 
 Native desktop builds use persistent in-memory preview sessions with automatic scrubbing and silent playback. Keyframe seeking accelerates large timeline jumps. Audio-synchronized playback is not yet implemented.
+
+See [animation and frame-range rendering](docs/animation.md) for CSS easing, keyframe transactions and distributed PNG rendering.

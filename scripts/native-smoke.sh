@@ -35,3 +35,14 @@ sha256sum -c input.sha256
 "$ff" -v error -n -f lavfi -i testsrc2=size=160x90:rate=30 -t 6 -c:v libx264 -g 30 -bf 2 seek.mp4
 cd "$root"
 VE_SEEK_TEST_MEDIA="$root/native-smoke/seek.mp4" cargo test --features native-media --test native_seek -- --nocapture
+
+cd "$root/native-smoke"
+"$bin" render-frames project.json frames --start 15 --end 18 --acceleration cpu
+cmp preview.png frames/frame-0000000015.png
+python3 - <<'PY'
+import json,pathlib
+m=json.load(open('frames/manifest.json'))
+assert m['start_frame']==15 and m['end_frame_exclusive']==18
+assert len(list(pathlib.Path('frames').glob('*.png')))==3
+PY
+if "$bin" render-frames project.json frames --start 15 --end 18; then exit 1; fi

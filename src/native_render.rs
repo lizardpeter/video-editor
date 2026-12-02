@@ -140,3 +140,27 @@ fn render_attempt(p:&Project,path:&Path,out:&Path,mode:Acceleration,encoder:&cra
     eprintln!("{}",serde_json::json!({"encoder":encoder.name}));
     std::fs::hard_link(&tmp,out).context("Publish export without overwrite")?;Ok(())
 }
+
+/// Render a disjoint half-open frame range. A manifest is emitted only on success.
+/// The destination must be new; individual filenames are never overwritten.
+pub fn render_frames(p:&Project,path:&Path,out:&Path,start:u64,end:u64,mode:Acceleration)->Result<serde_json::Value>{
+    p.validate()?;
+    if start>=end||p.fps.frame_tick(end-1)?>=p.duration{bail!("Invalid frame range")}
+    let mut session=Session::new(p,path,mode)?;
+    std::fs::create_dir(out).context("Frame range requires a new output directory")?;
+    let mut sha=sha2::Sha256::new();
+    use sha2::Digest;
+    for i in start..end{
+        let img=session.frame(i)?;
+        let name=format!("frame-{i:010}.png");
+        let mut file=tempfile::NamedTempFile::new_in(out)?;
+        img.write_to(&mut file,image::ImageFormat::Png)?;
+        file.persist_noclobber(out.join(name)).map_err(|e|e.error)?;
+        sha.update(img.as_raw());
+    }
+    let manifest=serde_json::json!({"version":1,"start_frame":start,"end_frame_exclusive":end,"width":p.width,"height":p.height,"fps":p.fps,"backend":session.backend(),"raw_rgba_sha256":format!("{:x}",sha.finalize()),"filename_pattern":"frame-%010d.png"});
+    let mut f=tempfile::NamedTempFile::new_in(out)?;
+    serde_json::to_writer_pretty(&mut f,&manifest)?;
+    f.persist_noclobber(out.join("manifest.json")).map_err(|e|e.error)?;
+    Ok(manifest)
+}

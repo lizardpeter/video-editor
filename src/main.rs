@@ -16,6 +16,8 @@ enum Commands{
     #[cfg(feature="native-media")]
     MediaInfo{file:PathBuf},
     #[cfg(feature="native-media")]
+    RenderFrames{project:PathBuf,output_dir:PathBuf,#[arg(long)]start:u64,#[arg(long)]end:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
+    #[cfg(feature="native-media")]
     DecodeFrame{file:PathBuf,output:PathBuf,#[arg(long,default_value_t=0)]frame:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     New{project:PathBuf,#[arg(long,default_value_t=1920)]width:u32,#[arg(long,default_value_t=1080)]height:u32,#[arg(long,default_value_t=30)]fps:u32,#[arg(long,default_value_t=10)]seconds:i64},
     Validate{project:PathBuf},
@@ -33,6 +35,8 @@ fn main()->Result<()>{
         Commands::FontDefault{id}=>video_editor::fonts::Library::portable()?.set_default(&id)?,
         Commands::FontList=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.list()?)?),
         Commands::FontShape{id,text}=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.shape(&id,&text)?)?),
+        #[cfg(feature="native-media")]
+        Commands::RenderFrames{project,output_dir,start,end,acceleration}=>println!("{}",serde_json::to_string_pretty(&video_editor::native_render::render_frames(&Project::load(&project)?,&project,&output_dir,start,end,acceleration)?)?),
         #[cfg(feature="native-media")]
         Commands::MediaInfo{file}=>println!("{}",serde_json::to_string_pretty(&video_editor::native_media::probe(&file)?)?),
         #[cfg(feature="native-media")]

@@ -7,6 +7,11 @@ pub enum Easing {
     #[default]
     Linear,
     Hold,
+    Ease,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    Steps { count:u32, #[serde(default)] jump_start:bool },
     CubicBezier { x1: f64, y1: f64, x2: f64, y2: f64 },
     Spring { damping: f64, frequency: f64 },
 }
@@ -14,16 +19,27 @@ impl Easing {
     pub fn valid(self) -> bool {
         match self {
             Self::CubicBezier { x1,y1,x2,y2 } => (0.0..=1.0).contains(&x1) && (0.0..=1.0).contains(&x2) && y1.is_finite() && y2.is_finite(),
+            Self::Steps {count,..} => count>0 && count<=1000000,
             Self::Spring { damping,frequency } => damping.is_finite() && damping >= 0.0 && frequency.is_finite() && frequency > 0.0,
             _ => true,
         }
     }
     pub fn sample(self, t: f64) -> f64 {
         let t = t.clamp(0.0, 1.0);
-        if t == 0.0 || t == 1.0 { return t; }
+        if t == 1.0 { return 1.0; }
+        if let Self::Steps{count,jump_start}=self {
+            if count==0{return t;}
+            return ((t*count as f64).floor()+if jump_start{1.0}else{0.0}).min(count as f64)/count as f64;
+        }
+        if t==0.0{return 0.0;}
         match self {
             Self::Linear => t,
             Self::Hold => 0.0,
+            Self::Ease => Self::CubicBezier{x1:0.25,y1:0.1,x2:0.25,y2:1.0}.sample(t),
+            Self::EaseIn => Self::CubicBezier{x1:0.42,y1:0.0,x2:1.0,y2:1.0}.sample(t),
+            Self::EaseOut => Self::CubicBezier{x1:0.0,y1:0.0,x2:0.58,y2:1.0}.sample(t),
+            Self::EaseInOut => Self::CubicBezier{x1:0.42,y1:0.0,x2:0.58,y2:1.0}.sample(t),
+            Self::Steps{..}=>unreachable!(),
             Self::CubicBezier { x1,y1,x2,y2 } => {
                 fn b(t:f64,a:f64,b:f64)->f64 { 3.0*(1.0-t).powi(2)*t*a + 3.0*(1.0-t)*t*t*b + t.powi(3) }
                 let (mut lo,mut hi)=(0.0,1.0);
@@ -42,6 +58,8 @@ pub struct Curve { pub default: f64, #[serde(default)] pub keys: Vec<Keyframe> }
 impl Curve {
     pub fn constant(value:f64)->Self {Self{default:value,keys:vec![]}}
     pub fn valid(&self)->bool { self.default.is_finite() && self.keys.iter().all(|k| k.tick>=0 && k.value.is_finite() && k.easing.valid()) && self.keys.windows(2).all(|w|w[0].tick<w[1].tick) }
+    pub fn set_key(&mut self,key:Keyframe){match self.keys.binary_search_by_key(&key.tick,|k|k.tick){Ok(i)=>self.keys[i]=key,Err(i)=>self.keys.insert(i,key)}}
+    pub fn remove_key(&mut self,tick:i64)->bool{if let Ok(i)=self.keys.binary_search_by_key(&tick,|k|k.tick){self.keys.remove(i);true}else{false}}
     pub fn sample(&self, tick:i64)->f64 {
         let i=self.keys.partition_point(|k| k.tick<=tick);
         match (i,self.keys.len()) {
@@ -59,5 +77,6 @@ mod tests {
         let c=Curve{default:0.0,keys:vec![Keyframe{tick:0,value:2.0,easing:Easing::Linear},Keyframe{tick:100,value:4.0,easing:Easing::Hold}]};
         assert!(c.valid()); assert_eq!(c.sample(50),3.0); assert_eq!(c.sample(100),4.0); assert_eq!(c.sample(-1),2.0); assert_eq!(c.sample(50),3.0);
     }
+    #[test] fn css_steps(){assert_eq!(Easing::Steps{count:4,jump_start:false}.sample(0.4),0.25);assert_eq!(Easing::Steps{count:4,jump_start:true}.sample(0.0),0.25);assert_eq!(Easing::Steps{count:4,jump_start:true}.sample(1.0),1.0);assert!((Easing::EaseInOut.sample(0.5)-0.5).abs()<0.00001);}
     #[test] fn css_curve() { let e=Easing::CubicBezier{x1:0.25,y1:0.1,x2:0.25,y2:1.0}; assert!((e.sample(0.5)-0.8024).abs()<0.001); }
 }

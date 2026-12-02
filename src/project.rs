@@ -1,7 +1,7 @@
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap,BTreeSet}, fs, io::Write, path::{Path,PathBuf}};
-use crate::animation::Curve;
+use crate::animation::{Curve,Keyframe};
 
 /// Exact timeline clock: supports 48 kHz audio and common integer/NTSC frame rates.
 pub const TICKS_PER_SECOND:i64=240_000;
@@ -47,6 +47,12 @@ pub struct Project {
     #[serde(default)]pub clips:Vec<Clip>,
     #[serde(default)]pub captions:Vec<Caption>,
 }
+#[derive(Debug,Clone,Copy,Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum Property { X,Y,ScaleX,ScaleY,Opacity }
+impl Property{
+    fn curve(self,clip:&mut Clip)->&mut Curve{match self{Self::X=>&mut clip.x,Self::Y=>&mut clip.y,Self::ScaleX=>&mut clip.scale_x,Self::ScaleY=>&mut clip.scale_y,Self::Opacity=>&mut clip.opacity}}
+}
 #[derive(Debug,Clone,Serialize,Deserialize)]
 #[serde(tag="op",rename_all="snake_case")]
 pub enum Edit {
@@ -58,6 +64,8 @@ pub enum Edit {
     SetDuration {duration:i64},
     SetPosition {id:String,x:Curve,y:Curve},
     SetTransform {id:String,scale_x:Curve,scale_y:Curve,opacity:Curve},
+    SetKeyframe {id:String,property:Property,key:Keyframe},
+    RemoveKeyframe {id:String,property:Property,tick:i64},
     AddCaption {caption:Caption},
 }
 impl Project {
@@ -92,6 +100,8 @@ impl Project {
                 Edit::SetDuration{duration}=>p.duration=*duration,
                 Edit::SetPosition{id,x,y}=>{let c=p.clip_mut(id)?;c.x=x.clone();c.y=y.clone();},
                 Edit::SetTransform{id,scale_x,scale_y,opacity}=>{let c=p.clip_mut(id)?;c.scale_x=scale_x.clone();c.scale_y=scale_y.clone();c.opacity=opacity.clone();},
+                Edit::SetKeyframe{id,property,key}=>property.curve(p.clip_mut(id)?).set_key(key.clone()),
+                Edit::RemoveKeyframe{id,property,tick}=>{if !property.curve(p.clip_mut(id)?).remove_key(*tick){bail!("No keyframe at tick {tick}")}},
                 Edit::AddCaption{caption}=>p.captions.push(caption.clone()),
             }
         }
