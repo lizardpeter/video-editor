@@ -46,6 +46,7 @@ jobs:
           npm test
           node gpu-smoke.mjs
           node export-smoke.mjs
+          node audio-smoke.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: browser-smoke
@@ -53,6 +54,7 @@ jobs:
             web/web-smoke.png
             web/web-export.webm
             web/web-project-export.webm
+            web/web-audio.wav
       - uses: actions/upload-artifact@v4
         with:
           name: browser-editor
@@ -64,6 +66,7 @@ jobs:
             web/storage.js
             web/export.js
             web/webm.js
+            web/audio.js
             web/pkg/
   native-media-macos:
     runs-on: macos-latest

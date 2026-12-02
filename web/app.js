@@ -2,6 +2,8 @@ import init,{BrowserProject,composite_cpu,compositor_shader,font_info} from "./p
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
 import {exportVideo} from "./export.js";
+import {BrowserAudio,wav} from "./audio.js";
+const audio=new BrowserAudio();let audioMix=null,audioVersion=-1,preparing=null;
 const $=id=>document.getElementById(id), T=240000, media=new Map(),fonts=new Map();
 let exporting=null,displayedFrame=null;
 let engine,comp,library=null,defaultFont=null,fontMetadata=new Map(),saveChain=Promise.resolve(),frame=0,selected=null,playing=false,epoch=0,busy=false,pending=false,modeChanging=false,projectGeneration=0;
@@ -9,7 +11,8 @@ const canvas=$("view"),ctx=canvas.getContext("2d",{alpha:false}),scratch=documen
 const status=s=>$("status").textContent=s;
 function model(){return JSON.parse(engine.json());}
 function maxFrame(p=model()){return Math.max(0,Math.ceil(p.duration*p.fps.num/(T*p.fps.den))-1);}
-function edit(ops){ops=ops.map(op=>op.op==="add_caption"&&!op.caption.font_id&&defaultFont?{...op,caption:{...op.caption,font_id:defaultFont}}:op);engine.apply(JSON.stringify(ops));projectGeneration++;refresh();request();saveDraft();}
+function stopPlayback(){playing=false;epoch++;audio.stop();preparing?.abort();preparing=null;$("play").textContent="Play";}
+function edit(ops){stopPlayback();ops=ops.map(op=>op.op==="add_caption"&&!op.caption.font_id&&defaultFont?{...op,caption:{...op.caption,font_id:defaultFont}}:op);engine.apply(JSON.stringify(ops));projectGeneration++;refresh();request();saveDraft();}
 function saveDraft(){if(!library)return;const json=engine.json();saveChain=saveChain.catch(()=>{}).then(()=>library.set("draft",json)).catch(e=>status("Draft not saved: "+e));}
 function drawFonts(){
   $("fonts").replaceChildren();
@@ -52,6 +55,7 @@ function refresh(){
     const d=document.createElement("div");d.className="asset";d.textContent=a.path+" · "+(media.has(key)?"linked":"not linked");
     const relink=document.createElement("input");relink.type="file";relink.hidden=true;relink.accept="video/*,image/*,audio/*";relink.onchange=async()=>{try{if(relink.files[0]){
       const file=relink.files[0];
+      stopPlayback();
       await bind(key,file,a.kind,el=>{
         const duration=a.kind==="image"?a.duration:Math.floor(el.duration*T);
         engine.apply(JSON.stringify([{op:"relink_asset",id:key,asset:{...a,path:file.name,duration}}]));
@@ -73,6 +77,7 @@ function refresh(){
   field("Start (s)",c.start/T,v=>edit([{op:"move_clip",id:c.id,start:Math.round(v*T),track:c.track}]));
   field("Length (s)",c.duration/T,v=>edit([{op:"trim_clip",id:c.id,source_in:c.source_in,duration:Math.round(v*T)}]));
   field("Source in (s)",c.source_in/T,v=>edit([{op:"trim_clip",id:c.id,source_in:Math.round(v*T),duration:c.duration}]));
+  field("Audio gain",c.gain,v=>edit([{op:"set_gain",id:c.id,gain:v}]));
   for(const property of ["x","y","scale_x","scale_y","opacity"]){
     const local=Math.max(0,Math.floor(frame*T*p.fps.den/p.fps.num)-c.start);
     field(property,c[property].keys.length?c[property].keys.at(-1).value:c[property].default,v=>edit([{op:"set_keyframe",id:c.id,property,key:{tick:local,value:v,easing:{type:"ease"}}}]));
@@ -124,15 +129,15 @@ async function render(f,generation){
   if(generation!==projectGeneration)return;
   canvas.width=width;canvas.height=height;ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba),width,height),0,0);displayedFrame=f;updateBackend();status("Frame "+f+" · "+comp.backend);
 }
-function request(){pending=true;if(busy||modeChanging||exporting)return;busy=true;(async()=>{try{while(pending&&!modeChanging&&!exporting){pending=false;try{await render(frame,projectGeneration);}catch(e){status(String(e));playing=false;$("play").textContent="Play (silent)";}}}finally{busy=false;if(pending&&!modeChanging&&!exporting)request();}})();}
-function setFrame(f){frame=Math.max(0,Math.min(maxFrame(),f));$("scrub").value=frame;const p=model();$("time").textContent=(frame*p.fps.den/p.fps.num).toFixed(2)+" s";request();}
+function request(){pending=true;if(busy||modeChanging||exporting)return;busy=true;(async()=>{try{while(pending&&!modeChanging&&!exporting){pending=false;try{await render(frame,projectGeneration);}catch(e){status(String(e));stopPlayback();}}}finally{busy=false;if(pending&&!modeChanging&&!exporting)request();}})();}
+function setFrame(f){const next=Math.max(0,Math.min(maxFrame(),f));if(next===frame&&playing)return;frame=next;$("scrub").value=frame;const p=model();$("time").textContent=(frame*p.fps.den/p.fps.num).toFixed(2)+" s";request();}
 async function startExport(){
   if(exporting||modeChanging)return;
-  playing=false;$("play").textContent="Play (silent)";
+  stopPlayback();
   const controller=new AbortController();exporting=controller;
   $("cancel").hidden=false;
   // Lock edits and media relinking while exporting. No preview seeks compete with export.
-  $("workspace").inert=true;$("toolbar").inert=true;$("export").disabled=true;
+  $("workspace").inert=true;$("toolbar").inert=true;$("export").disabled=true;$("wav").disabled=true;
   try{
     while(busy)await new Promise(r=>setTimeout(r,10));
     const p=model(),generation=projectGeneration;
@@ -141,23 +146,48 @@ async function startExport(){
       progress:({frame,frames,codec,preference})=>status("Exporting "+frame+"/"+frames+" · "+codec+" · "+preference)});
     download(result.blob,"output.webm");status("Silent WebM export complete · "+result.frames+" frames");
   }catch(e){status(controller.signal.aborted?"Export cancelled":String(e));}
-  finally{exporting=null;$("cancel").hidden=true;$("workspace").inert=false;$("toolbar").inert=false;$("export").disabled=false;pending=false;}
+  finally{exporting=null;$("cancel").hidden=true;$("workspace").inert=false;$("toolbar").inert=false;$("export").disabled=false;$("wav").disabled=false;pending=false;}
 }
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 async function boot(){
   await init();engine=BrowserProject.empty(1280,720,30,10);await restoreLocal();comp=new BrowserCompositor(composite_cpu,compositor_shader());await comp.init();updateBackend();refresh();request();
-  $("mode").onchange=async()=>{modeChanging=true;playing=false;$("play").textContent="Play (silent)";while(busy)await new Promise(r=>setTimeout(r,10));try{await comp.init($("mode").value);}catch(e){status(String(e));}finally{modeChanging=false;updateBackend();request();}};
-  $("scrub").oninput=()=>{playing=false;$("play").textContent="Play (silent)";setFrame(Number($("scrub").value));};
-  $("play").onclick=()=>{playing=!playing;$("play").textContent=playing?"Pause":"Play (silent)";if(!playing)return;if(frame>=maxFrame())setFrame(0);const base=frame,start=performance.now(),token=++epoch,p=model();function step(now){if(!playing||token!==epoch)return;setFrame(base+Math.floor((now-start)*p.fps.num/(1000*p.fps.den)));if(frame>=maxFrame()){playing=false;$("play").textContent="Play (silent)";return;}requestAnimationFrame(step);}requestAnimationFrame(step);};
-  $("import").onchange=async()=>{for(const file of $("import").files){try{const kind=file.type.startsWith("image/")?"image":file.type.startsWith("audio/")?"audio":"video",key=id("asset"),el=await bind(key,file,kind);const duration=kind==="image"?5*T:Math.floor(el.duration*T);edit([{op:"add_asset",id:key,asset:{path:file.name,kind,duration,has_audio:kind==="audio"}}]);}catch(e){status(String(e));}}$("import").value="";};
+  $("mode").onchange=async()=>{modeChanging=true;stopPlayback();while(busy)await new Promise(r=>setTimeout(r,10));try{await comp.init($("mode").value);}catch(e){status(String(e));}finally{modeChanging=false;updateBackend();request();}};
+  $("scrub").oninput=()=>{stopPlayback();setFrame(Number($("scrub").value));};
+  $("play").onclick=async()=>{
+    if(playing||preparing){stopPlayback();return;}
+    if(frame>=maxFrame())setFrame(0);
+    const controller=new AbortController();preparing=controller;$("play").textContent="Cancel";
+    try{
+      await audio.resume();
+      const p=model(),generation=projectGeneration;
+      if(audioVersion!==generation||!audioMix){
+        audioMix=await audio.mix(engine,p,media,(n,total)=>status("Preparing audio "+Math.round(100*n/total)+"%"),controller.signal);
+        controller.signal.throwIfAborted();audioVersion=generation;
+      }
+      controller.signal.throwIfAborted();if(generation!==projectGeneration)throw Error("Project changed");
+      preparing=null;playing=true;$("play").textContent="Pause";
+      const token=++epoch,clock=audio.play(audioMix,frame*p.fps.den/p.fps.num,()=>{if(token===epoch){setFrame(maxFrame());stopPlayback();}});
+      function step(){if(!playing||token!==epoch)return;setFrame(Math.floor(clock()*p.fps.num/p.fps.den));if(frame>=maxFrame()){ /* audio clock continues until source ends */ }requestAnimationFrame(step);}
+      requestAnimationFrame(step);
+    }catch(e){if(!controller.signal.aborted)status(String(e));if(preparing===controller)stopPlayback();}
+  };
+  $("wav").onclick=async()=>{
+    if(exporting||modeChanging)return;
+    stopPlayback();
+    const controller=new AbortController();exporting=controller;$("cancel").hidden=false;$("workspace").inert=true;$("toolbar").inert=true;$("wav").disabled=true;$("export").disabled=true;
+    try{while(busy)await new Promise(r=>setTimeout(r,10));const pcm=await audio.mix(engine,model(),media,(n,total)=>status("Mixing "+Math.round(n*100/total)+"%"),controller.signal);controller.signal.throwIfAborted();download(wav(pcm),"mix.wav");status("Audio export complete");}
+    catch(e){status(controller.signal.aborted?"Export cancelled":String(e));}
+    finally{exporting=null;$("cancel").hidden=true;$("workspace").inert=false;$("toolbar").inert=false;$("wav").disabled=false;$("export").disabled=false;pending=false;}
+  };
+  $("import").onchange=async()=>{for(const file of $("import").files){try{const kind=file.type.startsWith("image/")?"image":file.type.startsWith("audio/")?"audio":"video",key=id("asset"),el=await bind(key,file,kind);const duration=kind==="image"?5*T:Math.floor(el.duration*T);let has_audio=kind==="audio";if(kind==="video"){try{await audio.decode(file);has_audio=true;}catch(e){console.warn("Browser could not probe video audio; use native media import for unsupported formats",e);}}edit([{op:"add_asset",id:key,asset:{path:file.name,kind,duration,has_audio}}]);}catch(e){status(String(e));}}$("import").value="";};
   $("font").onchange=async()=>{try{const file=$("font").files[0];if(!file)return;const bytes=new Uint8Array(await file.arrayBuffer());await importFont(bytes);$("font").value="";}catch(e){status(String(e));}};
   $("save").onclick=()=>download(new Blob([engine.json()],{type:"application/json"}),"project.json");
-  $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());playing=false;projectGeneration++;for(const src of media.values())URL.revokeObjectURL(src.url);media.clear();engine.free();engine=replacement;frame=0;selected=null;refresh();request();saveDraft();}catch(e){status(String(e));}};
+  $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());stopPlayback();projectGeneration++;for(const src of media.values())URL.revokeObjectURL(src.url);media.clear();engine.free();engine=replacement;frame=0;selected=null;refresh();request();saveDraft();}catch(e){status(String(e));}};
   $("png").onclick=()=>{if(displayedFrame!==frame||busy){status("Wait for the requested preview frame");return;}canvas.toBlob(b=>{if(b)download(b,"frame-"+displayedFrame+".png");},"image/png");};
   $("export").onclick=startExport;
   $("cancel").onclick=()=>exporting?.abort();
   $("apply").onclick=()=>{try{edit(JSON.parse($("edits").value));status("Transaction applied");}catch(e){status(String(e));}};
-  window.editorTest={getProject:()=>model(),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()],defaultFont:()=>defaultFont};
+  window.editorTest={getProject:()=>model(),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()],defaultFont:()=>defaultFont,mixAudio:()=>audio.mix(engine,model(),media)};
   document.body.dataset.ready="true";
 }
 boot().catch(e=>status("Engine initialization failed: "+e));
