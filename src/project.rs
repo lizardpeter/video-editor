@@ -57,6 +57,7 @@ impl Property{
 #[serde(tag="op",rename_all="snake_case")]
 pub enum Edit {
     AddAsset {id:String,asset:Asset},
+    RelinkAsset {id:String,asset:Asset},
     AddClip {clip:Clip},
     MoveClip {id:String,start:i64,track:i32},
     TrimClip {id:String,source_in:i64,duration:i64},
@@ -93,6 +94,11 @@ impl Project {
         for edit in edits {
             match edit {
                 Edit::AddAsset{id,asset}=>{if p.assets.insert(id.clone(),asset.clone()).is_some(){bail!("Duplicate asset {id}")}},
+                Edit::RelinkAsset{id,asset}=>{
+                    let original=p.assets.get_mut(id).ok_or_else(||anyhow!("Unknown asset {id}"))?;
+                    if original.kind!=asset.kind{bail!("Relink cannot change media kind")}
+                    *original=asset.clone();
+                },
                 Edit::AddClip{clip}=>p.clips.push(clip.clone()),
                 Edit::MoveClip{id,start,track}=>{let c=p.clip_mut(id)?;c.start=*start;c.track=*track;},
                 Edit::TrimClip{id,source_in,duration}=>{let c=p.clip_mut(id)?;c.source_in=*source_in;c.duration=*duration;},

@@ -6,6 +6,7 @@ try{
  await page.goto("http://127.0.0.1:8080/web/");
  await page.waitForSelector('body[data-ready="true"]',{timeout:60000});
  await page.selectOption("#mode","cpu");
+ await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
  const result=await page.evaluate(async()=>{
    const e=window.editorTest;
    const layer={src_width:1,src_height:1,x:0,y:0,width:2,height:2,opacity:128,rgba:new Uint8Array([200,0,0,128])};
@@ -15,7 +16,7 @@ try{
  });
  assert.deepEqual(result.pixel,[50,0,0,255]);assert.equal(result.duration,480000);assert.equal(result.backend,"wasm-cpu");
  // Import a real local PNG, link it, and preview through the shared engine.
- const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aTfkAAAAASUVORK5CYII=","base64");
+ 
  // Use a browser-generated PNG to avoid external test assets.
  const generated=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=2;c.height=2;const x=c.getContext("2d");x.fillStyle="#ff0000";x.fillRect(0,0,2,2);return c.toDataURL().split(",")[1];});
  await page.locator("#import").setInputFiles({name:"red.png",mimeType:"image/png",buffer:Buffer.from(generated,"base64")});

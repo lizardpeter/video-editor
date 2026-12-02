@@ -7,7 +7,7 @@ One Rust project model, transaction API, timing evaluator, fit geometry, font ha
 cargo build --release --features desktop
 cargo test --all-targets
 ```
-This builds the editor and CLI. The media backend still requires the bundled FFmpeg executables. Linux native SDK build is documented in README. Windows and macOS pinned FFmpeg SDK and distributable media/font packaging are separate outstanding tasks. The platform CI compiles the desktop and tests the shared core on all three OSes; it does not yet prove media integration on Windows/macOS or physical GPU acceleration.
+This builds the editor and CLI. The media backend still requires the bundled FFmpeg executables. Linux native SDK build is documented in README. Windows (UCRT64/MinGW GNU ABI) and macOS pinned FFmpeg SDK smoke builds are configured in CI. Distributable self-contained media/font packaging remains outstanding. The platform CI compiles the desktop and tests the shared core on all three OSes; separate native-media jobs build pinned FFmpeg and exercise decode, seek, preview, encode and range rendering on Windows/macOS. These new jobs must pass before claiming verified platform support. Physical GPU acceleration is not proven.
 
 ## Browser build
 ```sh
@@ -19,4 +19,7 @@ python3 -m http.server 8080
 Open http://localhost:8080/web/. Deploy static web files and pkg/ under HTTPS for WebGPU. No server is required for local preview. The browser uses File objects and object URLs; opening a JSON project requires relinking media by asset ID. Media sources are read only; no upload or remote fetching. Imported font bytes are stored in memory and matched by SHA-256; persistent IndexedDB font/media-handle storage is future work. Browser decoding uses HTML media elements and may differ in exact seek behavior from native FFmpeg. Supported codecs depend on browser. Browser export currently saves a composed PNG; full video/audio export, WebCodecs integration, FFmpeg WASM fallback, persistent project storage and audio playback remain outstanding. No browser server-side processing is implied.
 
 ## CI
-Windows, Linux and macOS build checks, WASM compilation and Chromium local-image preview / transactional editing / CPU pixel smoke tests. Real physical GPU, DX12, Metal and WebGPU performance/correctness validation remains required. Browser UI is a separate thin host, not a fork of the project model.
+Windows, Linux and macOS build checks, WASM compilation and Chromium local-image preview / transactional editing / CPU pixel smoke tests. A Chromium software WebGPU parity test is also configured. Real physical GPU, DX12 and Metal performance/correctness validation remains required. Browser UI is a separate thin host, not a fork of the project model.
+
+## Relinking between platforms
+`video-editor relink project.json <asset-id> <local-media-path>` re-probes the replacement file and applies an atomic metadata transaction. All clips retain their asset ID, timing and animations. A mismatched kind or shorter replacement that invalidates a clip is rejected. The desktop media pool accepts the new path and relinks a selected asset. Browser media relinking remains local and uses file handles in memory.

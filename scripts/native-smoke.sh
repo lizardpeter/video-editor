@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(pwd)"
-bin="$root/target/release/video-editor"
-ff="$root/target/release/media/ffmpeg"
+release="${VE_RELEASE_DIR:-$root/target/release}"
+bin="$release/video-editor"
+ff="$release/media/ffmpeg"
+if ! command -v sha256sum >/dev/null; then sha256sum(){ shasum -a 256 "$@"; }; fi
 mkdir -p native-smoke
 cd native-smoke
 "$ff" -v error -n -f lavfi -i testsrc2=size=160x90:rate=30 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 1 -c:v libx264 -c:a aac input.mp4

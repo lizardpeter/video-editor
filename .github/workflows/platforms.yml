@@ -38,6 +38,7 @@ jobs:
           trap 'kill "$server" || true' EXIT
           cd web
           npm test
+          node gpu-smoke.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: browser-smoke
@@ -51,3 +52,60 @@ jobs:
             web/app.js
             web/compositor.js
             web/pkg/
+  native-media-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: brew install nasm pkg-config x264 libass
+      - run: bash scripts/build-native-ffmpeg.sh
+      - run: bash scripts/build-ffmpeg.sh target/release/media
+      - run: |
+          export PKG_CONFIG_PATH="$PWD/target/ffmpeg-sdk/lib/pkgconfig"
+          export DYLD_LIBRARY_PATH="$PWD/target/ffmpeg-sdk/lib"
+          cargo build --release --features native-media,desktop
+          cargo test --features native-media
+          bash scripts/native-smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-native-media-smoke
+          path: native-smoke/
+  native-media-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          update: true
+          install: >-
+            base-devel curl tar xz python
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-x264
+            mingw-w64-ucrt-x86_64-libass
+      - run: |
+          export CARGO_BUILD_TARGET=x86_64-pc-windows-gnu
+          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=gcc
+          export CC_x86_64_pc_windows_gnu=gcc
+          export PKG_CONFIG_ALLOW_CROSS=1
+          export PKG_CONFIG_PATH="$PWD/target/ffmpeg-sdk/lib/pkgconfig"
+          export PATH="$PWD/target/ffmpeg-sdk/bin:$PATH"
+          export VE_RELEASE_DIR="$PWD/target/x86_64-pc-windows-gnu/release"
+          bash scripts/build-native-ffmpeg.sh
+          bash scripts/build-ffmpeg.sh "$VE_RELEASE_DIR/media"
+          cargo build --release --features native-media,desktop
+          cargo test --features native-media
+          bash scripts/native-smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-media-smoke
+          path: native-smoke/

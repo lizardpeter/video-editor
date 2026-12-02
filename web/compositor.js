@@ -1,14 +1,14 @@
 // Same WGSL and RGBA8 integer math as native; never assume WebGPU is available.
 export class BrowserCompositor {
   constructor(cpu, shader) { this.cpu=cpu; this.shader=shader; this.device=null; this.pipeline=null; this.mode="auto"; this.reason=null; }
-  async init(mode="auto") {
+  async init(mode="auto",allowSoftware=false) {
     this.device?.destroy(); this.device=null; this.pipeline=null; this.mode=mode; this.reason=null;
     if(mode==="cpu")return;
     try {
       if(!navigator.gpu)throw Error("WebGPU unavailable in this browser/context");
       const adapter=await navigator.gpu.requestAdapter({powerPreference:"high-performance"});
       if(!adapter)throw Error("No WebGPU adapter");
-      if(adapter.info?.isFallbackAdapter)throw Error("Software WebGPU adapter; using WASM CPU");
+      if(!allowSoftware&&adapter.info?.isFallbackAdapter)throw Error("Software WebGPU adapter; using WASM CPU");
       const device=await adapter.requestDevice({requiredLimits:{
         maxBufferSize:adapter.limits.maxBufferSize,
         maxStorageBufferBindingSize:adapter.limits.maxStorageBufferBindingSize

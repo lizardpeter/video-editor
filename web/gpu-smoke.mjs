@@ -1,0 +1,20 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+// Software Vulkan is intentionally permitted only in this parity test.
+const browser=await chromium.launch({headless:true,args:["--enable-unsafe-webgpu","--enable-features=Vulkan","--use-angle=swiftshader","--enable-dawn-features=allow_unsafe_apis"]});
+try{
+ const page=await browser.newPage();
+ await page.goto("http://127.0.0.1:8080/web/");
+ await page.waitForSelector('body[data-ready="true"]',{timeout:60000});
+ const result=await page.evaluate(async()=>{
+   const {BrowserCompositor}=await import("/web/compositor.js");
+   const {composite_cpu,compositor_shader}=await import("/web/pkg/video_editor.js");
+   const gpu=new BrowserCompositor(composite_cpu,compositor_shader()),cpu=new BrowserCompositor(composite_cpu,compositor_shader());
+   await gpu.init("gpu",true);await cpu.init("cpu");
+   const layers=[{src_width:2,src_height:1,x:-1,y:1,width:6,height:3,opacity:173,rgba:new Uint8Array([255,30,10,128,40,60,80,255])},{src_width:1,src_height:1,x:2,y:0,width:3,height:4,opacity:255,rgba:new Uint8Array([20,140,90,190])}];
+   const g=await gpu.compose(19,11,layers),c=await cpu.compose(19,11,layers);
+   return {backend:gpu.backend,equal:g.length===c.length&&g.every((v,i)=>v===c[i])};
+ });
+ assert.equal(result.backend,"webgpu");assert.equal(result.equal,true);
+ console.log("WebGPU / WASM CPU pixel parity passed");
+}finally{await browser.close();}

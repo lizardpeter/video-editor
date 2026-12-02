@@ -8,10 +8,15 @@ curl --fail --location --retry 3 "https://ffmpeg.org/releases/ffmpeg-$version.ta
 tar -xf "$work/ffmpeg.tar.xz" -C "$work"
 cd "$work/ffmpeg-$version"
 hw=()
+case "$(uname -s)" in
+  Darwin*) hw+=(--enable-videotoolbox);;
+  MINGW*|MSYS*|UCRT*) hw+=(--target-os=mingw32 --arch=x86_64 --cc=gcc --enable-d3d11va --enable-dxva2);;
+esac
 # Optional platform SDKs; never require a GPU to build or run.
 if pkg-config --exists libva libva-drm; then hw+=(--enable-vaapi); fi
 if pkg-config --exists ffnvcodec; then hw+=(--enable-ffnvcodec --enable-cuda --enable-cuvid --enable-nvdec); fi
 ./configure "${hw[@]}" --prefix="$prefix" --disable-programs --disable-doc --disable-debug --disable-network --disable-autodetect --disable-avdevice --disable-avfilter --disable-static --enable-shared
-make -j "$(getconf _NPROCESSORS_ONLN)"
+jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 2)"
+make -j "$jobs"
 make install
 cp COPYING.LGPLv2.1 COPYING.LGPLv3 "$prefix/"
