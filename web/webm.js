@@ -14,6 +14,7 @@ function size(n){
  throw Error("WebM element too large");
 }
 function element(id,data){return concat([hex(id),size(data.length),data]);}
+function fixedPosition(id,n){const b=new Uint8Array(8);new DataView(b.buffer).setBigUint64(0,BigInt(n),false);return element(id,b);}
 const U=(id,n)=>element(id,uint(n)),S=(id,s)=>element(id,textEncoder.encode(s)),M=(id,parts)=>element(id,concat(parts));
 function F(id,n){const b=new Uint8Array(8);new DataView(b.buffer).setFloat64(0,n,false);return element(id,b);}
 export function muxWebM(chunks,{width,height,fpsNum,fpsDen,codec,durationUs,audio=null}){
@@ -27,18 +28,31 @@ export function muxWebM(chunks,{width,height,fpsNum,fpsDen,codec,durationUs,audi
  const all=chunks.map(c=>({...c,track:1}));
  if(audio)all.push(...audio.packets.map((c,i)=>({...c,discard:i===audio.packets.length-1?audio.discardNs:0})));
  all.sort((a,b)=>a.timestamp-b.timestamp||a.track-b.track);
- let clusters=[],blocks=[],base=0,last=-1;
- function flush(){if(blocks.length){clusters.push(M("1f43b675",[U("e7",base),...blocks]));blocks=[];}}
+ let clusters=[],blocks=[],base=0,last=-1,cueTime=null;
+ function flush(){if(blocks.length){clusters.push({data:M("1f43b675",[U("e7",base),...blocks]),cueTime});blocks=[];cueTime=null;}}
  for(const c of all){
    const ms=Math.round(c.timestamp/1000);
    if(ms<last)throw Error("Out-of-order WebM timestamps");last=ms;
    if(!blocks.length||(c.track===1&&c.key)||ms-base>30000){flush();base=ms;}
+   if(c.track===1&&c.key)cueTime=ms;
    const header=new Uint8Array(4);header[0]=0x80|c.track;new DataView(header.buffer).setInt16(1,ms-base,false);header[3]=c.key?0x80:0;
    if(c.discard){header[3]=0;const padding=new Uint8Array(8);new DataView(padding.buffer).setBigInt64(0,BigInt(c.discard),false);blocks.push(M("a0",[element("a1",concat([header,c.data])),element("75a2",padding)]));}
    else blocks.push(element("a3",concat([header,c.data])));
  }
  flush();
- // Known segment length with complete metadata; no seek index yet.
- const parts=[info,track,...clusters],length=parts.reduce((n,p)=>n+p.length,0);
+ // All positions are relative to the start of the Segment payload.
+ // Fixed-width position fields make SeekHead sizing independent of actual offsets.
+ const seekEntry=(id,position)=>M("4dbb",[element("53ab",hex(id)),fixedPosition("53ac",position)]);
+ const seekHead=(infoPos,tracksPos,cuesPos)=>M("114d9b74",[seekEntry("1549a966",infoPos),seekEntry("1654ae6b",tracksPos),seekEntry("1c53bb6b",cuesPos)]);
+ const infoPos=seekHead(0,0,0).length,tracksPos=infoPos+info.length;
+ let position=tracksPos+track.length;
+ const points=[];
+ for(const cluster of clusters){
+   if(cluster.cueTime!==null)points.push(M("bb",[U("b3",cluster.cueTime),M("b7",[U("f7",1),U("f1",position)])]));
+   position+=cluster.data.length;
+ }
+ const cues=M("1c53bb6b",points);
+ const head=seekHead(infoPos,tracksPos,position);
+ const parts=[head,info,track,...clusters.map(c=>c.data),cues],length=parts.reduce((n,p)=>n+p.length,0);
  return new Blob([ebml,hex("18538067"),size(length),...parts],{type:"video/webm"});
 }

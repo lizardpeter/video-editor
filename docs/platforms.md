@@ -28,3 +28,5 @@ Bundled repository fonts are discovered recursively at build time and automatica
 The distribution workflow builds portable Windows/Linux packages and a static WebAssembly package, with optional GitHub Pages deployment. See distribution.md. Browser WebM export now supports Opus audio when the browser provides the encoder.
 
 Native Rust builds produce only an rlib and the executables, avoiding an unnecessary PE DLL export table. The web build explicitly requests a wasm cdylib and uses the exact wasm-bindgen CLI version selected by Cargo.
+
+WebM exports include a SeekHead and video-keyframe Cue points. A browser regression test seeks forward, backward, and across indexed clusters and samples a presented decoded frame rather than relying on seeked alone.

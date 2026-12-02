@@ -27,3 +27,13 @@ fn project(w:u32,h:u32)->Project{
  let mut q=project(960,540);let ops=captured.edits(&q,"c","custom.slide",0,240000,false).unwrap();q.apply(&ops).unwrap();
  for tick in (0..=240000).step_by(1000){assert!((q.clips[0].x.sample(tick)*2.0-p.clips[0].x.sample(tick)).abs()<1e-8);}
 }
+
+#[test]fn extended_easing_families_are_deterministic_and_validate(){
+ let catalog=Catalog::bundled().unwrap();assert!(catalog.easings.len()>=45);assert!(catalog.animations.len()>=52);
+ for named in catalog.easings.values(){let e=named.easing;assert!(e.valid());assert_eq!(e.sample(1.0),1.0);for i in 0..=1000{assert!(e.sample(i as f64/1000.0).is_finite());}}
+ let a=Easing::PowerIn{exponent:3.0};assert_eq!(a.sample(0.5),0.125);
+ assert_eq!(Easing::PowerOut{exponent:3.0}.sample(0.5),0.875);
+ assert!(Easing::BackOut{overshoot:1.7}.sample(0.7)>1.0);
+ assert!(!Easing::PowerIn{exponent:0.0}.valid());assert!(!Easing::BackOut{overshoot:f64::NAN}.valid());
+ let e=Easing::BounceOut;assert_eq!(e.sample(0.0),0.0);assert!((e.sample(1.0/2.75)-1.0).abs()<1e-9);
+}

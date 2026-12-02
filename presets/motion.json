@@ -1,0 +1,823 @@
+{
+  "version": 1,
+  "easings": {
+    "power2-in": {
+      "name": "Power 2 · In",
+      "easing": {
+        "type": "power_in",
+        "exponent": 2
+      }
+    },
+    "power2-out": {
+      "name": "Power 2 · Out",
+      "easing": {
+        "type": "power_out",
+        "exponent": 2
+      }
+    },
+    "power2-in_out": {
+      "name": "Power 2 · In / out",
+      "easing": {
+        "type": "power_in_out",
+        "exponent": 2
+      }
+    },
+    "power3-in": {
+      "name": "Power 3 · In",
+      "easing": {
+        "type": "power_in",
+        "exponent": 3
+      }
+    },
+    "power3-out": {
+      "name": "Power 3 · Out",
+      "easing": {
+        "type": "power_out",
+        "exponent": 3
+      }
+    },
+    "power3-in_out": {
+      "name": "Power 3 · In / out",
+      "easing": {
+        "type": "power_in_out",
+        "exponent": 3
+      }
+    },
+    "power4-in": {
+      "name": "Power 4 · In",
+      "easing": {
+        "type": "power_in",
+        "exponent": 4
+      }
+    },
+    "power4-out": {
+      "name": "Power 4 · Out",
+      "easing": {
+        "type": "power_out",
+        "exponent": 4
+      }
+    },
+    "power4-in_out": {
+      "name": "Power 4 · In / out",
+      "easing": {
+        "type": "power_in_out",
+        "exponent": 4
+      }
+    },
+    "power5-in": {
+      "name": "Power 5 · In",
+      "easing": {
+        "type": "power_in",
+        "exponent": 5
+      }
+    },
+    "power5-out": {
+      "name": "Power 5 · Out",
+      "easing": {
+        "type": "power_out",
+        "exponent": 5
+      }
+    },
+    "power5-in_out": {
+      "name": "Power 5 · In / out",
+      "easing": {
+        "type": "power_in_out",
+        "exponent": 5
+      }
+    },
+    "circular-in": {
+      "name": "Circular · in",
+      "easing": {
+        "type": "circular_in"
+      }
+    },
+    "bounce-in": {
+      "name": "Bounce · in",
+      "easing": {
+        "type": "bounce_in"
+      }
+    },
+    "circular-out": {
+      "name": "Circular · out",
+      "easing": {
+        "type": "circular_out"
+      }
+    },
+    "bounce-out": {
+      "name": "Bounce · out",
+      "easing": {
+        "type": "bounce_out"
+      }
+    },
+    "circular-in_out": {
+      "name": "Circular · in / out",
+      "easing": {
+        "type": "circular_in_out"
+      }
+    },
+    "bounce-in_out": {
+      "name": "Bounce · in / out",
+      "easing": {
+        "type": "bounce_in_out"
+      }
+    },
+    "back-in-0.8": {
+      "name": "Back in · 0.8",
+      "easing": {
+        "type": "back_in",
+        "overshoot": 0.8
+      }
+    },
+    "back-out-0.8": {
+      "name": "Back out · 0.8",
+      "easing": {
+        "type": "back_out",
+        "overshoot": 0.8
+      }
+    },
+    "back-in-1.7": {
+      "name": "Back in · 1.7",
+      "easing": {
+        "type": "back_in",
+        "overshoot": 1.7
+      }
+    },
+    "back-out-1.7": {
+      "name": "Back out · 1.7",
+      "easing": {
+        "type": "back_out",
+        "overshoot": 1.7
+      }
+    },
+    "back-in-3": {
+      "name": "Back in · 3",
+      "easing": {
+        "type": "back_in",
+        "overshoot": 3
+      }
+    },
+    "back-out-3": {
+      "name": "Back out · 3",
+      "easing": {
+        "type": "back_out",
+        "overshoot": 3
+      }
+    }
+  },
+  "animations": {
+    "motion.drop-bounce": {
+      "name": "Drop and settle",
+      "category": "Entrance",
+      "duration_ms": 750,
+      "tracks": [
+        {
+          "property": "y",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": -0.28,
+              "easing": "bounce-out"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "bounce-out"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "power3-out"
+            },
+            {
+              "at": 0.3,
+              "value": 1,
+              "easing": "power3-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "power3-out"
+            }
+          ]
+        }
+      ]
+    },
+    "motion.snap-rise": {
+      "name": "Quick rise",
+      "category": "Entrance",
+      "duration_ms": 420,
+      "tracks": [
+        {
+          "property": "y",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.18,
+              "easing": "power5-out"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "power5-out"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "power3-out"
+            },
+            {
+              "at": 0.3,
+              "value": 1,
+              "easing": "power3-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "power3-out"
+            }
+          ]
+        }
+      ]
+    },
+    "motion.snap-left": {
+      "name": "Quick slide from left",
+      "category": "Entrance",
+      "duration_ms": 420,
+      "tracks": [
+        {
+          "property": "x",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": -0.22,
+              "easing": "power5-out"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "power5-out"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "power3-out"
+            },
+            {
+              "at": 0.3,
+              "value": 1,
+              "easing": "power3-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "power3-out"
+            }
+          ]
+        }
+      ]
+    },
+    "motion.snap-right": {
+      "name": "Quick slide from right",
+      "category": "Entrance",
+      "duration_ms": 420,
+      "tracks": [
+        {
+          "property": "x",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.22,
+              "easing": "power5-out"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "power5-out"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "power3-out"
+            },
+            {
+              "at": 0.3,
+              "value": 1,
+              "easing": "power3-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "power3-out"
+            }
+          ]
+        }
+      ]
+    },
+    "motion.elastic-card": {
+      "name": "Overshoot card entrance",
+      "category": "Entrance",
+      "duration_ms": 700,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.5,
+              "easing": "back-out-1.7"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "back-out-1.7"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.5,
+              "easing": "back-out-1.7"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "back-out-1.7"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "power3-out"
+            },
+            {
+              "at": 0.3,
+              "value": 1,
+              "easing": "power3-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "power3-out"
+            }
+          ]
+        }
+      ]
+    },
+    "motion.squash-rise": {
+      "name": "Squash and rise",
+      "category": "Entrance",
+      "duration_ms": 620,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.65,
+              "easing": "power3-out"
+            },
+            {
+              "at": 0.42,
+              "value": 1.1,
+              "easing": "power3-in_out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "power3-in_out"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.35,
+              "easing": "power3-out"
+            },
+            {
+              "at": 0.42,
+              "value": 0.92,
+              "easing": "power3-in_out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "power3-in_out"
+            }
+          ]
+        },
+        {
+          "property": "y",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.12,
+              "easing": "power4-out"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "power4-out"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "power3-out"
+            },
+            {
+              "at": 0.3,
+              "value": 1,
+              "easing": "power3-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "power3-out"
+            }
+          ]
+        }
+      ]
+    },
+    "motion.whip-exit": {
+      "name": "Whip exit right",
+      "category": "Exit",
+      "duration_ms": 380,
+      "tracks": [
+        {
+          "property": "x",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "power4-in"
+            },
+            {
+              "at": 1,
+              "value": 0.8,
+              "easing": "power4-in"
+            }
+          ]
+        },
+        {
+          "property": "rotation",
+          "mode": "add",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "power3-in"
+            },
+            {
+              "at": 1,
+              "value": 16,
+              "easing": "power3-in"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "linear"
+            },
+            {
+              "at": 0.5,
+              "value": 1,
+              "easing": "power2-in"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "power2-in"
+            }
+          ]
+        }
+      ]
+    },
+    "motion.cinematic-drift": {
+      "name": "Diagonal camera drift",
+      "category": "Camera",
+      "duration_ms": 5000,
+      "tracks": [
+        {
+          "property": "x",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": -0.025,
+              "easing": "power2-in_out"
+            },
+            {
+              "at": 1,
+              "value": 0.025,
+              "easing": "power2-in_out"
+            }
+          ]
+        },
+        {
+          "property": "y",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.015,
+              "easing": "power2-in_out"
+            },
+            {
+              "at": 1,
+              "value": -0.015,
+              "easing": "power2-in_out"
+            }
+          ]
+        },
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1.1,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1.2,
+              "easing": "silk"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1.1,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1.2,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "motion.breath": {
+      "name": "Gentle breathing scale",
+      "category": "Loop-style",
+      "duration_ms": 2400,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "sine"
+            },
+            {
+              "at": 0.5,
+              "value": 1.035,
+              "easing": "sine"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "sine"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "sine"
+            },
+            {
+              "at": 0.5,
+              "value": 1.035,
+              "easing": "sine"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "sine"
+            }
+          ]
+        }
+      ]
+    },
+    "motion.impact": {
+      "name": "Impact recoil",
+      "category": "Emphasis",
+      "duration_ms": 500,
+      "tracks": [
+        {
+          "property": "rotation",
+          "mode": "add",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "power2-out"
+            },
+            {
+              "at": 0.14,
+              "value": -5,
+              "easing": "power2-out"
+            },
+            {
+              "at": 0.32,
+              "value": 3,
+              "easing": "power2-out"
+            },
+            {
+              "at": 0.52,
+              "value": -1.5,
+              "easing": "power2-out"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "power2-out"
+            }
+          ]
+        },
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "power3-out"
+            },
+            {
+              "at": 0.15,
+              "value": 1.08,
+              "easing": "power3-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "power3-out"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "power3-out"
+            },
+            {
+              "at": 0.15,
+              "value": 1.08,
+              "easing": "power3-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "power3-out"
+            }
+          ]
+        }
+      ]
+    },
+    "motion.center-reveal": {
+      "name": "Horizontal center reveal",
+      "category": "Mask",
+      "duration_ms": 600,
+      "tracks": [
+        {
+          "property": "mask_left",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.5,
+              "easing": "power4-out"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "power4-out"
+            }
+          ]
+        },
+        {
+          "property": "mask_right",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.5,
+              "easing": "power4-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "power4-out"
+            }
+          ]
+        }
+      ]
+    },
+    "motion.audio-duck": {
+      "name": "Smooth audio duck and return",
+      "category": "Audio",
+      "duration_ms": 1800,
+      "tracks": [
+        {
+          "property": "volume",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "power3-in_out"
+            },
+            {
+              "at": 0.2,
+              "value": 0.25,
+              "easing": "power3-in_out"
+            },
+            {
+              "at": 0.8,
+              "value": 0.25,
+              "easing": "power3-in_out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "power3-in_out"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -18,6 +18,17 @@ pub enum Easing {
     Smootherstep,
     SineInOut,
     SpringSettle { damping:f64, frequency:f64 },
+    PowerIn { exponent:f64 },
+    PowerOut { exponent:f64 },
+    PowerInOut { exponent:f64 },
+    CircularIn,
+    CircularOut,
+    CircularInOut,
+    BackIn { overshoot:f64 },
+    BackOut { overshoot:f64 },
+    BounceOut,
+    BounceIn,
+    BounceInOut,
 }
 impl Easing {
     pub fn valid(self) -> bool {
@@ -26,6 +37,8 @@ impl Easing {
             Self::Steps {count,..} => count>0 && count<=1000000,
             Self::Spring { damping,frequency } => damping.is_finite() && damping >= 0.0 && frequency.is_finite() && frequency > 0.0,
             Self::SpringSettle {damping,frequency} => (0.0..=60.0).contains(&damping)&&(0.01..=60.0).contains(&frequency),
+            Self::PowerIn{exponent}|Self::PowerOut{exponent}|Self::PowerInOut{exponent}=>(1.0..=12.0).contains(&exponent),
+            Self::BackIn{overshoot}|Self::BackOut{overshoot}=>(0.0..=6.0).contains(&overshoot),
             _ => true,
         }
     }
@@ -55,6 +68,20 @@ impl Easing {
             Self::Smoothstep=>t*t*(3.0-2.0*t),
             Self::Smootherstep=>t*t*t*(t*(t*6.0-15.0)+10.0),
             Self::SineInOut=>0.5-0.5*(std::f64::consts::PI*t).cos(),
+            Self::PowerIn{exponent}=>t.powf(exponent),
+            Self::PowerOut{exponent}=>1.0-(1.0-t).powf(exponent),
+            Self::PowerInOut{exponent}=>if t<0.5{0.5*(2.0*t).powf(exponent)}else{1.0-0.5*(2.0*(1.0-t)).powf(exponent)},
+            Self::CircularIn=>1.0-(1.0-t*t).max(0.0).sqrt(),
+            Self::CircularOut=>(1.0-(t-1.0).powi(2)).max(0.0).sqrt(),
+            Self::CircularInOut=>if t<0.5{0.5*Self::CircularIn.sample(2.0*t)}else{0.5+0.5*Self::CircularOut.sample(2.0*t-1.0)},
+            Self::BackIn{overshoot}=>t*t*((overshoot+1.0)*t-overshoot),
+            Self::BackOut{overshoot}=>{let x=t-1.0;1.0+x*x*((overshoot+1.0)*x+overshoot)},
+            Self::BounceOut=>{
+                let (a,b)=if t<1.0/2.75{(t,0.0)}else if t<2.0/2.75{(t-1.5/2.75,0.75)}else if t<2.5/2.75{(t-2.25/2.75,0.9375)}else{(t-2.625/2.75,0.984375)};
+                7.5625*a*a+b
+            },
+            Self::BounceIn=>1.0-Self::BounceOut.sample(1.0-t),
+            Self::BounceInOut=>if t<0.5{0.5*Self::BounceIn.sample(2.0*t)}else{0.5+0.5*Self::BounceOut.sample(2.0*t-1.0)},
             // Damped oscillation, with a smooth endpoint taper (no snap at t=1).
             Self::SpringSettle{damping,frequency}=>1.0-(-damping*t).exp()*(frequency*t).cos()*(1.0-t*t*(3.0-2.0*t)),
         }
