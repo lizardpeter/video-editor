@@ -48,14 +48,14 @@ fn execute(p:&Project,project_path:&Path,output:&Path,frame:Option<u64>)->Result
         let path=root.join(&a.path).canonicalize().with_context(||format!("Resolve {}",a.path.display()))?;
         if a.kind==MediaKind::Image {cmd.args(["-loop","1","-framerate",&fps]);}
         cmd.arg("-i").arg(path);
-        if a.kind!=MediaKind::Audio {
+        if p.track_visible(c.track)&&a.kind!=MediaKind::Audio {
             let trim=if a.kind==MediaKind::Image{"0".into()}else{s(c.source_in)};
             filters.push(format!("[{i}:v]trim=start={trim}:duration={},setpts=PTS-STARTPTS+{}/TB,scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgba[v{i}]",s(c.duration),s(c.start),p.width,p.height,p.width,p.height));
             let end=c.end().context("Clip overflow")?;
             filters.push(format!("[{last}][v{i}]overlay=x='{}':y='{}':eof_action=pass:repeatlast=0:enable='gte(t,{})*lt(t,{})'[o{i}]",expr(&c.x,c.start)?,expr(&c.y,c.start)?,s(c.start),s(end)));
             last=format!("o{i}");
         }
-        if frame.is_none() && (a.kind==MediaKind::Audio||a.has_audio) {
+        if frame.is_none() && p.track_audible(c.track)&&(a.kind==MediaKind::Audio||a.has_audio) {
             let delay=(i128::from(c.start)*48000/i128::from(TICKS_PER_SECOND)) as i64;
             filters.push(format!("[{i}:a]atrim=start={}:duration={},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={},adelay={}S:all=1[a{i}]",s(c.source_in),s(c.duration),n(c.gain),delay));
             audio.push(format!("[a{i}]"));

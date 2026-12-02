@@ -6,9 +6,9 @@ export function updateTimelinePlayhead(parent,tick,duration){
  const line=parent.querySelector(".timeline-playhead");const body=parent.querySelector(".ruler-body");
  if(line&&body){const label=body.offsetLeft;line.style.left=(label+body.offsetWidth*Math.max(0,Math.min(1,tick/duration)))+"px";}
 }
-export function mountTimeline(parent,p,selected,{preview,commit,select,stop,playhead,snap,seek,zoom=1,drop}){
+export function mountTimeline(parent,p,selected,{preview,commit,select,stop,playhead,snap,seek,zoom=1,drop,trackEdit}){
  const scrollLeft=parent.scrollLeft,scrollTop=parent.scrollTop;parent.replaceChildren();
- const inner=node("div","timeline-inner");const labelWidth=92;const contentWidth=Math.max(180,parent.clientWidth-labelWidth);
+ const inner=node("div","timeline-inner");const labelWidth=134;const contentWidth=Math.max(180,parent.clientWidth-labelWidth);
  inner.style.width=(labelWidth+Math.round(contentWidth*zoom))+"px";parent.append(inner);
  const ruler=node("div","timeline-ruler"),rl=node("div","ruler-label","Time"),rb=node("div","ruler-body");
  ruler.append(rl,rb);inner.append(ruler);
@@ -20,8 +20,18 @@ export function mountTimeline(parent,p,selected,{preview,commit,select,stop,play
  rb.onpointerdown=e=>{if(e.button!==0)return;stop();scrubbing=e.pointerId;rb.setPointerCapture(e.pointerId);seekAt(e);};
  rb.onpointermove=e=>{if(e.pointerId===scrubbing)seekAt(e);};
  rb.onpointerup=rb.onpointercancel=e=>{if(e.pointerId===scrubbing)scrubbing=null;};
- const tracks=[...new Set(p.clips.map(c=>c.track))].sort((a,b)=>b-a),rows=new Map();
- for(const track of tracks){const row=node("div","track"),body=node("div","track-body");row.dataset.track=track;const clips=p.clips.filter(c=>c.track===track);const audioOnly=clips.every(c=>p.assets[c.asset].kind==="audio");const label=node("div","track-label",(audioOnly?"A":"V")+" "+track);label.append(node("small","",clips.length+" clip"+(clips.length===1?"":"s")));row.append(label,body);inner.append(row);rows.set(track,body);bindDrop(body,track);}
+ const tracks=[...new Set([...p.clips.map(c=>c.track),...Object.keys(p.tracks??{}).map(Number)])].sort((a,b)=>b-a),rows=new Map();
+ const defaults={name:"",visible:true,muted:false,solo:false,locked:false};
+ for(const track of tracks){
+   const row=node("div","track"),body=node("div","track-body");row.dataset.track=track;
+   const settings={...defaults,...p.tracks?.[track]},clips=p.clips.filter(c=>c.track===track),audioOnly=clips.length>0&&clips.every(c=>p.assets[c.asset].kind==="audio");
+   const label=node("div","track-label"),name=node("input","track-name");name.value=settings.name||((audioOnly?"A":"V")+" "+track);name.setAttribute("aria-label","Track "+track+" name");name.title="Rename track";name.onchange=()=>trackEdit?.(track,{...settings,name:name.value.trim()});label.append(name);
+   const controls=node("div","track-controls");
+   for(const [key,short,title,active] of [["visible","V","Video visible",settings.visible],["muted","M","Mute audio",settings.muted],["solo","S","Solo audio",settings.solo],["locked","L","Lock track",settings.locked]]){
+      const b=node("button","track-toggle",short);b.type="button";b.title=title+" · track "+track;b.setAttribute("aria-label",title+" track "+track);b.setAttribute("aria-pressed",String(active));b.onclick=()=>trackEdit?.(track,{...settings,[key]:!settings[key]});controls.append(b);
+   }
+   label.append(controls);row.classList.toggle("track-locked",settings.locked);row.classList.toggle("track-hidden",!settings.visible);row.classList.toggle("track-muted",settings.muted);row.append(label,body);inner.append(row);rows.set(track,body);if(!settings.locked)bindDrop(body,track);
+ }
  function bindDrop(body,track){if(!drop)return;body.ondragover=e=>{if(e.dataTransfer.types.includes("application/x-video-editor-asset")){e.preventDefault();e.dataTransfer.dropEffect="copy";body.classList.add("drop-target");}};body.ondragleave=()=>body.classList.remove("drop-target");body.ondrop=e=>{e.preventDefault();body.classList.remove("drop-target");const key=e.dataTransfer.getData("application/x-video-editor-asset");if(!key)return;const box=body.getBoundingClientRect();drop(key,Math.round(Math.max(0,Math.min(1,(e.clientX-box.left)/box.width))*p.duration),track);};}
  if(!tracks.length){const empty=node("div","timeline-empty","Drop media here or insert it from the media pool.");inner.append(empty);bindDrop(empty,0);}
  for(const c of p.clips){
@@ -29,13 +39,13 @@ export function mountTimeline(parent,p,selected,{preview,commit,select,stop,play
    const set=(start,duration)=>{el.style.left=100*start/p.duration+"%";el.style.width=100*duration/p.duration+"%";};set(c.start,c.duration);
    for(const [kind,cls] of [["trim_start","left"],["trim_end","right"]]){const h=node("span","trim-handle "+cls);h.dataset.kind=kind;h.setAttribute("aria-hidden","true");el.append(h);}
    let drag=null;
-   el.onpointerdown=e=>{if(e.button!==0)return;e.stopPropagation();stop();drag={id:e.pointerId,x:e.clientX,y:e.clientY,kind:e.target.dataset.kind||"move",last:null,moved:false,scroll:parent.scrollLeft};el.setPointerCapture(e.pointerId);};
+   el.onpointerdown=e=>{if(e.button!==0)return;e.stopPropagation();stop();if(p.tracks?.[c.track]?.locked){select(c.id);return;}drag={id:e.pointerId,x:e.clientX,y:e.clientY,kind:e.target.dataset.kind||"move",last:null,moved:false,scroll:parent.scrollLeft};el.setPointerCapture(e.pointerId);};
    el.onpointermove=e=>{
       if(!drag||drag.id!==e.pointerId)return;
       const dx=e.clientX-drag.x+parent.scrollLeft-drag.scroll,dy=e.clientY-drag.y;if(!drag.moved&&Math.hypot(dx,dy)<3)return;drag.moved=true;
       const width=row.getBoundingClientRect().width;if(width<=0)return;
       const base=drag.kind==="trim_end"?c.start+c.duration:c.start,desired=Math.round(base+dx*p.duration/width);
-      let target=c.track;if(drag.kind==="move"){let distance=Infinity;for(const [t,r] of rows){const b=r.getBoundingClientRect(),d=Math.abs(e.clientY-(b.top+b.height/2));if(d<distance){distance=d;target=t;}}}
+      let target=c.track;if(drag.kind==="move"){let distance=Infinity;for(const [t,r] of rows){if(p.tracks?.[t]?.locked)continue;const b=r.getBoundingClientRect(),d=Math.abs(e.clientY-(b.top+b.height/2));if(d<distance){distance=d;target=t;}}}
       try{drag.last=preview(c.id,drag.kind,desired,target,Math.round(8*p.duration/width),playhead(),snap()&&!e.shiftKey);set(drag.last.start,drag.last.duration);el.style.transform=drag.kind==="move"?"translateY("+((rows.get(drag.last.track).getBoundingClientRect().top-row.getBoundingClientRect().top))+"px)":"";el.classList.add("dragging");}
       catch(e){drag.last=null;console.warn("Timeline drag",e);}
    };

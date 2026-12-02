@@ -20,7 +20,7 @@ pub fn plan(p:&Project,start:u64,frames:u64)->Result<Vec<Span>>{
     let mut spans=vec![];
     for c in &p.clips {
         let a=&p.assets[&c.asset];
-        if a.kind==MediaKind::Image||(!a.has_audio&&a.kind!=MediaKind::Audio)||c.gain==0.0{continue}
+        if !p.track_audible(c.track)||a.kind==MediaKind::Image||(!a.has_audio&&a.kind!=MediaKind::Audio)||c.gain==0.0{continue}
         let first=sample_ceil(c.start)?;let last=sample_ceil(c.end().context("Clip end overflow")?)?;
         let left=first.max(start);let right=last.min(end);
         if left>=right{continue}

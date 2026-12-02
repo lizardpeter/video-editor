@@ -84,12 +84,17 @@ impl CaptionStyle{
         1.0+self.word_pop*(std::f64::consts::PI*t).sin()
     }
 }
+#[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(default)]
+pub struct TrackSettings{pub name:String,pub visible:bool,pub muted:bool,pub solo:bool,pub locked:bool}
+impl Default for TrackSettings{fn default()->Self{Self{name:String::new(),visible:true,muted:false,solo:false,locked:false}}}
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct Project {
     pub version:u32,pub width:u32,pub height:u32,pub fps:Rate,pub duration:i64,
     #[serde(default)]pub motion_blur:crate::temporal::MotionBlur,
     #[serde(default)]pub assets:BTreeMap<String,Asset>,
     #[serde(default)]pub clips:Vec<Clip>,
+    #[serde(default)]pub tracks:BTreeMap<i32,TrackSettings>,
     #[serde(default)]pub captions:Vec<Caption>,
 }
 #[derive(Debug,Clone,Copy,Serialize,Deserialize,PartialEq,Eq)]
@@ -119,6 +124,7 @@ pub enum Edit {
     SetDuration {duration:i64},
     SetCanvas {width:u32,height:u32,fps:Rate},
     SetMotionBlur {settings:crate::temporal::MotionBlur},
+    SetTrack {track:i32,settings:TrackSettings},
     SetGain {id:String,gain:f64},
     SetAudioFades {id:String,fade_in:i64,fade_out:i64},
     SetAnchor {id:String,x:f64,y:f64},
@@ -136,12 +142,13 @@ pub enum Edit {
     SetCaptionStyle {id:String,style:CaptionStyle},
 }
 impl Project {
-    pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,motion_blur:Default::default(),assets:BTreeMap::new(),clips:vec![],captions:vec![]}}
+    pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,motion_blur:Default::default(),assets:BTreeMap::new(),clips:vec![],tracks:BTreeMap::new(),captions:vec![]}}
     pub fn validate(&self)->Result<()> {
         if self.version!=1 {bail!("Unsupported project version {}",self.version)}
         if self.width==0 || self.height==0 || self.width%2!=0 || self.height%2!=0 || self.width>16384 || self.height>16384 {bail!("Canvas must have positive even dimensions at most 16384")}
         if self.fps.num==0 || self.fps.den==0 || self.fps.num as f64/self.fps.den as f64>240.0 || self.duration<=0 {bail!("Invalid frame rate or duration")}
         self.motion_blur.validate(self.width,self.height)?;
+        if self.tracks.len()>4096||self.tracks.values().any(|s|s.name.len()>256||s.name.chars().any(char::is_control)){bail!("Invalid track settings")}
         for (id,a) in &self.assets {if id.is_empty()||a.path.as_os_str().is_empty()||a.duration<=0 {bail!("Invalid asset {id}")}if let Some(g)=&a.generator{if a.kind!=MediaKind::Image||a.has_audio{bail!("Generated asset must be a silent image")};g.validate().with_context(||format!("Invalid generator {id}"))?;}}
         let mut ids=BTreeSet::new();
         for c in &self.clips {
@@ -158,6 +165,15 @@ impl Project {
         }
         Ok(())
     }
+    pub fn track(&self,track:i32)->TrackSettings{self.tracks.get(&track).cloned().unwrap_or_default()}
+    pub fn track_visible(&self,track:i32)->bool{self.tracks.get(&track).is_none_or(|s|s.visible)}
+    pub fn track_locked(&self,track:i32)->bool{self.tracks.get(&track).is_some_and(|s|s.locked)}
+    pub fn track_audible(&self,track:i32)->bool{
+        let any_solo=self.clips.iter().any(|c|self.tracks.get(&c.track).is_some_and(|s|s.solo));
+        self.tracks.get(&track).map_or(!any_solo,|s|!s.muted&&(!any_solo||s.solo))
+    }
+    fn require_unlocked(&self,track:i32)->Result<()>{if self.track_locked(track){bail!("Track {track} is locked")}Ok(())}
+    fn require_clip_unlocked(&self,id:&str)->Result<()>{let c=self.clips.iter().find(|c|c.id==id).ok_or_else(||anyhow!("Unknown clip {id}"))?;self.require_unlocked(c.track)}
     pub fn apply(&mut self,edits:&[Edit])->Result<()> {
         let mut p=self.clone();
         for edit in edits {
@@ -170,16 +186,17 @@ impl Project {
                     if original.kind!=asset.kind{bail!("Relink cannot change media kind")}
                     *original=asset.clone();
                 },
-                Edit::AddClip{clip}=>p.clips.push(clip.clone()),
-                Edit::MoveClip{id,start,track}=>{let c=p.clip_mut(id)?;c.start=*start;c.track=*track;},
+                Edit::AddClip{clip}=>{p.require_unlocked(clip.track)?;p.clips.push(clip.clone());},
+                Edit::MoveClip{id,start,track}=>{p.require_unlocked(*track)?;let c=p.clip_mut(id)?;c.start=*start;c.track=*track;},
                 Edit::TrimClip{id,source_in,duration}=>{let c=p.clip_mut(id)?;c.source_in=*source_in;c.duration=*duration;c.fade_in=c.fade_in.min(*duration);c.fade_out=c.fade_out.min(*duration);c.fade_window=None;},
                 Edit::TrimWindow{id,start,end}=>{let c=p.clip_mut(id)?;*c=crate::timeline::trim_window(c,*start,*end)?;},
                 Edit::SplitClip{id,new_id,tick}=>p.split_clip(id,new_id,*tick)?,
-                Edit::DuplicateClip{id,new_id,start,track}=>{let mut c=p.clip_mut(id)?.clone();c.id=new_id.clone();c.start=*start;c.track=*track;p.clips.push(c);},
-                Edit::RemoveClip{id}=>{let n=p.clips.len();p.clips.retain(|c|&c.id!=id);if n==p.clips.len(){bail!("Unknown clip {id}")}},
+                Edit::DuplicateClip{id,new_id,start,track}=>{p.require_unlocked(*track)?;let mut c=p.clip_mut(id)?.clone();c.id=new_id.clone();c.start=*start;c.track=*track;p.clips.push(c);},
+                Edit::RemoveClip{id}=>{p.require_clip_unlocked(id)?;let n=p.clips.len();p.clips.retain(|c|&c.id!=id);if n==p.clips.len(){bail!("Unknown clip {id}")}},
                 Edit::SetDuration{duration}=>p.duration=*duration,
                 Edit::SetCanvas{width,height,fps}=>{p.width=*width;p.height=*height;p.fps=*fps;},
                 Edit::SetMotionBlur{settings}=>p.motion_blur=*settings,
+                Edit::SetTrack{track,settings}=>{if *settings==TrackSettings::default(){p.tracks.remove(track);}else{p.tracks.insert(*track,settings.clone());}},
                 Edit::SetGain{id,gain}=>p.clip_mut(id)?.gain=*gain,
                 Edit::SetAudioFades{id,fade_in,fade_out}=>{let c=p.clip_mut(id)?;c.fade_in=*fade_in;c.fade_out=*fade_out;c.fade_window=None;},
                 Edit::SetBlend{id,blend}=>p.clip_mut(id)?.blend=*blend,
@@ -200,14 +217,14 @@ impl Project {
         p.validate()?; *self=p; Ok(())
     }
     fn split_clip(&mut self,id:&str,new_id:&str,tick:i64)->Result<()>{
-        let idx=self.clips.iter().position(|c|c.id==id).ok_or_else(||anyhow!("Unknown clip {id}"))?;
+        self.require_clip_unlocked(id)?;let idx=self.clips.iter().position(|c|c.id==id).ok_or_else(||anyhow!("Unknown clip {id}"))?;
         let original=&self.clips[idx];let end=original.end().context("Clip end overflow")?;
         if tick<=original.start||tick>=end{bail!("Split must be strictly inside the clip")}
         let left=crate::timeline::trim_window(original,original.start,tick)?;
         let mut right=crate::timeline::trim_window(original,tick,end)?;right.id=new_id.into();
         self.clips[idx]=left;self.clips.insert(idx+1,right);Ok(())
     }
-    fn clip_mut(&mut self,id:&str)->Result<&mut Clip>{self.clips.iter_mut().find(|c|c.id==id).ok_or_else(||anyhow!("Unknown clip {id}"))}
+    fn clip_mut(&mut self,id:&str)->Result<&mut Clip>{self.require_clip_unlocked(id)?;self.clips.iter_mut().find(|c|c.id==id).ok_or_else(||anyhow!("Unknown clip {id}"))}
     pub fn active_clips(&self,tick:i64)->Vec<&Clip>{let mut v:Vec<_>=self.clips.iter().filter(|c|c.start<=tick&&c.end().is_some_and(|e|tick<e)).collect();v.sort_by_key(|c|c.track);v}
     #[cfg(not(target_arch="wasm32"))]
     pub fn load(path:&Path)->Result<Self>{let p:Self=serde_json::from_slice(&fs::read(path)?)?;p.validate()?;Ok(p)}

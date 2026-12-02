@@ -65,7 +65,7 @@ impl Session{
         let active_assets:BTreeSet<_>=active.iter().map(|c|c.asset.as_str()).collect();self.generated.retain(|id,_|active_assets.contains(id.as_str()));
         let mut images:Vec<(RgbaImage,i32,i32,u32,u32,u8,i32,i32,crate::color::Matrix,crate::color::BlendMode,crate::raster::Raster)>=vec![];
         for c in active{
-            let a=&p.assets[&c.asset];if a.kind==MediaKind::Audio{continue}
+            let a=&p.assets[&c.asset];if a.kind==MediaKind::Audio||!p.track_visible(c.track){continue}
             let local=tick-c.start;
             let img=if let Some(generator)=&a.generator{
                 if generator.animated(){generator.render(c.source_in+local)?}else{

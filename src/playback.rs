@@ -7,7 +7,7 @@ use std::{path::PathBuf,sync::{Arc,mpsc::{self,Receiver,TryRecvError},atomic::{A
 use crate::{Project,MediaKind,audio,native_audio};
 const MAX_PCM_BYTES:u64=256*1024*1024;
 pub type Prepared=Arc<[f32]>;
-pub fn has_audio(p:&Project)->bool{p.clips.iter().any(|c|{let a=&p.assets[&c.asset];c.gain>0.0&&(a.kind==MediaKind::Audio||a.kind==MediaKind::Video&&a.has_audio)})}
+pub fn has_audio(p:&Project)->bool{p.clips.iter().any(|c|{let a=&p.assets[&c.asset];p.track_audible(c.track)&&c.gain>0.0&&(a.kind==MediaKind::Audio||a.kind==MediaKind::Video&&a.has_audio)})}
 pub struct Preparation{cancel:Arc<AtomicBool>,rx:Receiver<std::result::Result<Prepared,String>>}
 impl Preparation{
  pub fn start(p:Project,path:PathBuf)->Self{

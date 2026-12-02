@@ -25,6 +25,7 @@ pub fn nearest_frame(rate:Rate,tick:i64)->Result<i64>{
 pub fn drag(p:&Project,id:&str,kind:DragKind,desired:i64,track:i32,threshold:i64,playhead:i64,snap:bool)->Result<DragPreview>{
     let c=p.clips.iter().find(|c|c.id==id).context("Unknown clip")?;
     ensure!(threshold>=0,"Invalid snap threshold");
+    ensure!(!p.track_locked(c.track),"Source track is locked");if kind==DragKind::Move{ensure!(!p.track_locked(track),"Destination track is locked");}
     let end=c.end().context("Clip end overflow")?;
     let (min,max)=match kind{DragKind::Move=>(0,p.duration-c.duration),DragKind::TrimStart=>(c.start,end-1),DragKind::TrimEnd=>(c.start+1,end)};
     let raw=desired.clamp(min,max);let mut result=raw;let mut snapped=false;

@@ -9,7 +9,7 @@ impl Session{
         p.validate()?;
         let cache=tempfile::tempdir()?;
         let root=project_root(path).canonicalize()?;
-        let ids:BTreeSet<_>=p.clips.iter().filter(|c|c.gain>0.0&&{let a=&p.assets[&c.asset];a.kind==MediaKind::Audio||(a.kind==MediaKind::Video&&a.has_audio)}).map(|c|c.asset.clone()).collect();
+        let ids:BTreeSet<_>=p.clips.iter().filter(|c|p.track_audible(c.track)&&c.gain>0.0&&{let a=&p.assets[&c.asset];a.kind==MediaKind::Audio||(a.kind==MediaKind::Video&&a.has_audio)}).map(|c|c.asset.clone()).collect();
         let mut files=BTreeMap::new();
         for (i,id) in ids.into_iter().enumerate(){
             let cancelled=||cancel.is_some_and(|flag|flag.load(std::sync::atomic::Ordering::Acquire));

@@ -21,10 +21,10 @@ export class BrowserAudio {
   async mix(engine,project,media,progress=()=>{},signal){
     const total=Math.ceil(project.duration/5);
     if(!Number.isSafeInteger(total)||total<1||total*8>MAX_BYTES)throw Error("Browser mix exceeds 128 MiB PCM limit; use native export");
-    const sources=new Map();let sourceBytes=0;
+    const sources=new Map();let sourceBytes=0;const audible=new Set(JSON.parse(engine.audible_tracks()));
     for(const clip of project.clips){
       const asset=project.assets[clip.asset];
-      if(clip.gain===0||asset.kind==="image"||(!asset.has_audio&&asset.kind!=="audio"))continue;
+      if(!audible.has(clip.track)||clip.gain===0||asset.kind==="image"||(!asset.has_audio&&asset.kind!=="audio"))continue;
       if(sources.has(clip.asset))continue;
       signal?.throwIfAborted();
       const file=media.get(clip.asset)?.file;
