@@ -24,3 +24,16 @@ use image::{Rgba,RgbaImage};
     let g=video_editor::frame_plan::samples(&p,15).unwrap()[0].geometry(2,2,2,2).unwrap().unwrap();
     assert_eq!((g.cos_q,g.sin_q),(0,16384));
 }
+
+#[test]fn custom_anchor_preserves_pivot_and_old_json(){
+    let mut p=Project::new(100,100,Rate{num:30,den:1},240000);
+    p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"image.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)}]).unwrap();
+    p.apply(&[Edit::SetAnchor{id:"c".into(),x:0.0,y:0.0},Edit::SetTransform{id:"c".into(),scale_x:Curve::constant(0.5),scale_y:Curve::constant(0.5),opacity:Curve::constant(1.0)}]).unwrap();
+    let sample=|p:&Project|video_editor::frame_plan::samples(p,0).unwrap()[0].geometry(100,100,100,100).unwrap().unwrap();
+    let g=sample(&p);assert_eq!((g.x,g.y,g.width,g.height),(0,0,50,50));
+    p.apply(&[Edit::SetRotation{id:"c".into(),rotation:Curve::constant(90.0)}]).unwrap();
+    let g=sample(&p);assert_eq!((g.x,g.y,g.cos_q,g.sin_q),(-50,0,0,16384));
+    assert!(p.apply(&[Edit::SetAnchor{id:"c".into(),x:2.0,y:0.0}]).is_err());
+    let mut json=serde_json::to_value(&p).unwrap();let clip=json["clips"][0].as_object_mut().unwrap();for k in ["anchor_x","anchor_y","fade_in","fade_out"]{clip.remove(k);}
+    let legacy:Project=serde_json::from_value(json).unwrap();assert_eq!((legacy.clips[0].anchor_x,legacy.clips[0].anchor_y),(0.5,0.5));assert_eq!(legacy.clips[0].fade_in,0);legacy.validate().unwrap();
+}

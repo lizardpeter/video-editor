@@ -84,6 +84,14 @@ impl eframe::App for Editor {
             if let Some(c)=self.selected.as_ref().and_then(|id|self.p.clips.iter().find(|c|&c.id==id)).cloned(){ui.label(&c.id);let (mut start,mut source,mut dur,mut track)=(seconds(c.start),seconds(c.source_in),seconds(c.duration),c.track);
                 ui.add_enabled_ui(idle,|ui|{let mut m=false;ui.horizontal(|ui|{ui.label("Start (s)");m|=ui.add(egui::DragValue::new(&mut start).speed(0.01)).changed();});ui.horizontal(|ui|{ui.label("Track");m|=ui.add(egui::DragValue::new(&mut track)).changed();});if m{self.edit(&[Edit::MoveClip{id:c.id.clone(),start:(start*TICKS_PER_SECOND as f64).round() as i64,track}]);}
                 let mut t=false;ui.horizontal(|ui|{ui.label("Source in (s)");t|=ui.add(egui::DragValue::new(&mut source).speed(0.01)).changed();});ui.horizontal(|ui|{ui.label("Length (s)");t|=ui.add(egui::DragValue::new(&mut dur).speed(0.01)).changed();});if t{self.edit(&[Edit::TrimClip{id:c.id.clone(),source_in:(source*TICKS_PER_SECOND as f64).round() as i64,duration:(dur*TICKS_PER_SECOND as f64).round() as i64}]);}let mut gain=c.gain;if ui.add(egui::Slider::new(&mut gain,0.0..=4.0).text("Audio gain")).changed(){self.edit(&[Edit::SetGain{id:c.id.clone(),gain}]);}
+                let (mut fade_in,mut fade_out)=(seconds(c.fade_in),seconds(c.fade_out));let mut fades=false;
+                fades|=ui.add(egui::Slider::new(&mut fade_in,0.0..=seconds(c.duration)).text("Fade in (s)")).changed();
+                fades|=ui.add(egui::Slider::new(&mut fade_out,0.0..=seconds(c.duration)).text("Fade out (s)")).changed();
+                if fades{self.edit(&[Edit::SetAudioFades{id:c.id.clone(),fade_in:(fade_in*TICKS_PER_SECOND as f64).round() as i64,fade_out:(fade_out*TICKS_PER_SECOND as f64).round() as i64}]);}
+                let (mut ax,mut ay)=(c.anchor_x,c.anchor_y);let mut anchor=false;
+                anchor|=ui.add(egui::Slider::new(&mut ax,0.0..=1.0).text("Anchor X")).changed();
+                anchor|=ui.add(egui::Slider::new(&mut ay,0.0..=1.0).text("Anchor Y")).changed();
+                if anchor{self.edit(&[Edit::SetAnchor{id:c.id.clone(),x:ax,y:ay}]);}
                 let mut rotation=c.rotation.default;
                 if c.rotation.keys.is_empty()&&ui.add(egui::DragValue::new(&mut rotation).speed(0.5).suffix("°")).changed(){self.edit(&[Edit::SetRotation{id:c.id.clone(),rotation:video_editor::animation::Curve::constant(rotation)}]);}
                 let(mut sx,mut sy,mut opacity)=(c.scale_x.default,c.scale_y.default,c.opacity.default);

@@ -34,6 +34,8 @@ fn execute(p:&Project,project_path:&Path,output:&Path,frame:Option<u64>)->Result
     let mut last="base".to_string();
     let mut audio=vec![];
     for (i,c) in clips.iter().enumerate(){
+        if c.fade_in!=0||c.fade_out!=0{bail!("Sample-accurate audio fades require the native-media build")}
+        if c.anchor_x!=0.5||c.anchor_y!=0.5{bail!("Custom anchors require the native-media build")}
         if c.rotation.default!=0.0||!c.rotation.keys.is_empty(){bail!("Rotation requires the native-media build")}
         if [&c.scale_x,&c.scale_y,&c.opacity].iter().any(|v|v.default!=1.0||!v.keys.is_empty()){bail!("Scale and opacity require the native-media build")}
         let a=&p.assets[&c.asset];

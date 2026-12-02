@@ -23,6 +23,10 @@ pub struct Asset {pub path:PathBuf,pub kind:MediaKind,pub duration:i64,#[serde(d
 pub struct Clip {
     pub id:String,pub asset:String,pub start:i64,pub source_in:i64,pub duration:i64,pub track:i32,
     #[serde(default="one")]pub gain:f64,
+    #[serde(default)]pub fade_in:i64,
+    #[serde(default)]pub fade_out:i64,
+    #[serde(default="half")]pub anchor_x:f64,
+    #[serde(default="half")]pub anchor_y:f64,
     #[serde(default="zero")]pub x:Curve,
     #[serde(default="zero")]pub y:Curve,
     #[serde(default="unit_curve")]pub scale_x:Curve,
@@ -31,10 +35,11 @@ pub struct Clip {
     #[serde(default="zero")]pub rotation:Curve,
 }
 fn one()->f64{1.0}
+fn half()->f64{0.5}
 fn zero()->Curve{Curve::constant(0.0)}
 fn unit_curve()->Curve{Curve::constant(1.0)}
 impl Clip {
-    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero()}}
+    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,fade_in:0,fade_out:0,anchor_x:0.5,anchor_y:0.5,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero()}}
     pub fn end(&self)->Option<i64>{self.start.checked_add(self.duration)}
 }
 #[derive(Debug,Clone,Serialize,Deserialize)]
@@ -89,6 +94,8 @@ pub enum Edit {
     RemoveClip {id:String},
     SetDuration {duration:i64},
     SetGain {id:String,gain:f64},
+    SetAudioFades {id:String,fade_in:i64,fade_out:i64},
+    SetAnchor {id:String,x:f64,y:f64},
     SetPosition {id:String,x:Curve,y:Curve},
     SetRotation {id:String,rotation:Curve},
     SetTransform {id:String,scale_x:Curve,scale_y:Curve,opacity:Curve},
@@ -108,7 +115,7 @@ impl Project {
         let mut ids=BTreeSet::new();
         for c in &self.clips {
             let a=self.assets.get(&c.asset).ok_or_else(||anyhow!("Unknown asset {}",c.asset))?;
-            if c.id.is_empty()||!ids.insert(&c.id)||c.start<0||c.source_in<0||c.duration<=0||c.end().filter(|e|*e<=self.duration).is_none()||c.source_in.checked_add(c.duration).filter(|e|a.kind==MediaKind::Image||*e<=a.duration).is_none()||!c.gain.is_finite()||c.gain<0.0||c.gain>64.0||!c.x.valid()||!c.y.valid()||!c.scale_x.valid()||!c.scale_y.valid()||!c.opacity.valid()||!c.rotation.valid(){bail!("Invalid clip {}",c.id)}
+            if c.id.is_empty()||!ids.insert(&c.id)||c.start<0||c.source_in<0||c.duration<=0||c.end().filter(|e|*e<=self.duration).is_none()||c.source_in.checked_add(c.duration).filter(|e|a.kind==MediaKind::Image||*e<=a.duration).is_none()||!c.gain.is_finite()||c.gain<0.0||c.gain>64.0||c.fade_in<0||c.fade_out<0||c.fade_in>c.duration||c.fade_out>c.duration||!(0.0..=1.0).contains(&c.anchor_x)||!(0.0..=1.0).contains(&c.anchor_y)||!c.x.valid()||!c.y.valid()||!c.scale_x.valid()||!c.scale_y.valid()||!c.opacity.valid()||!c.rotation.valid(){bail!("Invalid clip {}",c.id)}
         }
         for c in &self.captions {
             if c.font_id.as_ref().is_some_and(|id|id.len()!=64||!id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))) {bail!("Invalid caption font ID")}
@@ -130,10 +137,12 @@ impl Project {
                 },
                 Edit::AddClip{clip}=>p.clips.push(clip.clone()),
                 Edit::MoveClip{id,start,track}=>{let c=p.clip_mut(id)?;c.start=*start;c.track=*track;},
-                Edit::TrimClip{id,source_in,duration}=>{let c=p.clip_mut(id)?;c.source_in=*source_in;c.duration=*duration;},
+                Edit::TrimClip{id,source_in,duration}=>{let c=p.clip_mut(id)?;c.source_in=*source_in;c.duration=*duration;c.fade_in=c.fade_in.min(*duration);c.fade_out=c.fade_out.min(*duration);},
                 Edit::RemoveClip{id}=>{let n=p.clips.len();p.clips.retain(|c|&c.id!=id);if n==p.clips.len(){bail!("Unknown clip {id}")}},
                 Edit::SetDuration{duration}=>p.duration=*duration,
                 Edit::SetGain{id,gain}=>p.clip_mut(id)?.gain=*gain,
+                Edit::SetAudioFades{id,fade_in,fade_out}=>{let c=p.clip_mut(id)?;c.fade_in=*fade_in;c.fade_out=*fade_out;},
+                Edit::SetAnchor{id,x,y}=>{let c=p.clip_mut(id)?;c.anchor_x=*x;c.anchor_y=*y;},
                 Edit::SetPosition{id,x,y}=>{let c=p.clip_mut(id)?;c.x=x.clone();c.y=y.clone();},
                 Edit::SetRotation{id,rotation}=>p.clip_mut(id)?.rotation=rotation.clone(),
                 Edit::SetTransform{id,scale_x,scale_y,opacity}=>{let c=p.clip_mut(id)?;c.scale_x=scale_x.clone();c.scale_y=scale_y.clone();c.opacity=opacity.clone();},

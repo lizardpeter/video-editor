@@ -10,3 +10,5 @@ Browser WebM export now encodes the same mixed 48 kHz PCM as Opus when audio is 
 WebCodecs requests raw Opus packet output (`opus.format = "opus"`), which Chromium supports, rather than Ogg format. The OpusHead must be supplied by the encoder, and discontinuous packet timestamps fail explicitly. The export smoke fixture uses a 440 Hz tone rather than a DC signal because perceptual codecs may remove DC.
 
 Opus packet timing is validated relative to the first packet. A zero timestamp or a negative timestamp matching codec pre-skip is accepted; WebM stores normalized packet timecodes and the codec delay independently. Discontinuities and unexplained offsets report actual/expected timestamps rather than silently shifting audio.
+
+Clip fade-in/out are durations in timeline ticks, applied sample-by-sample to the existing linear clip gain in native and WASM mixers. Overlapping fades multiply; trimming a clip shorter clamps each fade to its new duration. For example `{"op":"set_audio_fades","id":"music","fade_in":24000,"fade_out":120000}` makes a 100 ms entrance and 500 ms exit. The legacy FFmpeg reference path rejects fades instead of approximating them.
