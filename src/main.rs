@@ -10,6 +10,9 @@ struct Args{#[command(subcommand)] command:Commands}
 enum Commands{
     AccelerationInfo{#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     FontList,
+    PresetList,
+    PresetValidate{file:PathBuf},
+    PresetApply{project:PathBuf,clip:String,preset:String,#[arg(long,default_value_t=0)]offset:i64,#[arg(long)]length:Option<i64>,#[arg(long)]replace:bool},
     FontDefault{id:String},
     FontShape{id:String,text:String},
     #[cfg(feature="native-media")]
@@ -34,6 +37,9 @@ fn main()->Result<()>{
     match Args::parse().command{
         Commands::AccelerationInfo{acceleration}=>println!("{}",serde_json::to_string_pretty(Compositor::new(acceleration)?.backend())?),
         Commands::FontDefault{id}=>video_editor::fonts::Library::portable()?.set_default(&id)?,
+        Commands::PresetList=>println!("{}",serde_json::to_string_pretty(&video_editor::presets::Catalog::portable()?)?),
+        Commands::PresetValidate{file}=>{let mut catalog=video_editor::presets::Catalog::portable()?;catalog.merge(serde_json::from_slice(&fs::read(file)?)?)?;println!("Valid preset pack");},
+        Commands::PresetApply{project,clip,preset,offset,length,replace}=>{let mut p=Project::load(&project)?;let catalog=video_editor::presets::Catalog::portable()?;let spec=catalog.animations.get(&preset).ok_or_else(||anyhow::anyhow!("Unknown preset"))?;let length=length.unwrap_or(i64::from(spec.duration_ms)*240);let ops=catalog.edits(&p,&clip,&preset,offset,length,replace)?;p.apply(&ops)?;p.save(&project)?;},
         Commands::FontList=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.list()?)?),
         Commands::FontShape{id,text}=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.shape(&id,&text)?)?),
         #[cfg(feature="native-media")]

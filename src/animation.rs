@@ -14,6 +14,10 @@ pub enum Easing {
     Steps { count:u32, #[serde(default)] jump_start:bool },
     CubicBezier { x1: f64, y1: f64, x2: f64, y2: f64 },
     Spring { damping: f64, frequency: f64 },
+    Smoothstep,
+    Smootherstep,
+    SineInOut,
+    SpringSettle { damping:f64, frequency:f64 },
 }
 impl Easing {
     pub fn valid(self) -> bool {
@@ -21,6 +25,7 @@ impl Easing {
             Self::CubicBezier { x1,y1,x2,y2 } => (0.0..=1.0).contains(&x1) && (0.0..=1.0).contains(&x2) && y1.is_finite() && y2.is_finite(),
             Self::Steps {count,..} => count>0 && count<=1000000,
             Self::Spring { damping,frequency } => damping.is_finite() && damping >= 0.0 && frequency.is_finite() && frequency > 0.0,
+            Self::SpringSettle {damping,frequency} => (0.0..=60.0).contains(&damping)&&(0.01..=60.0).contains(&frequency),
             _ => true,
         }
     }
@@ -47,6 +52,11 @@ impl Easing {
                 b((lo+hi)/2.0,y1,y2)
             }
             Self::Spring { damping,frequency } => 1.0-(-damping*t).exp()*(frequency*t).cos(),
+            Self::Smoothstep=>t*t*(3.0-2.0*t),
+            Self::Smootherstep=>t*t*t*(t*(t*6.0-15.0)+10.0),
+            Self::SineInOut=>0.5-0.5*(std::f64::consts::PI*t).cos(),
+            // Damped oscillation, with a smooth endpoint taper (no snap at t=1).
+            Self::SpringSettle{damping,frequency}=>1.0-(-damping*t).exp()*(frequency*t).cos()*(1.0-t*t*(3.0-2.0*t)),
         }
     }
 }

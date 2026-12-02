@@ -17,6 +17,11 @@ impl BrowserProject{
     pub fn empty(width:u32,height:u32,fps:u32,seconds:u32)->std::result::Result<BrowserProject,JsValue>{js((||{let project=Project::new(width,height,Rate{num:fps,den:1},i64::from(seconds)*crate::TICKS_PER_SECOND);project.validate()?;Ok(Self{project})})())}
     pub fn json(&self)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string_pretty(&self.project)?))())}
     pub fn apply(&mut self,json:&str)->std::result::Result<(),JsValue>{js((||{let edits:Vec<Edit>=serde_json::from_str(json)?;self.project.apply(&edits)})())}
+    pub fn preset_edits(&self,catalog:&str,clip:&str,id:&str,offset:f64,length:f64,replace:bool)->std::result::Result<String,JsValue>{js((||{
+        if !offset.is_finite()||!length.is_finite()||offset.fract()!=0.0||length.fract()!=0.0||offset.abs()>9007199254740991.0||length.abs()>9007199254740991.0{bail!("Invalid preset timing")}
+        let catalog:crate::presets::Catalog=serde_json::from_str(catalog)?;
+        Ok(serde_json::to_string(&catalog.edits(&self.project,clip,id,offset as i64,length as i64,replace)?)?)
+    })())}
     pub fn plan(&self,frame:u32)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&frame_plan::samples(&self.project,u64::from(frame))?)?))())}
     pub fn geometry(&self,frame:u32,clip:&str,width:u32,height:u32)->std::result::Result<String,JsValue>{js((||{let sample=frame_plan::samples(&self.project,u64::from(frame))?.into_iter().find(|s|s.clip==clip).context("Clip is not active")?;Ok(serde_json::to_string(&sample.geometry(self.project.width,self.project.height,width,height)?)?)})())}
     pub fn audio_plan(&self,start:u32,frames:u32)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::audio::plan(&self.project,u64::from(start),u64::from(frames))?)?))())}
@@ -74,3 +79,12 @@ pub fn composite_cpu(width:u32,height:u32,geometry:&str,rgba:&[u8])->std::result
         Ok(cpu(width,height,&layers)?.into_raw())
     })())
 }
+
+#[wasm_bindgen]
+pub fn preset_catalog()->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::presets::Catalog::bundled()?)?))())}
+#[wasm_bindgen]
+pub fn merge_presets(catalog:&str,pack:&str)->std::result::Result<String,JsValue>{js((||{let mut c:crate::presets::Catalog=serde_json::from_str(catalog)?;c.merge(serde_json::from_str(pack)?)?;Ok(serde_json::to_string(&c)?)})())}
+#[wasm_bindgen]
+pub fn sample_curve(curve:&str,tick:f64)->std::result::Result<f64,JsValue>{js((||{let c:crate::animation::Curve=serde_json::from_str(curve)?;if !c.valid()||!tick.is_finite()||tick.abs()>9007199254740991.0{bail!("Invalid curve or time")}Ok(c.sample(tick.round() as i64))})())}
+#[wasm_bindgen]
+pub fn sample_easing(easing:&str,count:u32)->std::result::Result<Vec<f64>,JsValue>{js((||{let e:crate::animation::Easing=serde_json::from_str(easing)?;if !e.valid()||!(2..=4096).contains(&count){bail!("Invalid easing or sample count")}Ok((0..count).map(|i|e.sample(i as f64/(count-1) as f64)).collect())})())}

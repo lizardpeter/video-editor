@@ -77,11 +77,13 @@ pub struct Project {
     #[serde(default)]pub clips:Vec<Clip>,
     #[serde(default)]pub captions:Vec<Caption>,
 }
-#[derive(Debug,Clone,Copy,Serialize,Deserialize)]
+#[derive(Debug,Clone,Copy,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(rename_all="snake_case")]
 pub enum Property { X,Y,ScaleX,ScaleY,Opacity,Rotation }
 impl Property{
-    fn curve(self,clip:&mut Clip)->&mut Curve{match self{Self::X=>&mut clip.x,Self::Y=>&mut clip.y,Self::ScaleX=>&mut clip.scale_x,Self::ScaleY=>&mut clip.scale_y,Self::Opacity=>&mut clip.opacity,Self::Rotation=>&mut clip.rotation}}
+    pub const ALL:[Self;6]=[Self::X,Self::Y,Self::ScaleX,Self::ScaleY,Self::Opacity,Self::Rotation];
+    pub fn get(self,clip:&Clip)->&Curve{match self{Self::X=>&clip.x,Self::Y=>&clip.y,Self::ScaleX=>&clip.scale_x,Self::ScaleY=>&clip.scale_y,Self::Opacity=>&clip.opacity,Self::Rotation=>&clip.rotation}}
+    pub fn curve(self,clip:&mut Clip)->&mut Curve{match self{Self::X=>&mut clip.x,Self::Y=>&mut clip.y,Self::ScaleX=>&mut clip.scale_x,Self::ScaleY=>&mut clip.scale_y,Self::Opacity=>&mut clip.opacity,Self::Rotation=>&mut clip.rotation}}
 }
 #[derive(Debug,Clone,Serialize,Deserialize)]
 #[serde(tag="op",rename_all="snake_case")]
@@ -99,6 +101,7 @@ pub enum Edit {
     SetPosition {id:String,x:Curve,y:Curve},
     SetRotation {id:String,rotation:Curve},
     SetTransform {id:String,scale_x:Curve,scale_y:Curve,opacity:Curve},
+    SetCurve {id:String,property:Property,curve:Curve},
     SetKeyframe {id:String,property:Property,key:Keyframe},
     RemoveKeyframe {id:String,property:Property,tick:i64},
     AddCaption {caption:Caption},
@@ -146,6 +149,7 @@ impl Project {
                 Edit::SetPosition{id,x,y}=>{let c=p.clip_mut(id)?;c.x=x.clone();c.y=y.clone();},
                 Edit::SetRotation{id,rotation}=>p.clip_mut(id)?.rotation=rotation.clone(),
                 Edit::SetTransform{id,scale_x,scale_y,opacity}=>{let c=p.clip_mut(id)?;c.scale_x=scale_x.clone();c.scale_y=scale_y.clone();c.opacity=opacity.clone();},
+                Edit::SetCurve{id,property,curve}=>*property.curve(p.clip_mut(id)?)=curve.clone(),
                 Edit::SetKeyframe{id,property,key}=>property.curve(p.clip_mut(id)?).set_key(key.clone()),
                 Edit::RemoveKeyframe{id,property,tick}=>{if !property.curve(p.clip_mut(id)?).remove_key(*tick){bail!("No keyframe at tick {tick}")}},
                 Edit::AddCaption{caption}=>p.captions.push(caption.clone()),

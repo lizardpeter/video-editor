@@ -1,0 +1,1297 @@
+{
+  "version": 1,
+  "easings": {
+    "linear": {
+      "name": "Linear",
+      "easing": {
+        "type": "linear"
+      }
+    },
+    "smooth": {
+      "name": "Smoothstep",
+      "easing": {
+        "type": "smoothstep"
+      }
+    },
+    "silk": {
+      "name": "Smootherstep",
+      "easing": {
+        "type": "smootherstep"
+      }
+    },
+    "sine": {
+      "name": "Sine in-out",
+      "easing": {
+        "type": "sine_in_out"
+      }
+    },
+    "css-ease": {
+      "name": "CSS ease",
+      "easing": {
+        "type": "ease"
+      }
+    },
+    "gentle-in": {
+      "name": "Gentle acceleration",
+      "easing": {
+        "type": "ease_in"
+      }
+    },
+    "gentle-out": {
+      "name": "Gentle deceleration",
+      "easing": {
+        "type": "ease_out"
+      }
+    },
+    "css-in-out": {
+      "name": "CSS ease in-out",
+      "easing": {
+        "type": "ease_in_out"
+      }
+    },
+    "cinematic": {
+      "name": "Cinematic ease",
+      "easing": {
+        "type": "cubic_bezier",
+        "x1": 0.65,
+        "y1": 0,
+        "x2": 0.35,
+        "y2": 1
+      }
+    },
+    "expo-out": {
+      "name": "Exponential-style out",
+      "easing": {
+        "type": "cubic_bezier",
+        "x1": 0.16,
+        "y1": 1,
+        "x2": 0.3,
+        "y2": 1
+      }
+    },
+    "quart-out": {
+      "name": "Quartic-style out",
+      "easing": {
+        "type": "cubic_bezier",
+        "x1": 0.25,
+        "y1": 1,
+        "x2": 0.5,
+        "y2": 1
+      }
+    },
+    "quick-in": {
+      "name": "Fast acceleration",
+      "easing": {
+        "type": "cubic_bezier",
+        "x1": 0.7,
+        "y1": 0,
+        "x2": 0.84,
+        "y2": 0
+      }
+    },
+    "snap": {
+      "name": "Smooth snap",
+      "easing": {
+        "type": "cubic_bezier",
+        "x1": 0.2,
+        "y1": 0.85,
+        "x2": 0.25,
+        "y2": 1
+      }
+    },
+    "back-out": {
+      "name": "Overshoot settle",
+      "easing": {
+        "type": "cubic_bezier",
+        "x1": 0.34,
+        "y1": 1.56,
+        "x2": 0.64,
+        "y2": 1
+      }
+    },
+    "back-in": {
+      "name": "Anticipation",
+      "easing": {
+        "type": "cubic_bezier",
+        "x1": 0.36,
+        "y1": 0,
+        "x2": 0.66,
+        "y2": -0.56
+      }
+    },
+    "spring-soft": {
+      "name": "Soft spring",
+      "easing": {
+        "type": "spring_settle",
+        "damping": 7,
+        "frequency": 10
+      }
+    },
+    "spring-bouncy": {
+      "name": "Bouncy spring",
+      "easing": {
+        "type": "spring_settle",
+        "damping": 4,
+        "frequency": 17
+      }
+    },
+    "spring-tight": {
+      "name": "Tight spring",
+      "easing": {
+        "type": "spring_settle",
+        "damping": 11,
+        "frequency": 14
+      }
+    },
+    "hold": {
+      "name": "Hold",
+      "easing": {
+        "type": "hold"
+      }
+    },
+    "steps4": {
+      "name": "Four steps",
+      "easing": {
+        "type": "steps",
+        "count": 4
+      }
+    },
+    "steps8": {
+      "name": "Eight steps",
+      "easing": {
+        "type": "steps",
+        "count": 8
+      }
+    }
+  },
+  "animations": {
+    "fade-in": {
+      "name": "Fade in",
+      "category": "Entrance",
+      "duration_ms": 350,
+      "tracks": [
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "gentle-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "gentle-out"
+            }
+          ]
+        }
+      ]
+    },
+    "fade-out": {
+      "name": "Fade out",
+      "category": "Exit",
+      "duration_ms": 350,
+      "tracks": [
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "gentle-in"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "gentle-in"
+            }
+          ]
+        }
+      ]
+    },
+    "slide-left": {
+      "name": "Slide in from left",
+      "category": "Entrance",
+      "duration_ms": 500,
+      "tracks": [
+        {
+          "property": "x",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": -0.22,
+              "easing": "expo-out"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "expo-out"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "gentle-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "gentle-out"
+            }
+          ]
+        }
+      ]
+    },
+    "exit-left": {
+      "name": "Slide out left",
+      "category": "Exit",
+      "duration_ms": 400,
+      "tracks": [
+        {
+          "property": "x",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "quick-in"
+            },
+            {
+              "at": 1,
+              "value": -0.22,
+              "easing": "quick-in"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "gentle-in"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "gentle-in"
+            }
+          ]
+        }
+      ]
+    },
+    "slide-right": {
+      "name": "Slide in from right",
+      "category": "Entrance",
+      "duration_ms": 500,
+      "tracks": [
+        {
+          "property": "x",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.22,
+              "easing": "expo-out"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "expo-out"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "gentle-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "gentle-out"
+            }
+          ]
+        }
+      ]
+    },
+    "exit-right": {
+      "name": "Slide out right",
+      "category": "Exit",
+      "duration_ms": 400,
+      "tracks": [
+        {
+          "property": "x",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "quick-in"
+            },
+            {
+              "at": 1,
+              "value": 0.22,
+              "easing": "quick-in"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "gentle-in"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "gentle-in"
+            }
+          ]
+        }
+      ]
+    },
+    "slide-up": {
+      "name": "Slide in from up",
+      "category": "Entrance",
+      "duration_ms": 500,
+      "tracks": [
+        {
+          "property": "y",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": -0.22,
+              "easing": "expo-out"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "expo-out"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "gentle-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "gentle-out"
+            }
+          ]
+        }
+      ]
+    },
+    "exit-up": {
+      "name": "Slide out up",
+      "category": "Exit",
+      "duration_ms": 400,
+      "tracks": [
+        {
+          "property": "y",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "quick-in"
+            },
+            {
+              "at": 1,
+              "value": -0.22,
+              "easing": "quick-in"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "gentle-in"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "gentle-in"
+            }
+          ]
+        }
+      ]
+    },
+    "slide-down": {
+      "name": "Slide in from down",
+      "category": "Entrance",
+      "duration_ms": 500,
+      "tracks": [
+        {
+          "property": "y",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.22,
+              "easing": "expo-out"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "expo-out"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "gentle-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "gentle-out"
+            }
+          ]
+        }
+      ]
+    },
+    "exit-down": {
+      "name": "Slide out down",
+      "category": "Exit",
+      "duration_ms": 400,
+      "tracks": [
+        {
+          "property": "y",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "quick-in"
+            },
+            {
+              "at": 1,
+              "value": 0.22,
+              "easing": "quick-in"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "gentle-in"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "gentle-in"
+            }
+          ]
+        }
+      ]
+    },
+    "zoom-in": {
+      "name": "Smooth zoom in",
+      "category": "Entrance",
+      "duration_ms": 600,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.75,
+              "easing": "cinematic"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "cinematic"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.75,
+              "easing": "cinematic"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "cinematic"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "gentle-out"
+            },
+            {
+              "at": 0.35,
+              "value": 1,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "pop-in": {
+      "name": "Pop in",
+      "category": "Entrance",
+      "duration_ms": 600,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.65,
+              "easing": "back-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "back-out"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.65,
+              "easing": "back-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "back-out"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "gentle-out"
+            },
+            {
+              "at": 0.35,
+              "value": 1,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "spring-in": {
+      "name": "Spring in",
+      "category": "Entrance",
+      "duration_ms": 600,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.45,
+              "easing": "spring-soft"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "spring-soft"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.45,
+              "easing": "spring-soft"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "spring-soft"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "gentle-out"
+            },
+            {
+              "at": 0.35,
+              "value": 1,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "bounce-in": {
+      "name": "Bounce in",
+      "category": "Entrance",
+      "duration_ms": 600,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.55,
+              "easing": "spring-bouncy"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "spring-bouncy"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.55,
+              "easing": "spring-bouncy"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "spring-bouncy"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "gentle-out"
+            },
+            {
+              "at": 0.35,
+              "value": 1,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "zoom-from-large": {
+      "name": "Zoom from large",
+      "category": "Entrance",
+      "duration_ms": 600,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1.25,
+              "easing": "expo-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "expo-out"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1.25,
+              "easing": "expo-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "expo-out"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "gentle-out"
+            },
+            {
+              "at": 0.35,
+              "value": 1,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "zoom-out": {
+      "name": "Zoom out",
+      "category": "Exit",
+      "duration_ms": 400,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "quick-in"
+            },
+            {
+              "at": 1,
+              "value": 0.7,
+              "easing": "quick-in"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "quick-in"
+            },
+            {
+              "at": 1,
+              "value": 0.7,
+              "easing": "quick-in"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "gentle-in"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "gentle-in"
+            }
+          ]
+        }
+      ]
+    },
+    "cinematic-push": {
+      "name": "Cinematic push",
+      "category": "Camera",
+      "duration_ms": 3000,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1.15,
+              "easing": "silk"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1.15,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "cinematic-pull": {
+      "name": "Cinematic pull",
+      "category": "Camera",
+      "duration_ms": 3000,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1.15,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "silk"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1.15,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "pulse": {
+      "name": "Pulse",
+      "category": "Emphasis",
+      "duration_ms": 450,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "smooth"
+            },
+            {
+              "at": 0.45,
+              "value": 1.12,
+              "easing": "smooth"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "smooth"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "smooth"
+            },
+            {
+              "at": 0.45,
+              "value": 1.12,
+              "easing": "smooth"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "smooth"
+            }
+          ]
+        }
+      ]
+    },
+    "wiggle": {
+      "name": "Smooth wiggle",
+      "category": "Emphasis",
+      "duration_ms": 650,
+      "tracks": [
+        {
+          "property": "rotation",
+          "mode": "add",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "sine"
+            },
+            {
+              "at": 0.18,
+              "value": -8,
+              "easing": "sine"
+            },
+            {
+              "at": 0.38,
+              "value": 6,
+              "easing": "sine"
+            },
+            {
+              "at": 0.58,
+              "value": -4,
+              "easing": "sine"
+            },
+            {
+              "at": 0.8,
+              "value": 2,
+              "easing": "sine"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "sine"
+            }
+          ]
+        }
+      ]
+    },
+    "shake": {
+      "name": "Horizontal shake",
+      "category": "Emphasis",
+      "duration_ms": 450,
+      "tracks": [
+        {
+          "property": "x",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "sine"
+            },
+            {
+              "at": 0.16,
+              "value": -0.025,
+              "easing": "sine"
+            },
+            {
+              "at": 0.33,
+              "value": 0.025,
+              "easing": "sine"
+            },
+            {
+              "at": 0.5,
+              "value": -0.018,
+              "easing": "sine"
+            },
+            {
+              "at": 0.66,
+              "value": 0.012,
+              "easing": "sine"
+            },
+            {
+              "at": 0.83,
+              "value": -0.006,
+              "easing": "sine"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "sine"
+            }
+          ]
+        }
+      ]
+    },
+    "float": {
+      "name": "Gentle float",
+      "category": "Emphasis",
+      "duration_ms": 1500,
+      "tracks": [
+        {
+          "property": "y",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "silk"
+            },
+            {
+              "at": 0.5,
+              "value": -0.035,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "spin-in": {
+      "name": "Spin in",
+      "category": "Entrance",
+      "duration_ms": 750,
+      "tracks": [
+        {
+          "property": "rotation",
+          "mode": "add",
+          "keys": [
+            {
+              "at": 0,
+              "value": -90,
+              "easing": "expo-out"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "expo-out"
+            }
+          ]
+        },
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.6,
+              "easing": "back-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "back-out"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.6,
+              "easing": "back-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "back-out"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "gentle-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "gentle-out"
+            }
+          ]
+        }
+      ]
+    },
+    "flip-style": {
+      "name": "Flatten and reveal",
+      "category": "Entrance",
+      "duration_ms": 600,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "spring-tight"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "spring-tight"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "gentle-out"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "gentle-out"
+            }
+          ]
+        }
+      ]
+    },
+    "anticipate": {
+      "name": "Anticipation zoom",
+      "category": "Emphasis",
+      "duration_ms": 700,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "smooth"
+            },
+            {
+              "at": 0.25,
+              "value": 0.9,
+              "easing": "back-out"
+            },
+            {
+              "at": 0.6,
+              "value": 1.18,
+              "easing": "smooth"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "smooth"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "smooth"
+            },
+            {
+              "at": 0.25,
+              "value": 0.9,
+              "easing": "back-out"
+            },
+            {
+              "at": 0.6,
+              "value": 1.18,
+              "easing": "smooth"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "smooth"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

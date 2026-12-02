@@ -1,0 +1,22 @@
+use video_editor::{Project,Rate,Clip,Asset,MediaKind,Edit,Property,presets::Catalog,animation::Easing};
+fn project(w:u32,h:u32)->Project{
+ let mut p=Project::new(w,h,Rate{num:30,den:1},240000);
+ p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"a.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)}]).unwrap();p
+}
+#[test]fn bundled_presets_are_valid_and_resolve_without_runtime_dependency(){
+ let c=Catalog::bundled().unwrap();assert!(c.easings.len()>=20);assert!(c.animations.len()>=20);
+ for id in c.animations.keys(){let mut p=project(1920,1080);let edits=c.edits(&p,"c",id,0,120000,false).unwrap();p.apply(&edits).unwrap();for prop in Property::ALL{for tick in (0..=120000).step_by(1000){assert!(prop.get(&p.clips[0]).sample(tick).is_finite());}}}
+ let mut p=project(1920,1080);p.apply(&c.edits(&p,"c","slide-left",0,120000,false).unwrap()).unwrap();assert!((p.clips[0].x.sample(0)+422.4).abs()<1e-9);assert_eq!(p.clips[0].x.sample(120000),0.0);
+ assert!(c.edits(&p,"c","slide-left",0,120000,false).is_err());
+ let saved=serde_json::to_string(&p).unwrap();let restored:Project=serde_json::from_str(&saved).unwrap();assert_eq!(p.clips[0].x,restored.clips[0].x);
+ let mut small=project(960,540);small.apply(&c.edits(&small,"c","slide-left",0,120000,false).unwrap()).unwrap();assert!((small.clips[0].x.sample(0)*2.0-p.clips[0].x.sample(0)).abs()<1e-9);
+}
+#[test]fn custom_pack_and_conflict_are_transactional(){
+ let mut c=Catalog::bundled().unwrap();
+ let pack=r#"{"version":1,"easings":{"mine":{"name":"My curve","easing":{"type":"cubic_bezier","x1":0.12,"y1":0,"x2":0.3,"y2":1}}},"animations":{"mine":{"name":"My animation","category":"Custom","duration_ms":300,"tracks":[{"property":"opacity","keys":[{"at":0,"value":0,"easing":"mine"},{"at":1,"value":1}]}]}}}"#;
+ c.merge(serde_json::from_str(pack).unwrap()).unwrap();let before=serde_json::to_string(&c).unwrap();assert!(c.merge(serde_json::from_str(&pack.replace("My curve","Different")).unwrap()).is_err());assert_eq!(before,serde_json::to_string(&c).unwrap());
+ let mut p=project(1280,720);let edits=c.edits(&p,"c","mine",1000,30000,false).unwrap();p.apply(&edits).unwrap();assert_eq!(p.clips[0].opacity.sample(1000),0.0);assert_eq!(p.clips[0].opacity.sample(31000),1.0);
+}
+#[test]fn smooth_easing_has_exact_endpoints(){
+ for e in [Easing::Smoothstep,Easing::Smootherstep,Easing::SineInOut,Easing::SpringSettle{damping:4.0,frequency:17.0}]{assert_eq!(e.sample(0.0),0.0);assert_eq!(e.sample(1.0),1.0);assert!((e.sample(0.999999)-1.0).abs()<0.00001);}
+}

@@ -20,8 +20,28 @@ fn bundle_fonts(){
     code.push_str("];\n");
     fs::write(PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("bundled_fonts.rs"),code).unwrap();
 }
+fn bundle_presets(){
+    fn collect(dir:&Path,files:&mut Vec<PathBuf>){
+        println!("cargo:rerun-if-changed={}",dir.display());
+        for entry in fs::read_dir(dir).expect("Read presets directory"){
+            let entry=entry.expect("Read preset entry");let p=entry.path();let t=entry.file_type().unwrap();
+            if t.is_dir(){collect(&p,files);}else if t.is_file()&&p.extension().and_then(|e|e.to_str())==Some("json"){files.push(p);}
+        }
+    }
+    let root=PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("presets");
+    let mut files=vec![];collect(&root,&mut files);files.sort();
+    let mut code=String::from("pub static BUNDLED_PRESETS: &[(&str, &[u8])] = &[\n");
+    for path in files{
+        let name=path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\',"/");
+        println!("cargo:rerun-if-changed={}",path.display());
+        writeln!(&mut code,"({name:?}, include_bytes!({:?})),",path.to_str().expect("UTF-8 preset path")).unwrap();
+    }
+    code.push_str("];\n");
+    fs::write(PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("bundled_presets.rs"),code).unwrap();
+}
 fn main() {
     bundle_fonts();
+    bundle_presets();
     println!("cargo:rerun-if-changed=native/media.c");
     if std::env::var_os("CARGO_FEATURE_NATIVE_MEDIA").is_none() { return; }
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref()==Ok("wasm32"){return;}
