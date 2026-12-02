@@ -33,6 +33,12 @@ jobs:
       - run: wasm-pack build --target web --out-dir web/pkg --no-default-features --features web
       - run: cd web && npm install && npx playwright install --with-deps chromium
       - run: |
+          curl --fail --location --retry 3 https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.015/NotoSans-v2.015.zip -o /tmp/editor-fonts.zip
+          unzip -q /tmp/editor-fonts.zip -d /tmp/editor-fonts
+          font="$(find /tmp/editor-fonts -type f -name NotoSans-Regular.ttf -print -quit)"
+          test -n "$font"
+          echo "VE_TEST_FONT=$font" >> "$GITHUB_ENV"
+      - run: |
           python3 -m http.server 8080 > /tmp/video-editor-http.log 2>&1 &
           server=$!
           trap 'kill "$server" || true' EXIT
@@ -46,6 +52,7 @@ jobs:
           path: |
             web/web-smoke.png
             web/web-export.webm
+            web/web-project-export.webm
       - uses: actions/upload-artifact@v4
         with:
           name: browser-editor

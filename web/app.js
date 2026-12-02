@@ -9,7 +9,7 @@ const canvas=$("view"),ctx=canvas.getContext("2d",{alpha:false}),scratch=documen
 const status=s=>$("status").textContent=s;
 function model(){return JSON.parse(engine.json());}
 function maxFrame(p=model()){return Math.max(0,Math.ceil(p.duration*p.fps.num/(T*p.fps.den))-1);}
-function edit(ops){engine.apply(JSON.stringify(ops));projectGeneration++;refresh();request();saveDraft();}
+function edit(ops){ops=ops.map(op=>op.op==="add_caption"&&!op.caption.font_id&&defaultFont?{...op,caption:{...op.caption,font_id:defaultFont}}:op);engine.apply(JSON.stringify(ops));projectGeneration++;refresh();request();saveDraft();}
 function saveDraft(){if(!library)return;const json=engine.json();saveChain=saveChain.catch(()=>{}).then(()=>library.set("draft",json)).catch(e=>status("Draft not saved: "+e));}
 function drawFonts(){
   $("fonts").replaceChildren();
@@ -50,7 +50,14 @@ function refresh(){
   $("assets").replaceChildren();
   for(const [key,a] of Object.entries(p.assets)){
     const d=document.createElement("div");d.className="asset";d.textContent=a.path+" · "+(media.has(key)?"linked":"not linked");
-    const relink=document.createElement("input");relink.type="file";relink.hidden=true;relink.accept="video/*,image/*,audio/*";relink.onchange=async()=>{try{if(relink.files[0])await bind(key,relink.files[0],a.kind);refresh();request();}catch(e){status(String(e));}};
+    const relink=document.createElement("input");relink.type="file";relink.hidden=true;relink.accept="video/*,image/*,audio/*";relink.onchange=async()=>{try{if(relink.files[0]){
+      const file=relink.files[0];
+      await bind(key,file,a.kind,el=>{
+        const duration=a.kind==="image"?a.duration:Math.floor(el.duration*T);
+        engine.apply(JSON.stringify([{op:"relink_asset",id:key,asset:{...a,path:file.name,duration}}]));
+        projectGeneration++;saveDraft();
+      });
+    }refresh();request();}catch(e){status(String(e));}};
     d.append(document.createElement("br"),button("Relink",()=>relink.click()),relink,button("Insert",()=>{const start=Math.floor(frame*T*p.fps.den/p.fps.num),duration=Math.min(a.duration,p.duration-start);edit([{op:"add_clip",clip:{id:id("clip"),asset:key,start,source_in:0,duration,track:Math.max(-1,...p.clips.map(c=>c.track))+1}}]);}));
     $("assets").append(d);
   }
@@ -73,12 +80,13 @@ function refresh(){
   $("inspect").append(button("Remove clip",()=>{selected=null;edit([{op:"remove_clip",id:c.id}]);}));
 }
 function event(el,name){return new Promise((resolve,reject)=>{const done=()=>{cleanup();resolve();},fail=()=>{cleanup();reject(Error("Media load or seek failed"));};const cleanup=()=>{el.removeEventListener(name,done);el.removeEventListener("error",fail);clearTimeout(timer);};const timer=setTimeout(fail,15000);el.addEventListener(name,done,{once:true});el.addEventListener("error",fail,{once:true});});}
-async function bind(key,file,kind){
+async function bind(key,file,kind,validate=()=>{}){
   const url=URL.createObjectURL(file);
   try{
     let element;
     if(kind==="image"){element=new Image();element.src=url;await element.decode();}
     else{element=document.createElement(kind==="audio"?"audio":"video");element.preload="auto";element.muted=true;element.playsInline=true;const ready=event(element,"loadedmetadata");element.src=url;await ready;if(!Number.isFinite(element.duration)||element.duration<=0)throw Error("Invalid media duration");}
+    validate(element);
     if(media.has(key))URL.revokeObjectURL(media.get(key).url);media.set(key,{element,url,kind,file});return element;
   }catch(e){URL.revokeObjectURL(url);throw e;}
 }
@@ -133,7 +141,7 @@ async function startExport(){
       progress:({frame,frames,codec,preference})=>status("Exporting "+frame+"/"+frames+" · "+codec+" · "+preference)});
     download(result.blob,"output.webm");status("Silent WebM export complete · "+result.frames+" frames");
   }catch(e){status(controller.signal.aborted?"Export cancelled":String(e));}
-  finally{exporting=null;$("cancel").hidden=true;$("workspace").inert=false;$("toolbar").inert=false;$("export").disabled=false;}
+  finally{exporting=null;$("cancel").hidden=true;$("workspace").inert=false;$("toolbar").inert=false;$("export").disabled=false;pending=false;}
 }
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 async function boot(){
@@ -149,7 +157,7 @@ async function boot(){
   $("export").onclick=startExport;
   $("cancel").onclick=()=>exporting?.abort();
   $("apply").onclick=()=>{try{edit(JSON.parse($("edits").value));status("Transaction applied");}catch(e){status(String(e));}};
-  window.editorTest={getProject:()=>model(),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()]};
+  window.editorTest={getProject:()=>model(),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()],defaultFont:()=>defaultFont};
   document.body.dataset.ready="true";
 }
 boot().catch(e=>status("Engine initialization failed: "+e));

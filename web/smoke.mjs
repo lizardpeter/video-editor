@@ -1,5 +1,6 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
 const browser=await chromium.launch({headless:true,args:["--disable-gpu"]});
 try{
  const page=await browser.newPage();page.on("pageerror",e=>console.error(e));
@@ -7,6 +8,12 @@ try{
  await page.waitForSelector('body[data-ready="true"]',{timeout:60000});
  await page.selectOption("#mode","cpu");
  await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
+ const fontPath=process.env.VE_TEST_FONT;
+ assert.ok(fontPath,"Pinned test font path required");
+ await page.locator("#font").setInputFiles(fontPath);
+ await page.waitForFunction(()=>window.editorTest.fontIds().length===1);
+ const fontId=await page.evaluate(()=>window.editorTest.defaultFont());
+ assert.equal(fontId.length,64);
  const result=await page.evaluate(async()=>{
    const e=window.editorTest;
    const layer={src_width:1,src_height:1,x:0,y:0,width:2,height:2,opacity:128,rgba:new Uint8Array([200,0,0,128])};
@@ -22,11 +29,29 @@ try{
  await page.locator("#import").setInputFiles({name:"red.png",mimeType:"image/png",buffer:Buffer.from(generated,"base64")});
  await page.getByRole("button",{name:"Insert",exact:true}).click();
  await page.waitForFunction(()=>{const c=document.getElementById("view");return c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data[0]===255;});
+ await page.evaluate(()=>window.editorTest.apply([{op:"add_caption",caption:{id:"test-caption",words:[{text:"Hello",start:0,end:240000}]}}]));
+ await page.waitForFunction(()=>window.editorTest.getProject().captions[0]?.font_id);
+ assert.equal(await page.evaluate(()=>window.editorTest.getProject().captions[0].font_id),fontId);
  await page.screenshot({path:"web-smoke.png"});
  await page.evaluate(()=>window.editorTest.flushDraft());
  await page.reload();await page.waitForSelector('body[data-ready="true"]');
  assert.equal(await page.evaluate(()=>window.editorTest.getProject().duration),480000);
  assert.equal(await page.evaluate(()=>Object.keys(window.editorTest.getProject().assets).length),1);
  await page.getByText("red.png · not linked").waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.editorTest.fontIds()),[fontId]);
+ assert.equal(await page.evaluate(()=>window.editorTest.defaultFont()),fontId);
+ // Open a tiny real project for an end-to-end UI video export.
+ const project=await page.evaluate(()=>window.editorTest.getProject());
+ project.width=160;project.height=90;project.duration=240000;project.clips[0].duration=240000;
+ await page.locator("#open").setInputFiles({name:"small.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(project))});
+ await page.waitForFunction(()=>window.editorTest.getProject().width===160);
+ await page.locator(".asset input[type=file]").first().setInputFiles({name:"red.png",mimeType:"image/png",buffer:Buffer.from(generated,"base64")});
+ await page.getByText("red.png · linked",{exact:false}).waitFor();
+ await page.selectOption("#mode","cpu");
+ await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
+ const download=page.waitForEvent("download",{timeout:90000});
+ await page.getByRole("button",{name:"Export silent WebM"}).click();
+ const file=await download;await file.saveAs("web-project-export.webm");
+ assert.ok((await fs.stat("web-project-export.webm")).size>100);
  console.log("WASM project transaction, CPU pixels and local media preview passed");
 }finally{await browser.close();}
