@@ -192,7 +192,7 @@ mod gpu{
     use super::*;
     #[test]fn alpha_and_clipping(){
         let src=RgbaImage::from_pixel(1,1,Rgba([255,0,0,128]));
-        let layers=[Layer{image:&src,x:-1,y:1,width:2,height:1,opacity:255}];
+        let layers=[Layer{image:&src,x:-1,y:1,width:2,height:1,opacity:255,cos_q:ROT_Q,sin_q:0}];
         let a=cpu(3,3,&layers).unwrap();
         assert_eq!(a.get_pixel(0,1).0,[128,0,0,255]);assert_eq!(a.get_pixel(1,1).0,[0,0,0,255]);
         let mut comp=Compositor::new(Acceleration::Cpu).unwrap();assert_eq!(comp.compose(3,3,&layers).unwrap(),a);assert_eq!(comp.backend().name,"cpu");
