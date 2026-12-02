@@ -1,0 +1,97 @@
+import init,{BrowserProject,composite_cpu,compositor_shader,font_info} from "./pkg/video_editor.js";
+import {BrowserCompositor} from "./compositor.js";
+const $=id=>document.getElementById(id), T=240000, media=new Map(),fonts=new Map();
+let engine,comp,frame=0,selected=null,playing=false,epoch=0,busy=false,pending=false,modeChanging=false,projectGeneration=0;
+const canvas=$("view"),ctx=canvas.getContext("2d",{alpha:false}),scratch=document.createElement("canvas"),sc=scratch.getContext("2d",{willReadFrequently:true});
+const status=s=>$("status").textContent=s;
+function model(){return JSON.parse(engine.json());}
+function maxFrame(p=model()){return Math.max(0,Math.ceil(p.duration*p.fps.num/(T*p.fps.den))-1);}
+function edit(ops){engine.apply(JSON.stringify(ops));projectGeneration++;refresh();request();}
+function button(text,click){const b=document.createElement("button");b.textContent=text;b.onclick=()=>Promise.resolve().then(click).catch(e=>status(String(e)));return b;}
+function id(prefix){return prefix+"-"+crypto.randomUUID();}
+function updateBackend(){$("backend").textContent=comp.backend+(comp.reason?" · fallback":"");}
+function refresh(){
+  const p=model();frame=Math.min(frame,maxFrame(p));$("scrub").max=maxFrame(p);$("scrub").value=frame;
+  $("time").textContent=(frame*p.fps.den/p.fps.num).toFixed(2)+" s";
+  $("assets").replaceChildren();
+  for(const [key,a] of Object.entries(p.assets)){
+    const d=document.createElement("div");d.className="asset";d.textContent=a.path+" · "+(media.has(key)?"linked":"not linked");
+    const relink=document.createElement("input");relink.type="file";relink.hidden=true;relink.accept="video/*,image/*,audio/*";relink.onchange=async()=>{try{if(relink.files[0])await bind(key,relink.files[0],a.kind);refresh();request();}catch(e){status(String(e));}};
+    d.append(document.createElement("br"),button("Relink",()=>relink.click()),relink,button("Insert",()=>{const start=Math.floor(frame*T*p.fps.den/p.fps.num),duration=Math.min(a.duration,p.duration-start);edit([{op:"add_clip",clip:{id:id("clip"),asset:key,start,source_in:0,duration,track:Math.max(-1,...p.clips.map(c=>c.track))+1}}]);}));
+    $("assets").append(d);
+  }
+  $("timeline").replaceChildren();
+  for(const track of [...new Set(p.clips.map(c=>c.track))].sort((a,b)=>a-b)){
+    const row=document.createElement("div");row.className="track";
+    for(const c of p.clips.filter(c=>c.track===track)){const el=button(c.id,()=>{selected=c.id;refresh();});el.className="clip"+(selected===c.id?" selected":"");el.style.left=100*c.start/p.duration+"%";el.style.width=100*c.duration/p.duration+"%";row.append(el);}
+    $("timeline").append(row);
+  }
+  const c=p.clips.find(c=>c.id===selected);$("inspect").replaceChildren();
+  if(!c){$("inspect").textContent="Select a clip";return;}
+  const field=(name,value,apply)=>{const l=document.createElement("label");l.className="field";l.textContent=name;const input=document.createElement("input");input.type="number";input.step="0.01";input.value=value;input.onchange=()=>{try{apply(Number(input.value));}catch(e){status(String(e));}};l.append(input);$("inspect").append(l);};
+  field("Start (s)",c.start/T,v=>edit([{op:"move_clip",id:c.id,start:Math.round(v*T),track:c.track}]));
+  field("Length (s)",c.duration/T,v=>edit([{op:"trim_clip",id:c.id,source_in:c.source_in,duration:Math.round(v*T)}]));
+  field("Source in (s)",c.source_in/T,v=>edit([{op:"trim_clip",id:c.id,source_in:Math.round(v*T),duration:c.duration}]));
+  for(const property of ["x","y","scale_x","scale_y","opacity"]){
+    const local=Math.max(0,Math.floor(frame*T*p.fps.den/p.fps.num)-c.start);
+    field(property,c[property].keys.length?c[property].keys.at(-1).value:c[property].default,v=>edit([{op:"set_keyframe",id:c.id,property,key:{tick:local,value:v,easing:{type:"ease"}}}]));
+  }
+  $("inspect").append(button("Remove clip",()=>{selected=null;edit([{op:"remove_clip",id:c.id}]);}));
+}
+function event(el,name){return new Promise((resolve,reject)=>{const done=()=>{cleanup();resolve();},fail=()=>{cleanup();reject(Error("Media load or seek failed"));};const cleanup=()=>{el.removeEventListener(name,done);el.removeEventListener("error",fail);clearTimeout(timer);};const timer=setTimeout(fail,15000);el.addEventListener(name,done,{once:true});el.addEventListener("error",fail,{once:true});});}
+async function bind(key,file,kind){
+  const url=URL.createObjectURL(file);
+  try{
+    let element;
+    if(kind==="image"){element=new Image();element.src=url;await element.decode();}
+    else{element=document.createElement(kind==="audio"?"audio":"video");element.preload="auto";element.muted=true;element.playsInline=true;const ready=event(element,"loadedmetadata");element.src=url;await ready;if(!Number.isFinite(element.duration)||element.duration<=0)throw Error("Invalid media duration");}
+    if(media.has(key))URL.revokeObjectURL(media.get(key).url);media.set(key,{element,url,kind,file});return element;
+  }catch(e){URL.revokeObjectURL(url);throw e;}
+}
+async function read(source,tick){
+  const el=source.element;
+  if(source.kind==="video"){const t=Math.max(0,Math.min(tick/T,el.duration-0.000001));if(Math.abs(el.currentTime-t)>0.000001||el.readyState<2){if(el.readyState<2&&Math.abs(el.currentTime-t)<=0.000001){await event(el,"loadeddata");}else{const done=event(el,"seeked");el.currentTime=t;await done;}}}
+  const w=source.kind==="image"?el.naturalWidth:el.videoWidth,h=source.kind==="image"?el.naturalHeight:el.videoHeight;
+  if(!w||!h)throw Error("No decoded image");scratch.width=w;scratch.height=h;sc.clearRect(0,0,w,h);sc.drawImage(el,0,0);
+  return {src_width:w,src_height:h,rgba:new Uint8Array(sc.getImageData(0,0,w,h).data)};
+}
+async function render(f,generation){
+  const p=model(),plan=JSON.parse(engine.plan(f)),layers=[];
+  for(const clip of plan){
+    if(!media.has(clip.asset))throw Error("Relink "+p.assets[clip.asset].path+" before preview");
+    const pixels=await read(media.get(clip.asset),clip.source_tick);
+    if(generation!==projectGeneration)return;
+    const geometry=JSON.parse(engine.geometry(f,clip.clip,pixels.src_width,pixels.src_height));
+    if(geometry)layers.push({...pixels,...geometry});
+  }
+  const tick=Math.floor(f*T*p.fps.den/p.fps.num);
+  for(let i=0;i<p.captions.length;i++){
+    const c=p.captions[i];if(tick<c.words[0].start||tick>=c.words.at(-1).end)continue;
+    const font=fonts.get(c.font_id||fonts.keys().next().value);
+    if(!font)throw Error("Import caption font "+(c.font_id||"(default)"));
+    const bytes=engine.caption_rgba(i,f,font);if(!bytes.length)continue;
+    const dv=new DataView(bytes.buffer,bytes.byteOffset,8),w=dv.getUint32(0,true),h=dv.getUint32(4,true);
+    layers.push({src_width:w,src_height:h,rgba:bytes.subarray(8),x:Math.floor((p.width-w)/2),y:p.height-h-Math.floor(p.height/12),width:w,height:h,opacity:255});
+  }
+  const rgba=await comp.compose(p.width,p.height,layers);
+  if(generation!==projectGeneration)return;
+  canvas.width=p.width;canvas.height=p.height;ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba),p.width,p.height),0,0);updateBackend();status("Frame "+f+" · "+comp.backend);
+}
+function request(){pending=true;if(busy||modeChanging)return;busy=true;(async()=>{try{while(pending&&!modeChanging){pending=false;try{await render(frame,projectGeneration);}catch(e){status(String(e));playing=false;$("play").textContent="Play (silent)";}}}finally{busy=false;if(pending&&!modeChanging)request();}})();}
+function setFrame(f){frame=Math.max(0,Math.min(maxFrame(),f));$("scrub").value=frame;const p=model();$("time").textContent=(frame*p.fps.den/p.fps.num).toFixed(2)+" s";request();}
+function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+async function boot(){
+  await init();engine=BrowserProject.empty(1280,720,30,10);comp=new BrowserCompositor(composite_cpu,compositor_shader());await comp.init();updateBackend();refresh();request();
+  $("mode").onchange=async()=>{modeChanging=true;playing=false;$("play").textContent="Play (silent)";while(busy)await new Promise(r=>setTimeout(r,10));try{await comp.init($("mode").value);}catch(e){status(String(e));}finally{modeChanging=false;updateBackend();request();}};
+  $("scrub").oninput=()=>{playing=false;$("play").textContent="Play (silent)";setFrame(Number($("scrub").value));};
+  $("play").onclick=()=>{playing=!playing;$("play").textContent=playing?"Pause":"Play (silent)";if(!playing)return;if(frame>=maxFrame())setFrame(0);const base=frame,start=performance.now(),token=++epoch,p=model();function step(now){if(!playing||token!==epoch)return;setFrame(base+Math.floor((now-start)*p.fps.num/(1000*p.fps.den)));if(frame>=maxFrame()){playing=false;$("play").textContent="Play (silent)";return;}requestAnimationFrame(step);}requestAnimationFrame(step);};
+  $("import").onchange=async()=>{for(const file of $("import").files){try{const kind=file.type.startsWith("image/")?"image":file.type.startsWith("audio/")?"audio":"video",key=id("asset"),el=await bind(key,file,kind);const duration=kind==="image"?5*T:Math.floor(el.duration*T);edit([{op:"add_asset",id:key,asset:{path:file.name,kind,duration,has_audio:kind==="audio"}}]);}catch(e){status(String(e));}}$("import").value="";};
+  $("font").onchange=async()=>{try{const file=$("font").files[0];if(!file)return;const bytes=new Uint8Array(await file.arrayBuffer()),info=JSON.parse(font_info(bytes));fonts.set(info.id,bytes);const item=document.createElement("p");item.textContent=info.family+" · "+info.style+" · "+info.id.slice(0,8);$("fonts").append(item);request();}catch(e){status(String(e));}};
+  $("save").onclick=()=>download(new Blob([engine.json()],{type:"application/json"}),"project.json");
+  $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());playing=false;projectGeneration++;for(const src of media.values())URL.revokeObjectURL(src.url);media.clear();engine.free();engine=replacement;frame=0;selected=null;refresh();request();}catch(e){status(String(e));}};
+  $("png").onclick=()=>canvas.toBlob(b=>{if(b)download(b,"frame-"+frame+".png");},"image/png");
+  $("apply").onclick=()=>{try{edit(JSON.parse($("edits").value));status("Transaction applied");}catch(e){status(String(e));}};
+  window.editorTest={getProject:()=>model(),apply:edit,compositor:comp,compositeCPU:composite_cpu};
+  document.body.dataset.ready="true";
+}
+boot().catch(e=>status("Engine initialization failed: "+e));

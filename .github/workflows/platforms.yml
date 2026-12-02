@@ -1,0 +1,53 @@
+name: Cross-platform editor
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libudev-dev
+      - run: cargo test --no-default-features --lib
+      - run: cargo test --all-targets
+      - run: cargo build --release --features desktop
+      - run: cargo run -- acceleration-info --acceleration cpu
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: cargo install wasm-pack --locked
+      - run: wasm-pack build --target web --out-dir web/pkg --no-default-features --features web
+      - run: cd web && npm install && npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8080 > /tmp/video-editor-http.log 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          cd web
+          npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-smoke
+          path: web/web-smoke.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-editor
+          path: |
+            web/index.html
+            web/style.css
+            web/app.js
+            web/compositor.js
+            web/pkg/
