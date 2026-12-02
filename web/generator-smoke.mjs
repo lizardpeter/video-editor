@@ -5,7 +5,7 @@ try{
  const page=await browser.newPage();page.on("pageerror",e=>console.error(e));
  await page.goto("http://127.0.0.1:8080/web/");await page.waitForSelector('body[data-ready="true"]');
  await page.selectOption("#mode","cpu");await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
- await page.getByRole("button",{name:"Create generated asset",exact:true}).click();await page.getByRole("button",{name:"Insert",exact:true}).click();
+ await page.getByRole("tab",{name:"Generators",exact:true}).click();await page.getByRole("button",{name:"Create generated asset",exact:true}).click();await page.getByRole("tab",{name:"Media",exact:true}).click();await page.getByRole("button",{name:"Insert",exact:true}).click();
  await page.waitForFunction(()=>{const c=document.getElementById("view");const p=c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data;return p[0]===66&&p[1]===140&&p[2]===250;});
  const project=await page.evaluate(()=>window.editorTest.getProject());const asset=Object.values(project.assets)[0];assert.equal(asset.generator.width,640);
  await page.evaluate(()=>window.editorTest.flushDraft());await page.reload();await page.waitForSelector('body[data-ready="true"]');
@@ -24,9 +24,9 @@ try{
  await page.waitForFunction(()=>window.editorTest.getProject().clips.length===1);
  await page.getByRole("button",{name:"Redo",exact:true}).click();
  await page.waitForFunction(()=>window.editorTest.getProject().clips.length===2);
- const target=page.locator("#timeline .clip").first();const box=await target.boundingBox();assert.ok(box);
- await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+40,box.y+box.height/2,{steps:6});await page.mouse.up();
+ const target=page.locator("#timeline .clip").first();await target.scrollIntoViewIfNeeded();const box=await target.boundingBox();assert.ok(box);
+ await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+80,box.y+box.height/2,{steps:6});await page.mouse.up();
  await page.waitForFunction(()=>window.editorTest.getProject().clips[0].start>0);
- await page.locator("#canvas-width").fill("640");await page.locator("#canvas-height").fill("360");await page.getByRole("button",{name:"Apply project format",exact:true}).click();await page.waitForFunction(()=>window.editorTest.getProject().width===640&&window.editorTest.getProject().height===360);
+ await page.getByRole("tab",{name:"Project",exact:true}).click();await page.locator("#canvas-width").fill("640");await page.locator("#canvas-height").fill("360");await page.getByRole("button",{name:"Apply project format",exact:true}).click();await page.waitForFunction(()=>window.editorTest.getProject().width===640&&window.editorTest.getProject().height===360);
  console.log("Generated media, temporal accumulation, split, history, drag and project format passed");
 }finally{await browser.close();}

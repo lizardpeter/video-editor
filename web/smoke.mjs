@@ -11,7 +11,7 @@ try{
  const fontPath=process.env.VE_TEST_FONT;
  assert.ok(fontPath,"Pinned test font path required");
  const before=await page.evaluate(()=>window.editorTest.fontIds());
- await page.locator("#font").setInputFiles(fontPath);
+ await page.getByRole("tab",{name:"Fonts",exact:true}).click();await page.locator("#font").setInputFiles(fontPath);
  await page.waitForFunction(n=>window.editorTest.fontIds().length>n,before.length);
  const fontId=await page.evaluate(before=>window.editorTest.fontIds().find(id=>!before.includes(id)),before);
  await page.getByRole("button",{name:"Set default",exact:true}).last().click();
@@ -28,7 +28,7 @@ try{
  
  // Use a browser-generated PNG to avoid external test assets.
  const generated=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=2;c.height=2;const x=c.getContext("2d");x.fillStyle="#ff0000";x.fillRect(0,0,2,2);return c.toDataURL().split(",")[1];});
- await page.locator("#import").setInputFiles({name:"red.png",mimeType:"image/png",buffer:Buffer.from(generated,"base64")});
+ await page.getByRole("tab",{name:"Media",exact:true}).click();await page.locator("#import").setInputFiles({name:"red.png",mimeType:"image/png",buffer:Buffer.from(generated,"base64")});
  await page.getByRole("button",{name:"Insert",exact:true}).click();
  await page.waitForFunction(()=>{const c=document.getElementById("view");return c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data[0]===255;});
  await page.evaluate(()=>window.editorTest.apply([{op:"add_caption",caption:{id:"test-caption",words:[{text:"Hello",start:0,end:240000}]}}]));
