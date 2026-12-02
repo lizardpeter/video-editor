@@ -2,15 +2,17 @@
 export async function encodeOpus(pcm,signal){
  if(typeof AudioEncoder==="undefined"||typeof AudioData==="undefined")throw Error("WebCodecs audio encoder unavailable; use WAV or native MP4 export");
  if(!(pcm instanceof Float32Array)||!pcm.length||pcm.length%2)throw Error("Invalid stereo PCM");
- const config={codec:"opus",sampleRate:48000,numberOfChannels:2,bitrate:192000,opus:{format:"ogg",frameDuration:20000,usedtx:false}};
+ const config={codec:"opus",sampleRate:48000,numberOfChannels:2,bitrate:192000,opus:{format:"opus",frameDuration:20000,usedtx:false}};
+ // Chromium supports raw Opus packets, not Ogg-formatted encoder output. WebM muxing is handled separately.
  const support=await AudioEncoder.isConfigSupported(config);
  if(!support.supported)throw Error("Opus encoding unavailable; use WAV or native MP4 export");
  let header=null,failure=null,bytes=0;
  const packets=[];
  const encoder=new AudioEncoder({error:e=>{failure=e;},output:(chunk,metadata)=>{
-   if(metadata?.decoderConfig?.description){const d=new Uint8Array(metadata.decoderConfig.description);header=d.slice();}
+   if(metadata?.decoderConfig?.description){const desc=metadata.decoderConfig.description;const d=ArrayBuffer.isView(desc)?new Uint8Array(desc.buffer,desc.byteOffset,desc.byteLength):new Uint8Array(desc);header=d.slice();}
    bytes+=chunk.byteLength;if(bytes>128*1024*1024){failure=Error("Encoded audio exceeds memory limit");return;}
    if(chunk.duration!==null&&chunk.duration!==20000){failure=Error("Unexpected Opus packet duration");return;}
+   if(chunk.timestamp!==packets.length*20000){failure=Error("Non-contiguous Opus timestamps");return;}
    const data=new Uint8Array(chunk.byteLength);chunk.copyTo(data);packets.push(data);
  }});
  try{
