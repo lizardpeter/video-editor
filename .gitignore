@@ -1,0 +1,6 @@
+/target
+*.render-cache/
+*.mp4
+*.wav
+*.mov
+*.mkv

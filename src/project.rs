@@ -1,0 +1,125 @@
+use anyhow::{anyhow, bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::{collections::{BTreeMap,BTreeSet}, fs, io::Write, path::{Path,PathBuf}};
+use crate::animation::Curve;
+
+/// Exact timeline clock: supports 48 kHz audio and common integer/NTSC frame rates.
+pub const TICKS_PER_SECOND:i64=240_000;
+pub fn seconds(t:i64)->f64 {t as f64/TICKS_PER_SECOND as f64}
+#[derive(Debug,Clone,Copy,Serialize,Deserialize,PartialEq,Eq)]
+pub struct Rate {pub num:u32,pub den:u32}
+impl Rate {
+    pub fn frame_tick(self,frame:u64)->Result<i64> {
+        if self.num==0 || self.den==0 {bail!("Invalid frame rate")}
+        i64::try_from(i128::from(frame)*i128::from(self.den)*i128::from(TICKS_PER_SECOND)/i128::from(self.num)).context("Frame time overflow")
+    }
+}
+#[derive(Debug,Clone,Copy,Serialize,Deserialize,PartialEq,Eq)]
+#[serde(rename_all="snake_case")]
+pub enum MediaKind { Video, Audio, Image }
+#[derive(Debug,Clone,Serialize,Deserialize)]
+pub struct Asset {pub path:PathBuf,pub kind:MediaKind,pub duration:i64,#[serde(default)]pub has_audio:bool}
+#[derive(Debug,Clone,Serialize,Deserialize)]
+pub struct Clip {
+    pub id:String,pub asset:String,pub start:i64,pub source_in:i64,pub duration:i64,pub track:i32,
+    #[serde(default="one")]pub gain:f64,
+    #[serde(default="zero")]pub x:Curve,
+    #[serde(default="zero")]pub y:Curve,
+}
+fn one()->f64{1.0}
+fn zero()->Curve{Curve::constant(0.0)}
+impl Clip {
+    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,x:zero(),y:zero()}}
+    pub fn end(&self)->Option<i64>{self.start.checked_add(self.duration)}
+}
+#[derive(Debug,Clone,Serialize,Deserialize)]
+pub struct Word {pub text:String,pub start:i64,pub end:i64}
+#[derive(Debug,Clone,Serialize,Deserialize)]
+pub struct Caption {pub id:String,pub words:Vec<Word>}
+#[derive(Debug,Clone,Serialize,Deserialize)]
+pub struct Project {
+    pub version:u32,pub width:u32,pub height:u32,pub fps:Rate,pub duration:i64,
+    #[serde(default)]pub assets:BTreeMap<String,Asset>,
+    #[serde(default)]pub clips:Vec<Clip>,
+    #[serde(default)]pub captions:Vec<Caption>,
+}
+#[derive(Debug,Clone,Serialize,Deserialize)]
+#[serde(tag="op",rename_all="snake_case")]
+pub enum Edit {
+    AddAsset {id:String,asset:Asset},
+    AddClip {clip:Clip},
+    MoveClip {id:String,start:i64,track:i32},
+    TrimClip {id:String,source_in:i64,duration:i64},
+    RemoveClip {id:String},
+    SetDuration {duration:i64},
+    SetPosition {id:String,x:Curve,y:Curve},
+    AddCaption {caption:Caption},
+}
+impl Project {
+    pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,assets:BTreeMap::new(),clips:vec![],captions:vec![]}}
+    pub fn validate(&self)->Result<()> {
+        if self.version!=1 {bail!("Unsupported project version {}",self.version)}
+        if self.width==0 || self.height==0 || self.width%2!=0 || self.height%2!=0 || self.width>16384 || self.height>16384 {bail!("Canvas must have positive even dimensions at most 16384")}
+        if self.fps.num==0 || self.fps.den==0 || self.fps.num as f64/self.fps.den as f64>240.0 || self.duration<=0 {bail!("Invalid frame rate or duration")}
+        for (id,a) in &self.assets {if id.is_empty()||a.path.as_os_str().is_empty()||a.duration<=0 {bail!("Invalid asset {id}")}}
+        let mut ids=BTreeSet::new();
+        for c in &self.clips {
+            let a=self.assets.get(&c.asset).ok_or_else(||anyhow!("Unknown asset {}",c.asset))?;
+            if c.id.is_empty()||!ids.insert(&c.id)||c.start<0||c.source_in<0||c.duration<=0||c.end().filter(|e|*e<=self.duration).is_none()||c.source_in.checked_add(c.duration).filter(|e|a.kind==MediaKind::Image||*e<=a.duration).is_none()||!c.gain.is_finite()||c.gain<0.0||!c.x.valid()||!c.y.valid(){bail!("Invalid clip {}",c.id)}
+        }
+        for c in &self.captions {
+            if c.id.is_empty()||!ids.insert(&c.id)||c.words.is_empty(){bail!("Invalid caption {}",c.id)}
+            let mut end=0;
+            for w in &c.words {if w.text.is_empty()||w.start<end||w.end<=w.start||w.end>self.duration{bail!("Invalid word timing in {}",c.id)} end=w.end;}
+        }
+        Ok(())
+    }
+    pub fn apply(&mut self,edits:&[Edit])->Result<()> {
+        let mut p=self.clone();
+        for edit in edits {
+            match edit {
+                Edit::AddAsset{id,asset}=>{if p.assets.insert(id.clone(),asset.clone()).is_some(){bail!("Duplicate asset {id}")}},
+                Edit::AddClip{clip}=>p.clips.push(clip.clone()),
+                Edit::MoveClip{id,start,track}=>{let c=p.clip_mut(id)?;c.start=*start;c.track=*track;},
+                Edit::TrimClip{id,source_in,duration}=>{let c=p.clip_mut(id)?;c.source_in=*source_in;c.duration=*duration;},
+                Edit::RemoveClip{id}=>{let n=p.clips.len();p.clips.retain(|c|&c.id!=id);if n==p.clips.len(){bail!("Unknown clip {id}")}},
+                Edit::SetDuration{duration}=>p.duration=*duration,
+                Edit::SetPosition{id,x,y}=>{let c=p.clip_mut(id)?;c.x=x.clone();c.y=y.clone();},
+                Edit::AddCaption{caption}=>p.captions.push(caption.clone()),
+            }
+        }
+        p.validate()?; *self=p; Ok(())
+    }
+    fn clip_mut(&mut self,id:&str)->Result<&mut Clip>{self.clips.iter_mut().find(|c|c.id==id).ok_or_else(||anyhow!("Unknown clip {id}"))}
+    pub fn active_clips(&self,tick:i64)->Vec<&Clip>{let mut v:Vec<_>=self.clips.iter().filter(|c|c.start<=tick&&c.end().is_some_and(|e|tick<e)).collect();v.sort_by_key(|c|c.track);v}
+    pub fn load(path:&Path)->Result<Self>{let p:Self=serde_json::from_slice(&fs::read(path)?)?;p.validate()?;Ok(p)}
+    pub fn save(&self,path:&Path)->Result<()>{
+        self.validate()?;
+        let root=project_root(path);
+        if let Ok(out)=path.canonicalize(){for a in self.assets.values(){if root.join(&a.path).canonicalize().ok().as_ref()==Some(&out){bail!("Project path aliases a source asset")}}}
+        let mut f=tempfile::NamedTempFile::new_in(root)?;
+        serde_json::to_writer_pretty(&mut f,self)?;f.write_all(b"\n")?;f.as_file().sync_all()?;f.persist(path).map_err(|e|e.error)?;Ok(())
+    }
+}
+pub fn project_root(path:&Path)->&Path{path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."))}
+pub fn probe(path:&Path,kind:Option<MediaKind>)->Result<Asset>{
+    let path=path.canonicalize()?;
+    let out=crate::media::command("ffprobe")?.args(["-v","error","-show_format","-show_streams","-of","json"]).arg(&path).output().context("Start ffprobe")?;
+    if !out.status.success(){bail!("ffprobe: {}",String::from_utf8_lossy(&out.stderr))}
+    let j:serde_json::Value=serde_json::from_slice(&out.stdout)?;
+    let streams=j["streams"].as_array().ok_or_else(||anyhow!("No streams"))?;
+    let video=streams.iter().any(|s|s["codec_type"]=="video");
+    let audio=streams.iter().any(|s|s["codec_type"]=="audio");
+    let ext=path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
+    let kind=kind.unwrap_or(if video&&matches!(ext.as_str(),"png"|"jpg"|"jpeg"|"webp"|"bmp"){MediaKind::Image}else if video{MediaKind::Video}else{MediaKind::Audio});
+    if (kind==MediaKind::Audio&&!audio)||(kind!=MediaKind::Audio&&!video){bail!("Asset stream type mismatch")}
+    let dur=j["format"]["duration"].as_str().and_then(|s|s.parse::<f64>().ok()).filter(|v|v.is_finite()&&*v>0.0);
+    let duration=if kind==MediaKind::Image{TICKS_PER_SECOND*5}else{(dur.ok_or_else(||anyhow!("Missing source duration"))?*TICKS_PER_SECOND as f64).floor() as i64};
+    Ok(Asset{path,kind,duration,has_audio:audio})
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]fn ntsc(){assert_eq!(Rate{num:30000,den:1001}.frame_tick(1).unwrap(),8008)}
+    #[test]fn transactions(){let mut p=Project::new(1920,1080,Rate{num:30,den:1},240000);let asset=Asset{path:"x.mp4".into(),kind:MediaKind::Video,duration:240000,has_audio:false};assert!(p.apply(&[Edit::AddAsset{id:"a".into(),asset:asset.clone()},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240001,0)}]).is_err());assert!(p.assets.is_empty());p.apply(&[Edit::AddAsset{id:"a".into(),asset},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)}]).unwrap();assert_eq!(p.active_clips(239999).len(),1);assert!(p.active_clips(240000).is_empty());}
+}
