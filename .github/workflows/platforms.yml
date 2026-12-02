@@ -78,6 +78,7 @@ jobs:
             web/workspace.js
             web/property-panel.js
             web/source-viewer.js
+            web/scopes-panel.js
             web/compositor.js
             web/storage.js
             web/export.js

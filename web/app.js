@@ -9,8 +9,9 @@ import {mountTimeline,updateTimelinePlayhead} from "./timeline.js";
 import {mountWorkspace} from "./workspace.js";
 import {mountProperties,updateProperties,section} from "./property-panel.js";
 import {SourceViewer,thumbnail} from "./source-viewer.js";
+import {ScopesPanel} from "./scopes-panel.js";
 const generatedCache=new Map();
-let animationPanel=null,sourceViewer=null,importing=false;
+let animationPanel=null,sourceViewer=null,scopesPanel=null,importing=false,workspaceMode="edit";
 const audio=new BrowserAudio();let audioMix=null,audioVersion=-1,preparing=null;
 const $=id=>document.getElementById(id), T=240000, media=new Map(),fonts=new Map(),bundledIds=new Set();
 let exporting=null,displayedFrame=null;
@@ -19,7 +20,7 @@ let engine,comp,library=null,defaultFont=null,fontMetadata=new Map(),saveChain=P
 const canvas=$("view"),ctx=canvas.getContext("2d",{alpha:false}),scratch=document.createElement("canvas"),sc=scratch.getContext("2d",{willReadFrequently:true});
 const status=s=>$("status").textContent=s;
 function timecode(f,p){const nominal=Math.max(1,Math.round(p.fps.num/p.fps.den));const sec=Math.floor(f/nominal);return [Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60,f%nominal].map(v=>String(v).padStart(2,"0")).join(":");}
-function updateTransport(p=model()){updateProperties(Math.floor(frame*T*p.fps.den/p.fps.num));$("time").textContent=timecode(frame,p);$("total-time").textContent=timecode(maxFrame(p)+1,p);$("viewer-format").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps";updateTimelinePlayhead($("timeline"),Math.floor(frame*T*p.fps.den/p.fps.num),p.duration);const c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);$("split-tool").disabled=!c||tick<=c.start||tick>=c.start+c.duration;$("delete-tool").disabled=!c;const split=$("inspector-split");if(split)split.disabled=$("split-tool").disabled;}
+function updateTransport(p=model()){updateProperties(Math.floor(frame*T*p.fps.den/p.fps.num));$("time").textContent=timecode(frame,p);$("total-time").textContent=timecode(maxFrame(p)+1,p);$("viewer-format").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps";$("delivery-summary").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps · "+(p.duration/T).toFixed(2)+" s · "+(maxFrame(p)+1)+" frames";updateTimelinePlayhead($("timeline"),Math.floor(frame*T*p.fps.den/p.fps.num),p.duration);const c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);$("split-tool").disabled=!c||tick<=c.start||tick>=c.start+c.duration;$("delete-tool").disabled=!c;const split=$("inspector-split");if(split)split.disabled=$("split-tool").disabled;}
 function splitSelected(){const p=model(),c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);if(!c||tick<=c.start||tick>=c.start+c.duration)return;const newId=id("clip");edit([{op:"split_clip",id:c.id,new_id:newId,tick}]);selected=newId;refresh();}
 function deleteSelected(){if(!selected)return;const id=selected;selected=null;edit([{op:"remove_clip",id}]);}
 function seekFrame(f){stopPlayback();setFrame(f);updateTransport();}
@@ -135,6 +136,7 @@ function refresh(){
   const duplicate=button("Duplicate on new track",()=>{try{const newId=id("clip");edit([{op:"duplicate_clip",id:c.id,new_id:newId,start:c.start,track:Math.max(...p.clips.map(v=>v.track))+1}]);selected=newId;refresh();}catch(e){status(String(e));}});
   const actions=section($("inspect"),"Clip actions",true);actions.append(split,duplicate,button("Remove clip",()=>{selected=null;edit([{op:"remove_clip",id:c.id}]);}));
   drawCaptionFonts();
+  if(workspaceMode==="color"){const detail=[...$("inspect").querySelectorAll("details")].find(d=>d.querySelector("summary")?.textContent==="Color correction");if(detail)detail.open=true;}
 }
 function drawCaptionFonts(){
   for(const cap of model().captions){
@@ -215,7 +217,7 @@ async function framePixelsAt(tick,generation,p,signal){
 async function render(f,generation){
   const {rgba,width,height}=await framePixels(f,generation);
   if(generation!==projectGeneration)return;
-  canvas.width=width;canvas.height=height;ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba),width,height),0,0);displayedFrame=f;updateBackend();status("Frame "+f+" · "+comp.backend);
+  canvas.width=width;canvas.height=height;ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba),width,height),0,0);displayedFrame=f;scopesPanel?.draw(rgba,width,height,!playing);updateBackend();status("Frame "+f+" · "+comp.backend);
 }
 function request(){pending=true;if(busy||modeChanging||exporting)return;busy=true;(async()=>{try{while(pending&&!modeChanging&&!exporting){pending=false;try{await render(frame,projectGeneration);}catch(e){status(String(e));stopPlayback();}}}finally{busy=false;if(pending&&!modeChanging&&!exporting)request();}})();}
 function setFrame(f){const next=Math.max(0,Math.min(maxFrame(),f));if(next===frame&&playing)return;frame=next;$("scrub").value=frame;const p=model();updateTransport(p);request();}
@@ -251,7 +253,9 @@ async function boot(){
   $("apply-canvas").onclick=()=>{try{edit([{op:"set_canvas",width:Number($("canvas-width").value),height:Number($("canvas-height").value),fps:{num:Number($("fps-num").value),den:Number($("fps-den").value)}},{op:"set_duration",duration:Math.round(Number($("duration-seconds").value)*T)}]);}catch(e){status(String(e));refresh();}};
   $("shutter-samples").onchange=applyShutter;$("shutter-angle").onchange=applyShutter;
   $("mode").onchange=async()=>{modeChanging=true;stopPlayback();while(busy)await new Promise(r=>setTimeout(r,10));try{await comp.init($("mode").value);}catch(e){status(String(e));}finally{modeChanging=false;updateBackend();request();}};
-  mountWorkspace();
+  mountWorkspace();scopesPanel=new ScopesPanel();scopesPanel.refresh=()=>{if(!busy&&displayedFrame===frame){scopesPanel.draw(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,true);}else request();};
+  function changeWorkspace(mode){workspaceMode=mode;document.body.dataset.workspace=mode;for(const m of ["edit","color","deliver"])$("page-"+m).setAttribute("aria-pressed",String(m===mode));$("scopes-panel").hidden=mode!=="color";document.querySelector(".media-panel").hidden=mode==="color";if(mode==="color"){document.querySelector("[data-tab=inspect]").click();const detail=[...$("inspect").querySelectorAll("details")].find(d=>d.querySelector("summary")?.textContent==="Color correction");if(detail){for(const d of $("inspect").querySelectorAll("details"))d.open=d===detail;}scopesPanel.refresh();}else if(mode==="deliver"){document.querySelector("[data-tab=deliver-settings]").click();}else document.querySelector("[data-tab=inspect]").click();}
+  for(const mode of ["edit","color","deliver"])$("page-"+mode).onclick=()=>changeWorkspace(mode);$("deliver-video").onclick=()=>{$("export").click();};$("deliver-audio").onclick=()=>{$("wav").click();};
   $("asset-search").oninput=()=>{for(const d of $("assets").children)d.hidden=!d.dataset.search.includes($("asset-search").value.toLowerCase());};
   $("first-frame").onclick=()=>seekFrame(0);$("last-frame").onclick=()=>seekFrame(maxFrame());$("prev-frame").onclick=()=>seekFrame(frame-1);$("next-frame").onclick=()=>seekFrame(frame+1);
   $("timeline-zoom").oninput=()=>renderTimeline();$("fit-timeline").onclick=()=>{$("timeline-zoom").value=1;renderTimeline();};

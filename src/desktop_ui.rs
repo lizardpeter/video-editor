@@ -10,7 +10,7 @@ pub fn theme(ctx:&egui::Context){
  style.visuals.widgets.hovered.bg_fill=Color32::from_rgb(66,67,70);
  style.visuals.widgets.active.bg_fill=Color32::from_rgb(106,79,46);
  style.visuals.selection.bg_fill=Color32::from_rgb(107,79,46);
- style.visuals.selection.stroke=Stroke::new(1.0,Color32::from_rgb(237,169,85));
+ style.visuals.selection.stroke=Stroke::new(1.0_f32,Color32::from_rgb(237,169,85));
  style.spacing.item_spacing=Vec2::new(7.0,7.0);style.spacing.interact_size=Vec2::new(35.0,25.0);
  ctx.set_style(style);
 }
@@ -20,19 +20,19 @@ pub fn timeline_grid(p:&egui::Painter,r:Rect,tracks:&[i32],duration:i64){
  p.rect_filled(Rect::from_min_size(r.min,Vec2::new(r.width(),28.0)),0.0,Color32::from_rgb(41,42,45));
  p.rect_filled(Rect::from_min_size(r.min,Vec2::new(head,r.height())),0.0,Color32::from_rgb(46,47,50));
  p.text(r.min+Vec2::new(9.0,8.0),Align2::LEFT_TOP,"Time",FontId::proportional(11.0),Color32::LIGHT_GRAY);
- let ideal=duration as f64/TICKS_PER_SECOND as f64/(w/100.0).max(1.0);
+ let ideal=duration as f64/TICKS_PER_SECOND as f64/(f64::from(w)/100.0).max(1.0);
  let step=[0.1,0.25,0.5,1.,2.,5.,10.,15.,30.,60.,120.,300.,600.,1800.,3600.].into_iter().find(|v|*v>=ideal).unwrap_or((ideal/3600.0).ceil()*3600.0);
  let ticks=(step*TICKS_PER_SECOND as f64).round().max(1.0) as i64;
  for t in (0..=duration).step_by(ticks as usize).take(5000){
-  let x=base+w*t as f32/duration as f32;p.line_segment([Pos2::new(x,r.top()+20.0),Pos2::new(x,r.bottom())],Stroke::new(1.0,Color32::from_gray(54)));
+  let x=base+w*t as f32/duration as f32;p.line_segment([Pos2::new(x,r.top()+20.0),Pos2::new(x,r.bottom())],Stroke::new(1.0_f32,Color32::from_gray(54)));
   let s=t as f64/TICKS_PER_SECOND as f64;p.text(Pos2::new(x+3.0,r.top()+3.0),Align2::LEFT_TOP,format!("{s:.1}s"),FontId::monospace(10.0),Color32::LIGHT_GRAY);
  }
- for (i,t) in tracks.iter().enumerate(){let y=r.top()+30.0+i as f32*42.0;p.line_segment([Pos2::new(r.left(),y),Pos2::new(r.right(),y)],Stroke::new(1.0,Color32::from_gray(19)));p.text(Pos2::new(r.left()+10.0,y+18.0),Align2::LEFT_CENTER,format!("Track {t}"),FontId::proportional(11.0),Color32::LIGHT_GRAY);}
+ for (i,t) in tracks.iter().enumerate(){let y=r.top()+30.0+i as f32*42.0;p.line_segment([Pos2::new(r.left(),y),Pos2::new(r.right(),y)],Stroke::new(1.0_f32,Color32::from_gray(19)));p.text(Pos2::new(r.left()+10.0,y+18.0),Align2::LEFT_CENTER,format!("Track {t}"),FontId::proportional(11.0),Color32::LIGHT_GRAY);}
 }
 pub fn clip(p:&egui::Painter,r:Rect,a:&Asset,selected:bool){
  let color=if a.generator.is_some(){Color32::from_rgb(85,70,105)}else{match a.kind{MediaKind::Audio=>Color32::from_rgb(52,90,69),MediaKind::Image=>Color32::from_rgb(102,81,59),MediaKind::Video=>Color32::from_rgb(48,85,112)}};
  p.rect_filled(r,4.0,color);
- if selected{p.rect_stroke(r,4.0,Stroke::new(2.0,Color32::from_rgb(237,169,85)),egui::StrokeKind::Inside);}
+ if selected{p.rect_stroke(r,4.0,Stroke::new(2.0_f32,Color32::from_rgb(237,169,85)),egui::StrokeKind::Inside);}
  p.with_clip_rect(r).text(r.left_center()+Vec2::new(9.0,0.0),Align2::LEFT_CENTER,a.path.file_name().map(|s|s.to_string_lossy()).unwrap_or_else(||a.path.to_string_lossy()),FontId::proportional(12.0),Color32::WHITE);
 }
 pub fn properties(ui:&mut egui::Ui,c:&Clip,local:i64)->Vec<Edit>{
@@ -53,4 +53,11 @@ pub fn properties(ui:&mut egui::Ui,c:&Clip,local:i64)->Vec<Edit>{
   });}
  });}
  ops
+}
+
+pub fn scope_texture(ctx:&egui::Context,mode:video_editor::scopes::Scope,image:&egui::ColorImage)->Option<egui::TextureHandle>{
+ let bytes:Vec<u8>=image.pixels.iter().flat_map(|p|p.to_array()).collect();
+ let scope=video_editor::scopes::render(mode,image.size[0] as u32,image.size[1] as u32,&bytes).ok()?;
+ let rgba=egui::ColorImage::from_rgba_unmultiplied([scope.width() as usize,scope.height() as usize],scope.as_raw());
+ Some(ctx.load_texture("program-scope",rgba,egui::TextureOptions::NEAREST))
 }

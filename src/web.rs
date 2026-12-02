@@ -129,3 +129,11 @@ impl BrowserAccumulator{
  pub fn add(&mut self,rgba:&[u8])->std::result::Result<(),JsValue>{js((||self.inner.as_mut().context("Accumulator finished")?.add(rgba))())}
  pub fn finish(&mut self)->std::result::Result<Vec<u8>,JsValue>{js((||self.inner.take().context("Accumulator finished")?.finish())())}
 }
+
+#[wasm_bindgen]
+pub fn scope_rgba(mode:&str,w:u32,h:u32,rgba:&[u8])->std::result::Result<Vec<u8>,JsValue>{js((||{
+ let mode:crate::scopes::Scope=serde_json::from_value(serde_json::Value::String(mode.into()))?;
+ let img=crate::scopes::render(mode,w,h,rgba)?;let mut out=Vec::with_capacity(8+img.as_raw().len());out.extend(img.width().to_le_bytes());out.extend(img.height().to_le_bytes());out.extend(img.into_raw());Ok(out)
+})())}
+#[wasm_bindgen]
+pub fn scope_options()->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::scopes::Scope::ALL.iter().map(|s|serde_json::json!({"id":s,"name":s.label()})).collect::<Vec<_>>())?))())}

@@ -33,7 +33,7 @@ export class SourceViewer{
   this.dispose();this.key=key;const token=this.token;
   if(a.generator){try{
     const bytes=this.engine().generated_rgba(this.id,0),dv=new DataView(bytes.buffer,bytes.byteOffset,8),w=dv.getUint32(0,true),h=dv.getUint32(4,true);
-    const c=document.createElement("canvas");c.width=w;c.height=h;c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(bytes.subarray(8)),w,h),0,0);this.element=c;this.container.append(c);
+    const c=document.createElement("canvas");c.dataset.sourceUrl="";c.width=w;c.height=h;c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(bytes.subarray(8)),w,h),0,0);this.element=c;this.container.append(c);
   }catch(e){this.container.textContent=String(e);}}
   else if(!src){this.container.textContent="Relink this source to preview it.";}
   else{
