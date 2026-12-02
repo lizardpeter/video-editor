@@ -6,4 +6,4 @@ SHA-256: `7b2a2ee8f09aa0b57ad689dac5a64efc4a04fc367684fce1600986d138619ef6`
 
 The original copyright and trademark notices remain embedded and unmodified. The contributor explicitly confirmed redistribution rights for this repository on 2026-12-02. This records the contributor's authorization; it does not establish an open-source license or grant downstream rights beyond the applicable font license. Preserve the original notices and respect applicable license terms.
 
-Use `video-editor font-install-bundled` to install the exact bytes in the independent application font library. Use `--make-default` to select it explicitly. The web editor offers the corresponding install button.
+All TTF/OTF files under the repository fonts directory are discovered automatically and embedded at build time. No installation command or button is needed.

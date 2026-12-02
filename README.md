@@ -45,13 +45,12 @@ export LD_LIBRARY_PATH="$PWD/target/ffmpeg-sdk/lib"
 cargo build --release --features native-media,desktop
 target/release/video-editor media-info /path/to/video.mp4
 target/release/video-editor decode-frame /path/to/video.mp4 frame.ppm --frame 15
-target/release/video-editor font-import /path/to/font.ttf
 target/release/video-editor font-list
 ```
 
 The native-media feature uses the pinned LGPL FFmpeg SDK for probing and sequential frame decoding, independent of CLI subprocesses. The temporary FFmpeg command renderer is still used for preview/export. Native hardware frames, seeking, encoding and composition are upcoming. See [font library](docs/fonts.md).
 
-Install the pinned default font pack with `bash scripts/install-font-pack.sh target/release/video-editor`. Use `font-default <id>` to set a local default. Captions can specify `font_id` to lock exact font bytes across machines.
+Drop TTF/OTF files into the executable's `fonts/` directory; repository fonts are automatically included when building. No font install is required. Use `font-default <id>` to set a local default. Captions can specify `font_id` to lock exact font bytes across machines.
 
 ## Acceleration
 Native-media builds now use our shared compositor for preview/export. Default Auto prefers Vulkan hardware and falls back to multithreaded CPU. Select `--acceleration auto|gpu|cpu` or the desktop toolbar setting. See [acceleration details](docs/acceleration.md). Native decoding now negotiates available hardware APIs with CPU fallback. Export probes hardware encoders and falls back to CPU libx264 if unavailable or unsuccessful.

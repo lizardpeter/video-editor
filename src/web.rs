@@ -39,11 +39,18 @@ impl BrowserProject{
     })())}
 }
 #[wasm_bindgen]
-pub fn bundled_futura()->std::result::Result<Vec<u8>,JsValue>{
-    js((||{let bytes=crate::fonts::FUTURA_OTF;let meta=crate::fonts::info(bytes)?;
-        if meta.id!=crate::fonts::FUTURA_ID{bail!("Bundled font checksum mismatch")}
-        Ok(bytes.to_vec())
+pub fn bundled_fonts()->std::result::Result<String,JsValue>{
+    js((||{
+        let mut entries=vec![];
+        for (index,(path,bytes)) in crate::fonts::BUNDLED_FONTS.iter().enumerate(){
+            if let Ok(info)=crate::fonts::info(bytes){entries.push(serde_json::json!({"index":index,"path":path,"info":info}));}
+        }
+        Ok(serde_json::to_string(&entries)?)
     })())
+}
+#[wasm_bindgen]
+pub fn bundled_font_bytes(index:u32)->std::result::Result<Vec<u8>,JsValue>{
+    js((||Ok(crate::fonts::BUNDLED_FONTS.get(index as usize).context("Unknown bundled font")?.1.to_vec()))())
 }
 #[wasm_bindgen]
 pub fn font_info(font:&[u8])->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::fonts::info(font)?)?))())}

@@ -10,9 +10,11 @@ try{
  await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
  const fontPath=process.env.VE_TEST_FONT;
  assert.ok(fontPath,"Pinned test font path required");
+ const before=await page.evaluate(()=>window.editorTest.fontIds());
  await page.locator("#font").setInputFiles(fontPath);
- await page.waitForFunction(()=>window.editorTest.fontIds().length===1);
- const fontId=await page.evaluate(()=>window.editorTest.defaultFont());
+ await page.waitForFunction(n=>window.editorTest.fontIds().length>n,before.length);
+ const fontId=await page.evaluate(before=>window.editorTest.fontIds().find(id=>!before.includes(id)),before);
+ await page.getByRole("button",{name:"Set default",exact:true}).last().click();
  assert.equal(fontId.length,64);
  const result=await page.evaluate(async()=>{
    const e=window.editorTest;
@@ -38,7 +40,7 @@ try{
  assert.equal(await page.evaluate(()=>window.editorTest.getProject().duration),480000);
  assert.equal(await page.evaluate(()=>Object.keys(window.editorTest.getProject().assets).length),1);
  await page.getByText("red.png · not linked").waitFor();
- assert.deepEqual(await page.evaluate(()=>window.editorTest.fontIds()),[fontId]);
+ assert.ok((await page.evaluate(()=>window.editorTest.fontIds())).includes(fontId));
  assert.equal(await page.evaluate(()=>window.editorTest.defaultFont()),fontId);
  // Open a tiny real project for an end-to-end UI video export.
  const project=await page.evaluate(()=>window.editorTest.getProject());

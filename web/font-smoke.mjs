@@ -8,7 +8,6 @@ try{
  await page.waitForSelector('body[data-ready="true"]',{timeout:60000});
  await page.selectOption("#mode","cpu");
  await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
- await page.getByRole("button",{name:"Install bundled Futura",exact:true}).click();
  await page.waitForFunction(id=>window.editorTest.fontIds().includes(id),id);
  assert.equal(await page.evaluate(()=>window.editorTest.defaultFont()),id);
  await page.evaluate(()=>window.editorTest.apply([{op:"add_caption",caption:{id:"futura-test",words:[{text:"FUTURA",start:0,end:120000},{text:"BOLD",start:120000,end:240000}]}}]));
@@ -17,8 +16,8 @@ try{
  await page.screenshot({path:"web-futura.png"});
  await page.evaluate(()=>window.editorTest.flushDraft());
  await page.reload();await page.waitForSelector('body[data-ready="true"]');
- assert.deepEqual(await page.evaluate(()=>window.editorTest.fontIds()),[id]);
+ assert.ok((await page.evaluate(()=>window.editorTest.fontIds())).includes(id));
  assert.equal(await page.evaluate(()=>window.editorTest.defaultFont()),id);
  assert.equal(await page.evaluate(()=>window.editorTest.getProject().captions[0].font_id),id);
- console.log("Bundled Futura import, exact hash, CFF caption rendering and persistence passed");
+ console.log("Automatic bundled Futura discovery, exact hash, CFF caption rendering and persistence passed");
 }finally{await browser.close();}

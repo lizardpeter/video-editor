@@ -3,15 +3,14 @@ use anyhow::{bail,Context,Result};
 use serde::{Serialize,Deserialize};
 use sha2::{Digest,Sha256};
 use std::{fs,io::Write,path::{Path,PathBuf}};
-pub const FUTURA_OTF:&[u8]=include_bytes!("../fonts/bundled/Futura Condensed Extra Bold.otf");
-pub const FUTURA_ID:&str="7b2a2ee8f09aa0b57ad689dac5a64efc4a04fc367684fce1600986d138619ef6";
+include!(concat!(env!("OUT_DIR"),"/bundled_fonts.rs"));
 const MAX_FONT:u64=64*1024*1024;
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct FontInfo {pub id:String,pub family:String,pub style:String,pub glyphs:u16,pub units_per_em:u16}
 #[derive(Debug,Serialize)]
 pub struct Glyph {pub id:u32,pub cluster:u32,pub x_advance:i32,pub y_advance:i32,pub x_offset:i32,pub y_offset:i32}
 #[cfg(not(target_arch="wasm32"))]
-pub struct Library {root:PathBuf}
+pub struct Library {root:PathBuf,bundled:bool}
 fn id(bytes:&[u8])->String{format!("{:x}",Sha256::digest(bytes))}
 pub fn info(bytes:&[u8])->Result<FontInfo>{
     if bytes.len() as u64>MAX_FONT || ttf_parser::fonts_in_collection(bytes).is_some(){bail!("Invalid font size or font collection")}
@@ -24,45 +23,61 @@ fn read_font(path:&Path)->Result<Vec<u8>>{let m=fs::metadata(path)?;if !m.is_fil
 fn valid_id(id:&str)->bool{id.len()==64&&id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))}
 #[cfg(not(target_arch="wasm32"))]
 impl Library{
-    pub fn portable()->Result<Self>{let exe=std::env::current_exe()?;Ok(Self::new(exe.parent().context("No executable directory")?.join("fonts")))}
-    pub fn new(root:PathBuf)->Self{Self{root}}
-    pub fn import(&self,path:&Path)->Result<FontInfo>{
-        let bytes=read_font(path)?;
-        self.import_bytes(&bytes)
+    pub fn portable()->Result<Self>{
+        let exe=std::env::current_exe()?;
+        Ok(Self{root:exe.parent().context("No executable directory")?.join("fonts"),bundled:true})
     }
-    pub fn install_bundled(&self)->Result<FontInfo>{
-        let meta=info(FUTURA_OTF)?;
-        if meta.id!=FUTURA_ID{bail!("Bundled font checksum mismatch")}
-        self.import_bytes(FUTURA_OTF)
-    }
-    pub fn import_bytes(&self,bytes:&[u8])->Result<FontInfo>{
-        let meta=info(bytes)?;fs::create_dir_all(&self.root)?;
-        let out=self.root.join(format!("{}.font",meta.id));
-        if out.exists(){self.load(&meta.id)?;return Ok(meta)}
-        let mut tmp=tempfile::NamedTempFile::new_in(&self.root)?;tmp.write_all(bytes)?;tmp.as_file().sync_all()?;
-        match tmp.persist_noclobber(&out){Ok(_)=>{},Err(e) if e.error.kind()==std::io::ErrorKind::AlreadyExists=>{self.load(&meta.id)?;},Err(e)=>return Err(e.error.into())}
-        Ok(meta)
+    pub fn new(root:PathBuf)->Self{Self{root,bundled:false}}
+    /// Discover raw font files recursively; no installation, index or filesystem writes.
+    fn paths(&self)->Result<Vec<PathBuf>>{
+        fn scan(dir:&Path,paths:&mut Vec<PathBuf>)->Result<()>{
+            for entry in fs::read_dir(dir)?{
+                let entry=entry?;let path=entry.path();let ty=entry.file_type()?;
+                if ty.is_dir(){scan(&path,paths)?;}
+                else if ty.is_file()&&path.extension().and_then(|s|s.to_str()).is_some_and(|s|["ttf","otf","font"].iter().any(|e|s.eq_ignore_ascii_case(e))){paths.push(path);}
+            }
+            Ok(())
+        }
+        let mut paths=vec![];
+        if self.root.exists(){scan(&self.root,&mut paths)?;}
+        paths.sort();Ok(paths)
     }
     pub fn load(&self,font_id:&str)->Result<Vec<u8>>{
         if !valid_id(font_id){bail!("Invalid font ID")}
-        let b=read_font(&self.root.join(format!("{font_id}.font"))).with_context(||format!("Missing font {font_id} in {}",self.root.display()))?;
-        if id(&b)!=font_id{bail!("Font hash mismatch: {font_id}")}
-        info(&b)?;Ok(b)
+        for path in self.paths()?{
+            let Ok(bytes)=read_font(&path) else{continue};
+            if id(&bytes)==font_id{info(&bytes)?;return Ok(bytes)}
+        }
+        if self.bundled{
+            for (_,bytes) in BUNDLED_FONTS{if id(bytes)==font_id{info(bytes)?;return Ok(bytes.to_vec())}}
+        }
+        bail!("Missing font {font_id} in {}",self.root.display())
     }
     pub fn default_id(&self)->Result<String>{
-        let id=fs::read_to_string(self.root.join("default.txt")).context("No default font; import a font and run font-default")?.trim().to_owned();
-        self.load(&id)?;Ok(id)
+        match fs::read_to_string(self.root.join("default.txt")){
+            Ok(value)=>{let id=value.trim().to_owned();self.load(&id)?;Ok(id)}
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>self.list()?.into_iter().next().map(|f|f.id).context("No fonts available"),
+            Err(e)=>Err(e.into()),
+        }
     }
     pub fn set_default(&self,id:&str)->Result<()>{
         self.load(id)?;
+        fs::create_dir_all(&self.root)?;
         let mut tmp=tempfile::NamedTempFile::new_in(&self.root)?;
         writeln!(tmp,"{id}")?;tmp.persist(self.root.join("default.txt")).map_err(|e|e.error)?;Ok(())
     }
     pub fn list(&self)->Result<Vec<FontInfo>>{
-        if !self.root.exists(){return Ok(vec![])}
-        let mut fonts=vec![];
-        for entry in fs::read_dir(&self.root)?{let p=entry?.path();if p.extension().and_then(|x|x.to_str())!=Some("font"){continue}let stem=p.file_stem().and_then(|x|x.to_str()).context("Invalid library filename")?;fonts.push(info(&self.load(stem)?)?);}
-        fonts.sort_by(|a,b|a.id.cmp(&b.id));Ok(fonts)
+        let mut fonts=std::collections::BTreeMap::new();
+        for path in self.paths()?{
+            match read_font(&path).and_then(|b|info(&b)){
+                Ok(meta)=>{fonts.insert(meta.id.clone(),meta);}
+                Err(e)=>eprintln!("Ignoring invalid font {}: {e:#}",path.display()),
+            }
+        }
+        if self.bundled{for (name,bytes) in BUNDLED_FONTS{
+            match info(bytes){Ok(meta)=>{fonts.entry(meta.id.clone()).or_insert(meta);},Err(e)=>eprintln!("Ignoring invalid bundled font {name}: {e:#}")}
+        }}
+        Ok(fonts.into_values().collect())
     }
     pub fn shape(&self,font_id:&str,text:&str)->Result<Vec<Glyph>>{
         let bytes=self.load(font_id)?;let face=rustybuzz::Face::from_slice(&bytes,0).context("Cannot shape font")?;
@@ -73,5 +88,5 @@ impl Library{
 }
 #[cfg(all(test,not(target_arch="wasm32")))] mod tests{
     use super::*;
-    #[test]fn invalid_font_and_id(){let tmp=tempfile::tempdir().unwrap();let lib=Library::new(tmp.path().join("library"));let bad=tmp.path().join("bad.ttf");fs::write(&bad,b"bad").unwrap();assert!(lib.import(&bad).is_err());assert!(lib.load("../outside").is_err());assert!(lib.list().unwrap().is_empty());}
+    #[test]fn invalid_font_and_id(){let tmp=tempfile::tempdir().unwrap();let lib=Library::new(tmp.path().join("library"));let bad=tmp.path().join("bad.ttf");fs::write(&bad,b"bad").unwrap();fs::create_dir_all(&lib.root).unwrap();fs::copy(&bad,lib.root.join("bad.ttf")).unwrap();assert!(lib.load("../outside").is_err());assert!(lib.list().unwrap().is_empty());}
 }

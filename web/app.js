@@ -1,10 +1,10 @@
-import init,{BrowserProject,composite_cpu,compositor_shader,font_info,bundled_futura} from "./pkg/video_editor.js";
+import init,{BrowserProject,composite_cpu,compositor_shader,font_info,bundled_fonts,bundled_font_bytes} from "./pkg/video_editor.js";
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
 import {exportVideo} from "./export.js";
 import {BrowserAudio,wav} from "./audio.js";
 const audio=new BrowserAudio();let audioMix=null,audioVersion=-1,preparing=null;
-const $=id=>document.getElementById(id), T=240000, media=new Map(),fonts=new Map();
+const $=id=>document.getElementById(id), T=240000, media=new Map(),fonts=new Map(),bundledIds=new Set();
 let exporting=null,displayedFrame=null;
 let engine,comp,library=null,defaultFont=null,fontMetadata=new Map(),saveChain=Promise.resolve(),frame=0,selected=null,playing=false,epoch=0,busy=false,pending=false,modeChanging=false,projectGeneration=0;
 const canvas=$("view"),ctx=canvas.getContext("2d",{alpha:false}),scratch=document.createElement("canvas"),sc=scratch.getContext("2d",{willReadFrequently:true});
@@ -19,8 +19,8 @@ function drawFonts(){
   for(const [key,info] of fontMetadata){
     const item=document.createElement("div");item.className="asset";
     item.textContent=info.family+" · "+info.style+" · "+key.slice(0,8)+(defaultFont===key?" · Default":"");
-    item.append(document.createElement("br"),button("Set default",async()=>{defaultFont=key;if(library)await library.set("defaultFont",key);drawFonts();request();}),
-      button("Remove",async()=>{if(library)await library.removeFont(key);fonts.delete(key);fontMetadata.delete(key);if(defaultFont===key){defaultFont=null;if(library)await library.set("defaultFont",null);}drawFonts();request();}));
+    item.append(document.createElement("br"),button("Set default",async()=>{defaultFont=key;if(library)await library.set("defaultFont",key);drawFonts();request();}));
+    if(!bundledIds.has(key))item.append(button("Remove",async()=>{if(library)await library.removeFont(key);fonts.delete(key);fontMetadata.delete(key);if(defaultFont===key){defaultFont=[...fonts.keys()].sort()[0]||null;if(library)await library.set("defaultFont",defaultFont);}drawFonts();request();}));
     $("fonts").append(item);
   }
 }
@@ -32,6 +32,7 @@ async function importFont(bytes){
   drawFonts();request();return info;
 }
 async function restoreLocal(){
+  for(const entry of JSON.parse(bundled_fonts())){const bytes=bundled_font_bytes(entry.index);const info=JSON.parse(font_info(bytes));if(info.id!==entry.info.id)throw Error("Bundled font hash mismatch");fonts.set(info.id,bytes);fontMetadata.set(info.id,info);bundledIds.add(info.id);}
   try{
     library=await LocalLibrary.open();
     for(const record of await library.fonts()){
@@ -42,6 +43,7 @@ async function restoreLocal(){
     const draft=await library.get("draft");
     if(draft){const restored=new BrowserProject(draft);engine.free();engine=restored;}
   }catch(e){console.warn("Local storage unavailable",e);status("Local storage unavailable; use manual project save.");}
+  if(!defaultFont)defaultFont=[...fonts.keys()].sort()[0]||null;
   drawFonts();
 }
 function button(text,click){const b=document.createElement("button");b.textContent=text;b.onclick=()=>Promise.resolve().then(click).catch(e=>status(String(e)));return b;}
@@ -180,8 +182,7 @@ async function boot(){
     finally{exporting=null;$("cancel").hidden=true;$("workspace").inert=false;$("toolbar").inert=false;$("wav").disabled=false;$("export").disabled=false;pending=false;}
   };
   $("import").onchange=async()=>{for(const file of $("import").files){try{const kind=file.type.startsWith("image/")?"image":file.type.startsWith("audio/")?"audio":"video",key=id("asset"),el=await bind(key,file,kind);const duration=kind==="image"?5*T:Math.floor(el.duration*T);let has_audio=kind==="audio";if(kind==="video"){try{await audio.decode(file);has_audio=true;}catch(e){console.warn("Browser could not probe video audio; use native media import for unsupported formats",e);}}edit([{op:"add_asset",id:key,asset:{path:file.name,kind,duration,has_audio}}]);}catch(e){status(String(e));}}$("import").value="";};
-  $("bundled-font").onclick=async()=>{try{const info=await importFont(bundled_futura());status("Installed "+info.family+" "+info.style);}catch(e){status(String(e));}};
-  $("font").onchange=async()=>{try{const file=$("font").files[0];if(!file)return;const bytes=new Uint8Array(await file.arrayBuffer());await importFont(bytes);$("font").value="";}catch(e){status(String(e));}};
+  $("font").onchange=async()=>{try{for(const file of $("font").files){if(!/\.(ttf|otf)$/i.test(file.name))continue;await importFont(new Uint8Array(await file.arrayBuffer()));}$("font").value="";}catch(e){status(String(e));}};
   $("save").onclick=()=>download(new Blob([engine.json()],{type:"application/json"}),"project.json");
   $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());stopPlayback();projectGeneration++;for(const src of media.values())URL.revokeObjectURL(src.url);media.clear();engine.free();engine=replacement;frame=0;selected=null;refresh();request();saveDraft();}catch(e){status(String(e));}};
   $("png").onclick=()=>{if(displayedFrame!==frame||busy){status("Wait for the requested preview frame");return;}canvas.toBlob(b=>{if(b)download(b,"frame-"+displayedFrame+".png");},"image/png");};

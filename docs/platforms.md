@@ -23,3 +23,5 @@ Windows, Linux and macOS build checks, WASM compilation and Chromium local-image
 
 ## Relinking between platforms
 `video-editor relink project.json <asset-id> <local-media-path>` re-probes the replacement file and applies an atomic metadata transaction. All clips retain their asset ID, timing and animations. A mismatched kind or shorter replacement that invalidates a clip is rejected. The desktop media pool accepts the new path and relinks a selected asset. Browser relinking remains local, checks the duration against all existing trims before replacing the file reference, and uses file objects in memory. Newly added captions lock the currently selected default font ID when available. Imported fonts and the default selection are tested across browser reloads.
+
+Bundled repository fonts are discovered recursively at build time and automatically available on browser startup. Native apps also scan their sibling fonts folder directly at runtime. Browser-local files require explicit browser file permission.
