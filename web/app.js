@@ -206,8 +206,8 @@ async function boot(){
       await audio.resume();
       const p=model(),generation=projectGeneration;
       if(audioVersion!==generation||!audioMix){
-        audioMix=await audio.mix(engine,p,media,(n,total)=>status("Preparing audio "+Math.round(100*n/total)+"%"),controller.signal);
-        controller.signal.throwIfAborted();audioVersion=generation;
+        const mixed=await audio.mix(engine,p,media,(n,total)=>status("Preparing audio "+Math.round(100*n/total)+"%"),controller.signal);
+        controller.signal.throwIfAborted();if(generation!==projectGeneration)throw Error("Project changed");audioMix=mixed;audioVersion=generation;
       }
       controller.signal.throwIfAborted();if(generation!==projectGeneration)throw Error("Project changed");
       preparing=null;playing=true;$("play").textContent="Pause";

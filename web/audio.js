@@ -21,7 +21,7 @@ export class BrowserAudio {
   async mix(engine,project,media,progress=()=>{},signal){
     const total=Math.ceil(project.duration/5);
     if(!Number.isSafeInteger(total)||total<1||total*8>MAX_BYTES)throw Error("Browser mix exceeds 128 MiB PCM limit; use native export");
-    const sources=new Map();
+    const sources=new Map();let sourceBytes=0;
     for(const clip of project.clips){
       const asset=project.assets[clip.asset];
       if(clip.gain===0||asset.kind==="image"||(!asset.has_audio&&asset.kind!=="audio"))continue;
@@ -29,7 +29,7 @@ export class BrowserAudio {
       signal?.throwIfAborted();
       const file=media.get(clip.asset)?.file;
       if(!file)throw Error("Relink audio source "+asset.path);
-      sources.set(clip.asset,await this.decode(file));
+      const decoded=await this.decode(file);signal?.throwIfAborted();sourceBytes+=decoded.byteLength;if(sourceBytes>MAX_BYTES)throw Error("Combined decoded audio exceeds browser memory budget; use native export");sources.set(clip.asset,decoded);
     }
     const out=new Float32Array(total*2);
     for(let at=0;at<total;at+=BLOCK){
@@ -40,7 +40,7 @@ export class BrowserAudio {
         if(!pcm)throw Error("Missing decoded audio");
         return pcm.subarray(s.source_sample*2,(s.source_sample+s.frames)*2);
       });
-      const lengths=Uint32Array.from(pieces,p=>p.length),input=new Float32Array(lengths.reduce((a,b)=>a+b,0));let pos=0;
+      const lengths=Uint32Array.from(pieces,p=>p.length),samples=lengths.reduce((a,b)=>a+b,0);if(samples*4>MAX_BYTES)throw Error("Overlapping audio exceeds browser block memory budget");const input=new Float32Array(samples);let pos=0;
       for(const piece of pieces){input.set(piece,pos);pos+=piece.length;}
       out.set(engine.mix_audio(at,frames,input,lengths),at*2);
       if(at%(BLOCK*16)===0){progress(at,total);await new Promise(r=>setTimeout(r,0));}

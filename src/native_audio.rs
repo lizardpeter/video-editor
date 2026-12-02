@@ -1,8 +1,8 @@
 //! Decode each referenced source to a temporary PCM cache; mix in bounded blocks.
 use anyhow::{bail,Context,Result};
-use std::{collections::{BTreeMap,BTreeSet},fs::File,io::{Read,Write,Seek,SeekFrom,BufWriter},path::{Path,PathBuf},process::Stdio};
+use std::{collections::{BTreeMap,BTreeSet},fs::File,io::{Read,Write,Seek,SeekFrom,BufWriter},path::Path,process::Stdio};
 use crate::{Project,MediaKind,project_root,audio::{self,Span}};
-pub struct Session{project:Project,_cache:tempfile::TempDir,files:BTreeMap<String,File>}
+pub struct Session{project:Project,files:BTreeMap<String,File>,_cache:tempfile::TempDir}
 impl Session{
     pub fn new(p:&Project,path:&Path)->Result<Self>{
         p.validate()?;

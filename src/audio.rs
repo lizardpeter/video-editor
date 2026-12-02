@@ -14,7 +14,7 @@ pub fn sample_floor(tick:i64)->Result<u64>{
     u64::try_from(i128::from(tick)*i128::from(RATE)/i128::from(TICKS_PER_SECOND)).context("Audio time overflow")
 }
 #[derive(Debug,Clone,Serialize)]
-pub struct Span{pub asset:String,pub source_sample:u64,pub output_offset:u64,pub frames:u64,pub gain:f64,pub local_tick:i64,pub duration:i64,pub fade_in:i64,pub fade_out:i64}
+pub struct Span{pub asset:String,pub source_sample:u64,pub output_offset:u64,pub frames:u64,pub gain:f64,pub local_tick:i64,pub duration:i64,pub fade_in:i64,pub fade_out:i64,#[serde(skip)]pub volume:crate::animation::Curve,#[serde(skip)]pub pan:crate::animation::Curve}
 pub fn plan(p:&Project,start:u64,frames:u64)->Result<Vec<Span>>{
     let end=start.checked_add(frames).context("Audio range overflow")?.min(sample_ceil(p.duration)?);
     let mut spans=vec![];
@@ -26,7 +26,7 @@ pub fn plan(p:&Project,start:u64,frames:u64)->Result<Vec<Span>>{
         if left>=right{continue}
         let source_sample=sample_floor(c.source_in)?.checked_add(left-first).context("Source sample overflow")?;
         let local_tick=i64::try_from(i128::from(left)*5-i128::from(c.start)).context("Audio local time overflow")?;
-        spans.push(Span{asset:c.asset.clone(),source_sample,output_offset:left-start,frames:right-left,gain:c.gain,local_tick,duration:c.duration,fade_in:c.fade_in,fade_out:c.fade_out});
+        spans.push(Span{asset:c.asset.clone(),source_sample,output_offset:left-start,frames:right-left,gain:c.gain,local_tick,duration:c.duration,fade_in:c.fade_in,fade_out:c.fade_out,volume:c.volume.clone(),pan:c.pan.clone()});
     }
     Ok(spans)
 }
@@ -44,8 +44,12 @@ where F:FnMut(&Span)->Result<Vec<f32>>{
             let local=span.local_tick+5*i as i64;
             let fade_in=if span.fade_in==0{1.0}else{(local as f64/span.fade_in as f64).clamp(0.0,1.0)};
             let fade_out=if span.fade_out==0{1.0}else{((span.duration-local) as f64/span.fade_out as f64).clamp(0.0,1.0)};
-            let gain=span.gain.clamp(0.0,64.0)*fade_in*fade_out;
-            for (a,&s) in dst.iter_mut().zip(src){if s.is_finite(){*a+=f64::from(s.clamp(-1.0,1.0))*gain;}}
+            let vol=span.volume.sample(local);let pan=span.pan.sample(local);
+            let volume=if vol.is_finite(){vol.clamp(0.0,4.0)}else{1.0};
+            let pan=if pan.is_finite(){pan.clamp(-1.0,1.0)}else{0.0};
+            let gain=span.gain.clamp(0.0,64.0)*fade_in*fade_out*volume;
+            let balance=[1.0-pan.max(0.0),1.0+pan.min(0.0)];
+            for (ch,(a,&s)) in dst.iter_mut().zip(src).enumerate(){if s.is_finite(){*a+=f64::from(s.clamp(-1.0,1.0))*gain*balance[ch];}}
         }
     }
     Ok(acc.into_iter().map(|v|v.clamp(-1.0,1.0) as f32).collect())
@@ -64,6 +68,16 @@ mod tests{
         let mut split=mix(&p,0,4,read).unwrap();split.extend(mix(&p,4,16,read).unwrap());assert_eq!(split,full);
         assert!(p.apply(&[Edit::SetAudioFades{id:"c".into(),fade_in:-1,fade_out:0}]).is_err());
         p.apply(&[Edit::TrimClip{id:"c".into(),source_in:0,duration:10}]).unwrap();assert_eq!(p.clips[0].fade_in,10);assert_eq!(p.clips[0].fade_out,10);
+    }
+    #[test]fn automated_volume_and_balance_are_sample_accurate(){
+        use crate::{Property,animation::{Curve,Keyframe,Easing}};
+        let mut p=Project::new(160,90,Rate{num:30,den:1},100);
+        let asset=Asset{path:"audio.wav".into(),kind:MediaKind::Audio,duration:100,has_audio:true,generator:None};
+        let curve=|a,b|Curve{default:a,keys:vec![Keyframe{tick:0,value:a,easing:Easing::Linear},Keyframe{tick:40,value:b,easing:Easing::Linear}]};
+        p.apply(&[Edit::AddAsset{id:"a".into(),asset},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,100,0)},Edit::SetCurve{id:"c".into(),property:Property::Volume,curve:curve(0.0,1.0)},Edit::SetCurve{id:"c".into(),property:Property::Pan,curve:curve(-1.0,1.0)}]).unwrap();
+        let read=|s:&Span|Ok(vec![0.5;s.frames as usize*2]);let full=mix(&p,0,20,read).unwrap();
+        assert_eq!(&full[0..2],&[0.0,0.0]);assert_eq!(&full[8..10],&[0.25,0.25]);assert_eq!(&full[16..18],&[0.0,0.5]);assert_eq!(&full[38..40],&[0.0,0.5]);
+        let mut split=mix(&p,0,7,read).unwrap();split.extend(mix(&p,7,13,read).unwrap());assert_eq!(full,split);
     }
     #[test]fn trim_delay_overlap_and_partition(){
         let mut p=Project::new(160,90,Rate{num:30,den:1},100);

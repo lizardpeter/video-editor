@@ -1559,6 +1559,131 @@
           ]
         }
       ]
+    },
+    "audio-soft-in": {
+      "name": "Soft audio entrance",
+      "category": "Audio",
+      "duration_ms": 900,
+      "tracks": [
+        {
+          "property": "volume",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "audio-soft-out": {
+      "name": "Soft audio exit",
+      "category": "Audio",
+      "duration_ms": 900,
+      "tracks": [
+        {
+          "property": "volume",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "audio-swell": {
+      "name": "Audio swell",
+      "category": "Audio",
+      "duration_ms": 900,
+      "tracks": [
+        {
+          "property": "volume",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.4,
+              "easing": "silk"
+            },
+            {
+              "at": 0.5,
+              "value": 1,
+              "easing": "silk"
+            },
+            {
+              "at": 1,
+              "value": 0.4,
+              "easing": "silk"
+            }
+          ]
+        }
+      ]
+    },
+    "stereo-sweep": {
+      "name": "Stereo sweep left to right",
+      "category": "Audio",
+      "duration_ms": 900,
+      "tracks": [
+        {
+          "property": "pan",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": -1,
+              "easing": "sine"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "sine"
+            }
+          ]
+        }
+      ]
+    },
+    "stereo-return": {
+      "name": "Stereo sweep and return",
+      "category": "Audio",
+      "duration_ms": 900,
+      "tracks": [
+        {
+          "property": "pan",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": -0.8,
+              "easing": "sine"
+            },
+            {
+              "at": 0.5,
+              "value": 0.8,
+              "easing": "sine"
+            },
+            {
+              "at": 1,
+              "value": -0.8,
+              "easing": "sine"
+            }
+          ]
+        }
+      ]
     }
   }
 }

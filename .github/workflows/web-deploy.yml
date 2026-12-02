@@ -35,6 +35,7 @@ jobs:
           node audio-smoke.mjs
           node font-smoke.mjs
           node preset-smoke.mjs
+          node generator-smoke.mjs
       - run: bash scripts/package-web.sh
       - uses: actions/upload-artifact@v4
         with:
