@@ -45,7 +45,10 @@ impl Session{
     }
     pub fn backend(&self)->&Backend{self.compositor.backend()}
     pub fn frame(&mut self,frame:u64)->Result<RgbaImage>{
-        let ticks=crate::temporal::frame_ticks(&self.project,frame)?;
+        self.delivery_frame(frame,self.project.fps,0,self.project.duration)
+    }
+    pub fn delivery_frame(&mut self,frame:u64,rate:crate::Rate,start:i64,end:i64)->Result<RgbaImage>{
+        let ticks=crate::temporal::export_ticks(&self.project,frame,rate,start,end)?;
         if ticks.len()==1{return self.frame_at(ticks[0])}
         let (w,h)=(self.project.width,self.project.height);
         let mut accumulator=crate::temporal::Accumulator::new_with_alpha(w,h,ticks.len() as u8,self.project.transparent)?;
@@ -121,30 +124,34 @@ pub fn preview(p:&Project,path:&Path,out:&Path,frame:u64,mode:Acceleration)->Res
 }
 enum ExportError{Pipeline(anyhow::Error),Encoder(anyhow::Error)}
 impl From<anyhow::Error> for ExportError{fn from(e:anyhow::Error)->Self{Self::Pipeline(e)}}
-pub fn render(p:&Project,path:&Path,out:&Path,mode:Acceleration)->Result<()>{
+pub fn render(p:&Project,path:&Path,out:&Path,mode:Acceleration)->Result<()>{render_interval(p,path,out,mode,0,p.duration)}
+pub fn render_interval(p:&Project,path:&Path,out:&Path,mode:Acceleration,start:i64,end:i64)->Result<()>{
+    anyhow::ensure!(start>=0&&start<end&&end<=p.duration,"Invalid video delivery range");
     if out.exists(){bail!("Output already exists")}
     p.validate()?;
     anyhow::ensure!(!p.transparent,"H.264 MP4 cannot preserve alpha; use PNG frame sequence or disable transparent canvas");
     let encoder=crate::encoder::select(p,mode);
-    match render_attempt(p,path,out,mode,&encoder,None,"mp4"){
+    match render_attempt(p,path,out,mode,&encoder,None,"mp4",start,end){
         Ok(())=>Ok(()),
         Err(ExportError::Pipeline(e))=>Err(e),
         Err(ExportError::Encoder(e)) if encoder.name!="libx264"=>{
             eprintln!("Hardware encoder {} failed: {e:#}; restarting export with CPU encoder",encoder.name);
-            render_attempt(p,path,out,mode,&crate::encoder::Encoder::cpu(),None,"mp4").map_err(|e|match e{ExportError::Pipeline(e)|ExportError::Encoder(e)=>e})
+            render_attempt(p,path,out,mode,&crate::encoder::Encoder::cpu(),None,"mp4",start,end).map_err(|e|match e{ExportError::Pipeline(e)|ExportError::Encoder(e)=>e})
         }
         Err(ExportError::Encoder(e))=>Err(e),
     }
 }
 /// Explicit SDR YUV range conversion uses software H.264 encoding; GPU
 /// compositing is still available. Automatic hardware delivery remains separate.
-pub fn render_range(p:&Project,path:&Path,out:&Path,mode:Acceleration,full:bool)->Result<()>{
+pub fn render_range(p:&Project,path:&Path,out:&Path,mode:Acceleration,full:bool)->Result<()>{render_color_interval(p,path,out,mode,full,0,p.duration)}
+pub fn render_color_interval(p:&Project,path:&Path,out:&Path,mode:Acceleration,full:bool,start:i64,end:i64)->Result<()>{
     p.validate()?;
     anyhow::ensure!(!out.exists(),"Output already exists");
     anyhow::ensure!(!p.transparent,"H.264 MP4 cannot preserve alpha");
-    render_attempt(p,path,out,mode,&crate::encoder::Encoder::cpu(),Some(full),"mp4").map_err(|e|match e{ExportError::Pipeline(e)|ExportError::Encoder(e)=>e})
+    render_attempt(p,path,out,mode,&crate::encoder::Encoder::cpu(),Some(full),"mp4",start,end).map_err(|e|match e{ExportError::Pipeline(e)|ExportError::Encoder(e)=>e})
 }
-pub fn render_alpha_format(p:&Project,path:&Path,out:&Path,mode:Acceleration,gif:bool)->Result<()>{
+pub fn render_alpha_format(p:&Project,path:&Path,out:&Path,mode:Acceleration,gif:bool)->Result<()>{render_alpha_interval(p,path,out,mode,gif,0,p.duration)}
+pub fn render_alpha_interval(p:&Project,path:&Path,out:&Path,mode:Acceleration,gif:bool,start:i64,end:i64)->Result<()>{
     p.validate()?;
     anyhow::ensure!(!out.exists(),"Output already exists");
     let (name,options,format)=if gif{
@@ -153,9 +160,10 @@ pub fn render_alpha_format(p:&Project,path:&Path,out:&Path,mode:Acceleration,gif
         ("prores_ks",vec!["-c:v","prores_ks","-profile:v","4","-pix_fmt","yuva444p10le","-alpha_bits","16"],"mov")
     };
     let encoder=crate::encoder::Encoder{name,init:vec![],video:options.into_iter().map(str::to_owned).collect()};
-    render_attempt(p,path,out,mode,&encoder,None,format).map_err(|e|match e{ExportError::Pipeline(e)|ExportError::Encoder(e)=>e})
+    render_attempt(p,path,out,mode,&encoder,None,format,start,end).map_err(|e|match e{ExportError::Pipeline(e)|ExportError::Encoder(e)=>e})
 }
-fn render_attempt(p:&Project,path:&Path,out:&Path,mode:Acceleration,encoder:&crate::encoder::Encoder,full_range:Option<bool>,format:&str)->std::result::Result<(),ExportError>{
+fn render_attempt(p:&Project,path:&Path,out:&Path,mode:Acceleration,encoder:&crate::encoder::Encoder,full_range:Option<bool>,format:&str,start:i64,end:i64)->std::result::Result<(),ExportError>{
+    if start<0||start>=end||end>p.duration{return Err(anyhow::anyhow!("Invalid delivery range").into());}
     let mut session=Session::new(p,path,mode)?;
     let temp=tempfile::tempdir_in(project_root(out)).context("Create export staging directory")?;
     let tmp=temp.path().canonicalize().context("Resolve export directory")?.join(format!("export.{format}"));
@@ -165,11 +173,11 @@ fn render_attempt(p:&Project,path:&Path,out:&Path,mode:Acceleration,encoder:&cra
     cmd.args(["-f","rawvideo","-pixel_format","rgba","-video_size",&format!("{}x{}",p.width,p.height),"-framerate",&fps,"-i","pipe:0"]);
     if format!="gif"{
         let pcm=temp.path().join("mix.f32");
-        crate::native_audio::raw_mix_mode(p,path,&pcm,format=="mov")?;
+        crate::native_audio::raw_mix_interval(p,path,&pcm,format=="mov",start,end)?;
         cmd.args(["-f","f32le","-ar","48000","-ac","2","-i"]).arg(&pcm);
         cmd.args(["-map","0:v","-map","1:a"]);
     }else{cmd.args(["-map","0:v","-an"]);}
-    cmd.args(["-t",&format!("{:.9}",seconds(p.duration))]);encoder.apply_video(&mut cmd);
+    cmd.args(["-t",&format!("{:.9}",seconds(end-start))]);encoder.apply_video(&mut cmd);
     if let Some(full)=full_range{
         let range=if full{"pc"}else{"tv"};
         let filter=format!("scale=in_range=pc:out_range={range}:out_color_matrix=bt709");
@@ -182,8 +190,8 @@ fn render_attempt(p:&Project,path:&Path,out:&Path,mode:Acceleration,encoder:&cra
     let result=(||->std::result::Result<(),ExportError>{
         let mut writer=BufWriter::new(child.stdin.take().ok_or_else(||ExportError::Encoder(anyhow::anyhow!("Encoder stdin")))?);
         let mut i=0;
-        while p.fps.frame_tick(i)?<p.duration{
-            let img=session.frame(i)?;
+        while p.fps.frame_tick(i)?<end-start{
+            let img=session.delivery_frame(i,p.fps,start,end)?;
             writer.write_all(img.as_raw()).map_err(|e|ExportError::Encoder(e.into()))?;
             i+=1;
         }
@@ -275,13 +283,15 @@ pub fn review_sheet(p:&Project,path:&Path,out:&Path,start:u64,end:u64,step:u64,c
 
 
 /// Lossless, silent WebP animation. Keeps one rendered frame at a time.
-pub fn render_webp(p:&Project,path:&Path,out:&Path,mode:Acceleration)->Result<()>{
+pub fn render_webp(p:&Project,path:&Path,out:&Path,mode:Acceleration)->Result<()>{render_webp_interval(p,path,out,mode,0,p.duration)}
+pub fn render_webp_interval(p:&Project,path:&Path,out:&Path,mode:Acceleration,start:i64,end:i64)->Result<()>{
+    anyhow::ensure!(start>=0&&start<end&&end<=p.duration,"Invalid WebP delivery range");
     anyhow::ensure!(!out.exists(),"Output already exists");
     let mut session=Session::new(p,path,mode)?;
     let mut writer=crate::webp_animation::Writer::new(p.width,p.height)?;
     let mut frame=0;
-    while p.fps.frame_tick(frame)?<p.duration{
-        let img=session.frame(frame)?;
+    while p.fps.frame_tick(frame)?<end-start{
+        let img=session.delivery_frame(frame,p.fps,start,end)?;
         writer.add(img.as_raw(),crate::webp_animation::frame_ms(frame,p.fps.num,p.fps.den)?)?;
         frame+=1;
     }
