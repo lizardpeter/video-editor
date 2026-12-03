@@ -96,7 +96,8 @@ impl Session{
         for (cap,raster) in p.captions.iter().zip(&self.captions){
             if tick<cap.words[0].start||tick>=cap.words.last().unwrap().end{continue}
             let img=raster.render_at(tick);let (w,h)=img.dimensions();
-            images.push((img,(p.width-w) as i32/2,p.height as i32-h as i32-p.height as i32/12,w,h,255,crate::compositor::ROT_Q,0,Default::default(),Default::default(),Default::default()));
+            let (x,y)=cap.style.position(p.width,p.height,w,h);
+            images.push((img,x,y,w,h,255,crate::compositor::ROT_Q,0,Default::default(),Default::default(),Default::default()));
         }
         let layers:Vec<_>=images.iter().map(|(image,x,y,width,height,opacity,cos_q,sin_q,color,blend,raster)|Layer{image,x:*x,y:*y,width:*width,height:*height,opacity:*opacity,cos_q:*cos_q,sin_q:*sin_q,color:*color,blend:*blend,raster:*raster}).collect();
         self.compositor.compose(p.width,p.height,&layers)
