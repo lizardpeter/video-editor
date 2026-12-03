@@ -21,12 +21,21 @@ try{
  const animated=await digest();assert.ok(animated.coverage>0);assert.notDeepEqual(animated,original);
  await create.getByLabel("Reveal preview %",{exact:true}).fill("100");
  await create.getByRole("button",{name:"Preview title",exact:true}).click();
+ const bare=await digest();
+ await create.getByLabel("Outer glow opacity",{exact:true}).fill("230");
+ await create.getByLabel("Glow softness (px)",{exact:true}).fill("5");
+ await create.getByLabel("Glow strength (%)",{exact:true}).fill("220");
+ await create.getByLabel("Shadow opacity",{exact:true}).fill("150");
+ await create.getByLabel("Shadow softness (px)",{exact:true}).fill("4");
+ await create.getByRole("button",{name:"Preview title",exact:true}).click();
+ const softened=await digest();assert.ok(softened.coverage>bare.coverage);assert.notEqual(softened.sum,bare.sum);
+ await create.getByRole("button",{name:"Preview title",exact:true}).click();
  await page.waitForFunction(()=>{const c=document.querySelector("#generator .title-preview");if(!c||c.width!==1280)return false;const d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;for(let i=3;i<d.length;i+=4)if(d[i]===255)return true;return false;});
  await create.getByRole("button",{name:"Create title asset",exact:true}).click();
  await page.getByRole("tab",{name:"Media",exact:true}).click();
  const card=page.locator("#assets .asset").filter({has:page.locator(".asset-label").filter({hasText:/^Title: STUDIO MOTION · generated$/})});
  await card.waitFor();
- const created=await page.evaluate(()=>Object.values(window.editorTest.getProject().assets));assert.equal(created.length,1);assert.equal(created[0].generator.title.text,"STUDIO MOTION");assert.equal(created[0].generator.title.reveal.mode,"character");assert.equal(created[0].generator.title.reveal.order,"center_out");assert.equal(created[0].generator.title.reveal.start_rotation,-25);assert.equal(created[0].generator.title.reveal.start_scale,0.6);
+ const created=await page.evaluate(()=>Object.values(window.editorTest.getProject().assets));assert.equal(created.length,1);assert.equal(created[0].generator.title.text,"STUDIO MOTION");assert.equal(created[0].generator.title.reveal.mode,"character");assert.equal(created[0].generator.title.reveal.order,"center_out");assert.equal(created[0].generator.title.reveal.start_rotation,-25);assert.equal(created[0].generator.title.reveal.start_scale,0.6);assert.equal(created[0].generator.title.glow[3],230);assert.equal(created[0].generator.title.glow_blur,5);assert.equal(created[0].generator.title.shadow_blur,4);
  await card.getByRole("button",{name:"Source",exact:true}).click();
  await page.waitForSelector("#source-preview canvas");
  await card.getByRole("button",{name:"Insert",exact:true}).click();
@@ -41,10 +50,12 @@ try{
  await wrapped.getByLabel("Title canvas width",{exact:true}).fill("400");
  await wrapped.getByLabel("Font size (px)",{exact:true}).fill("88");
  await wrapped.getByLabel("Wrap words to canvas",{exact:true}).check();
+ await wrapped.getByLabel("Outer glow opacity",{exact:true}).fill("0");
+ await wrapped.getByLabel("Shadow opacity",{exact:true}).fill("0");
  await wrapped.getByRole("button",{name:"Apply title changes",exact:true}).click();
  await page.waitForFunction(()=>{const a=Object.values(window.editorTest.getProject().assets)[0];return a.generator.width===400&&a.generator.title.wrap_words===true&&a.generator.title.text==="MOTION DESIGN";});
  await page.screenshot({path:"web-title.png"});
  await page.evaluate(()=>window.editorTest.flushDraft());await page.reload();await page.waitForSelector('body[data-ready="true"]');
- const restored=await page.evaluate(()=>Object.values(window.editorTest.getProject().assets)[0].generator);assert.equal(restored.title.text,"MOTION DESIGN");assert.equal(restored.title.wrap_words,true);assert.equal(restored.width,400);assert.equal(restored.title.reveal.order,"center_out");assert.equal(restored.title.reveal.start_scale,0.6);assert.equal(restored.title.reveal.start_rotation,-25);
+ const restored=await page.evaluate(()=>Object.values(window.editorTest.getProject().assets)[0].generator);assert.equal(restored.title.text,"MOTION DESIGN");assert.equal(restored.title.wrap_words,true);assert.equal(restored.width,400);assert.equal(restored.title.reveal.order,"center_out");assert.equal(restored.title.reveal.start_scale,0.6);assert.equal(restored.title.reveal.start_rotation,-25);assert.equal(restored.title.glow_blur,5);assert.equal(restored.title.shadow_blur,4);assert.equal(restored.title.glow_strength,220);
  console.log("Title generator UI, real font preview, source monitor, timeline reveal, editing and persistence passed");
 }finally{await browser.close();}
