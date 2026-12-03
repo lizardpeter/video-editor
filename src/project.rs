@@ -85,15 +85,24 @@ pub struct CaptionStyle{
     pub size_ratio:f64,pub fill:[u8;3],pub highlight:[u8;3],pub outline:[u8;3],pub outline_em:f64,
     pub shadow:[u8;3],pub shadow_opacity:u8,pub shadow_x_em:f64,pub shadow_y_em:f64,
     pub word_pop:f64,pub pop_ticks:i64,
+    /// Canvas-relative offsets from the legacy bottom-center position.
+    pub offset_x:f64,pub offset_y:f64,
 }
 impl Default for CaptionStyle{
-    fn default()->Self{Self{size_ratio:0.0625,fill:[255,255,255],highlight:[255,224,0],outline:[0,0,0],outline_em:1.0/18.0,shadow:[0,0,0],shadow_opacity:0,shadow_x_em:0.04,shadow_y_em:0.08,word_pop:0.0,pop_ticks:48000}}
+    fn default()->Self{Self{size_ratio:0.0625,fill:[255,255,255],highlight:[255,224,0],outline:[0,0,0],outline_em:1.0/18.0,shadow:[0,0,0],shadow_opacity:0,shadow_x_em:0.04,shadow_y_em:0.08,word_pop:0.0,pop_ticks:48000,offset_x:0.0,offset_y:0.0}}
 }
 impl CaptionStyle{
     pub fn valid(&self)->bool{
         (0.01..=0.15).contains(&self.size_ratio)&&(0.0..=0.15).contains(&self.outline_em)
         &&(-0.5..=0.5).contains(&self.shadow_x_em)&&(-0.5..=0.5).contains(&self.shadow_y_em)
-        &&(0.0..=0.5).contains(&self.word_pop)&&(1..=240000).contains(&self.pop_ticks)
+        &&(0.0..=0.5).contains(&self.word_pop)&&(1..=240000).contains(&self.pop_ticks)&&(-1.0..=1.0).contains(&self.offset_x)&&(-1.0..=1.0).contains(&self.offset_y)
+    }
+    /// Shared placement for all render paths. Clamp the whole caption to the canvas.
+    pub fn position(&self,canvas_w:u32,canvas_h:u32,w:u32,h:u32)->(i32,i32){
+        let max_x=canvas_w.saturating_sub(w) as i32;let max_y=canvas_h.saturating_sub(h) as i32;
+        let x=max_x/2+(self.offset_x*f64::from(canvas_w)).round() as i32;
+        let y=max_y-canvas_h as i32/12+(self.offset_y*f64::from(canvas_h)).round() as i32;
+        (x.clamp(0,max_x),y.clamp(0,max_y))
     }
     pub fn scale_at(&self,word:&Word,tick:i64)->f64{
         if tick<word.start||tick>=word.end{return 1.0}
@@ -169,6 +178,8 @@ pub enum Edit {
     AddCaption {caption:Caption},
     SetCaptionFont {id:String,font_id:String},
     SetCaptionStyle {id:String,style:CaptionStyle},
+    SetCaptionWords {id:String,words:Vec<Word>},
+    RemoveCaption {id:String},
 }
 impl Project {
     pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,motion_blur:Default::default(),assets:BTreeMap::new(),clips:vec![],tracks:BTreeMap::new(),captions:vec![]}}
@@ -287,6 +298,8 @@ impl Project {
                 },
                 Edit::RemoveKeyframe{id,property,tick}=>{if !property.curve(p.clip_mut(id)?).remove_key(*tick){bail!("No keyframe at tick {tick}")}},
                 Edit::AddCaption{caption}=>p.captions.push(caption.clone()),
+                Edit::SetCaptionWords{id,words}=>p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.words=words.clone(),
+                Edit::RemoveCaption{id}=>{let i=p.captions.iter().position(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?;p.captions.remove(i);},
                 Edit::SetCaptionStyle{id,style}=>p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.style=style.clone(),
                 Edit::SetCaptionFont{id,font_id}=>p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.font_id=Some(font_id.clone()),
             }
