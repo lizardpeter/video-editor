@@ -119,7 +119,7 @@ pub fn validate_generator(g:&video_editor::generator::Generator)->anyhow::Result
  Ok(())
 }
 pub fn title_controls(ui:&mut egui::Ui,g:&mut video_editor::generator::Generator,fonts:&[video_editor::fonts::FontInfo],catalog:&video_editor::presets::Catalog){
- use video_editor::title::{Align,VerticalAlign,RevealMode};
+ use video_editor::title::{Align,VerticalAlign,RevealMode,RevealOrder};
  let Some(t)=g.title.as_mut() else{return};
  ui.label("Title text");ui.add(egui::TextEdit::multiline(&mut t.text).desired_rows(3));
  let label=fonts.iter().find(|f|f.id==t.font_id).map(|f|format!("{} {}",f.family,f.style)).unwrap_or_else(||"Select font".into());
@@ -140,7 +140,14 @@ pub fn title_controls(ui:&mut egui::Ui,g:&mut video_editor::generator::Generator
    let mut delay=t.reveal.delay_ticks as f64/TICKS_PER_SECOND as f64;let mut duration=t.reveal.duration_ticks as f64/TICKS_PER_SECOND as f64;
    if ui.add(egui::DragValue::new(&mut delay).range(0.0..=600.0).speed(0.01).suffix(" s delay")).changed(){t.reveal.delay_ticks=(delay*TICKS_PER_SECOND as f64).round() as i64;}
    if ui.add(egui::DragValue::new(&mut duration).range(1.0/TICKS_PER_SECOND as f64..=600.0).speed(0.01).suffix(" s reveal")).changed(){t.reveal.duration_ticks=(duration*TICKS_PER_SECOND as f64).round() as i64;}
-   ui.add(egui::Slider::new(&mut t.reveal.stagger,0.0..=0.95).text("Stagger"));ui.add(egui::Slider::new(&mut t.reveal.offset_y,-512.0..=512.0).text("Slide px"));
+   ui.add(egui::Slider::new(&mut t.reveal.stagger,0.0..=0.95).text("Stagger"));ui.add(egui::Slider::new(&mut t.reveal.offset_y,-512.0..=512.0).text("Slide Y px"));
+   egui::ComboBox::from_id_salt("title-reveal-order").selected_text(format!("{:?}",t.reveal.order)).show_ui(ui,|ui|{for v in RevealOrder::ALL{ui.selectable_value(&mut t.reveal.order,v,format!("{v:?}"));}});
+   if t.reveal.mode!=RevealMode::Typewriter{
+     ui.add(egui::Slider::new(&mut t.reveal.offset_x,-512.0..=512.0).text("Slide X px"));
+     ui.add(egui::Slider::new(&mut t.reveal.start_scale,0.1..=2.0).text("Starting scale"));
+     ui.add(egui::Slider::new(&mut t.reveal.start_rotation,-180.0..=180.0).text("Starting rotation °"));
+     ui.checkbox(&mut t.reveal.fade,"Fade in during reveal");
+   }
    let label=catalog.easings.values().find(|e|e.easing==t.reveal.easing).map(|e|e.name.as_str()).unwrap_or("Custom easing");
    egui::ComboBox::from_id_salt("title-easing").selected_text(label).show_ui(ui,|ui|{for e in catalog.easings.values(){ui.selectable_value(&mut t.reveal.easing,e.easing,&e.name);}});
  }
