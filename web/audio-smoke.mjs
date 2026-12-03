@@ -40,6 +40,17 @@ try{
  const ducked=await page.evaluate(async()=>{const pcm=await window.editorTest.mixAudio();const mean=(a,b)=>{let sum=0;for(let i=a;i<b;i++)sum+=Math.abs(pcm[i*2]);return sum/(b-a);};return [mean(26400,28800),mean(34800,37200),mean(46800,49200)];});
  assert.ok(ducked[0]>0.05&&ducked[1]<ducked[0]*0.12&&ducked[2]>ducked[0]*0.9,JSON.stringify(ducked));
 
+ // Exercise actual project DSP and a range beginning after nonzero filter history.
+ const master=await page.evaluate(async()=>{
+   const e=window.editorTest;
+   e.apply([{op:"set_master_audio",settings:{eq:[{hz:440,q:1,gain_db:6}],compressor:{enabled:true,threshold_db:-24,ratio:3,attack_ms:1,release_ms:80,makeup_db:12},limiter:{enabled:true,ceiling_db:-12,release_ms:60}}}]);
+   const full=await e.mixAudio(),part=await e.mixAudio({audioStart:35001,audioEnd:46003});
+   const peak=full.reduce((m,v)=>Math.max(m,Math.abs(v)),0);
+   const same=part.every((v,i)=>v===full[35001*2+i]);
+   e.apply([{op:"set_master_audio",settings:{}}]);
+   return {peak,same,length:part.length};
+ });
+ assert.equal(master.same,true);assert.equal(master.length,22004);assert.ok(master.peak<=Math.pow(10,-12/20)+1e-7&&master.peak>0.15,JSON.stringify(master));
  const pause=Buffer.from(buffer);pause.fill(0,44+12000*4,44+36000*4);
  await page.locator("#import").setInputFiles({name:"pause.wav",mimeType:"audio/wav",buffer:pause});
  await page.locator("#assets .asset").filter({hasText:"pause.wav"}).getByRole("button",{name:"Insert",exact:true}).click();
