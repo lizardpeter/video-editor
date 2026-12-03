@@ -171,7 +171,7 @@ Agents can apply the same settings atomically:
 ```json
 [{"op":"set_master_audio","settings":{"eq":[{"hz":1000,"q":1,"gain_db":-3}],"compressor":{"enabled":true,"threshold_db":-18,"ratio":3,"attack_ms":10,"release_ms":100,"makeup_db":0},"limiter":{"enabled":true,"ceiling_db":-1,"release_ms":80}}}]
 ```
-These are illustrative settings, not automatic mastering. Use an empty settings object to reset. The native session and browser processor retain filter state across blocks and pre-roll from timeline zero for exact selected-range output; long ranges can require processing earlier audio. Float32 WAV retains headroom unless intentionally limited. Audio audits measure the post-effects signal before output saturation. The legacy FFmpeg-only renderer rejects active effects. Per-clip effects, buses, noise reduction, look-ahead and true-peak limiting remain future work.
+These are illustrative settings, not automatic mastering. Use an empty settings object to reset. The native session and browser processor retain filter state across blocks and pre-roll from timeline zero for exact selected-range output; long ranges can require processing earlier audio. Float32 WAV retains headroom unless intentionally limited. Audio audits measure the post-effects signal before output saturation. The legacy FFmpeg-only renderer rejects active effects. Buses, noise reduction, look-ahead and true-peak limiting remain future work.
 
 
 ### Independent track processing
@@ -188,3 +188,10 @@ Agent example (illustrative, not automatic settings):
 [{"op":"set_track_audio","track":1,"settings":{"filters":{"highpass_hz":80},"gate":{"enabled":true,"threshold_db":-45,"hysteresis_db":6,"range_db":24},"deesser":{"enabled":true,"hz":6000,"threshold_db":-24,"max_reduction_db":6}}}]
 ```
 Both native and browser project inspectors expose the controls. Regression tests measure filter attenuation at low/high frequencies, passband gain, gate attenuation, high-frequency de-essing, and block partition invariance. Browser integration exercises real imported audio. True-peak limiting, per-clip effects, sends and spectral noise reduction remain outstanding.
+
+
+### Clip effects and explicit loudness planning
+
+The same DSP settings can be attached to individual clips with `set_clip_audio` (id, settings), in addition to tracks and master. The browser effect-target selector and desktop inspector expose audio-bearing clips. Clip effects process source samples before gain, fades, pan and ducking; filters start at the clip in-point and stop at its out-point. Split and duplicate copy the settings, but the newly created clip starts a fresh effect state. Track effects continue across gaps. Output gain (-60 to +24 dB) is available on all chains immediately before the optional sample-peak limiter.
+
+Native agents can explicitly request `video-editor loudness-plan project.json --target-lufs -16 --ceiling-dbtp -1.5`. It measures the actual Float32 timeline mix with FFmpeg loudnorm, proposes a bounded linear master gain constrained by measured true peak, renders temporary PCM with that gain and remeasures it. It reports the original revision, initial and proposed measurements, target and peak flags, and atomic edit array. It does not modify the project. An enabled master limiter is rejected because its nonlinear response invalidates the linear gain assumption. Silent or non-finite loudness cannot be normalized. Peak-limited material may not reach the requested target. Review the proposal, apply edits explicitly with the revision guard, then verify the compressed export with media-report. This is not a true-peak limiter or automatic mastering. Browser controls support output gain; the two-pass measurement planner is currently native-only.
