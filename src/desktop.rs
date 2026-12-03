@@ -374,9 +374,22 @@ impl eframe::App for Editor {
                 });});
                 if selected!=cap.font_id{if let Some(font_id)=selected{self.edit(&[Edit::SetCaptionFont{id:cap.id.clone(),font_id}]);}}
                 let mut style=cap.style.clone();let mut changed=false;
-                ui.add_enabled_ui(idle,|ui|{changed|=ui.add(egui::Slider::new(&mut style.size_ratio,0.01..=0.15).text("Font size")).changed();changed|=ui.add(egui::Slider::new(&mut style.word_pop,0.0..=0.5).text("Word pop")).changed();changed|=ui.add(egui::Slider::new(&mut style.outline_em,0.0..=0.15).text("Outline")).changed();changed|=ui.add(egui::Slider::new(&mut style.shadow_opacity,0..=255).text("Shadow")).changed();changed|=ui.add(egui::Slider::new(&mut style.offset_x,-1.0..=1.0).text("Horizontal position")).changed();changed|=ui.add(egui::Slider::new(&mut style.offset_y,-1.0..=1.0).text("Vertical position")).changed();changed|=ui.add(egui::Slider::new(&mut style.pop_ticks,1..=240000).text("Pop duration ticks")).changed();ui.horizontal(|ui|{ui.label("Fill");changed|=ui.color_edit_button_srgb(&mut style.fill).changed();ui.label("Highlight");changed|=ui.color_edit_button_srgb(&mut style.highlight).changed();});});
+                ui.add_enabled_ui(idle,|ui|{changed|=ui.add(egui::Slider::new(&mut style.size_ratio,0.01..=0.15).text("Font size")).changed();changed|=ui.add(egui::Slider::new(&mut style.word_pop,0.0..=0.5).text("Word pop")).changed();changed|=ui.add(egui::Slider::new(&mut style.outline_em,0.0..=0.30).text("Outline")).changed();changed|=ui.add(egui::Slider::new(&mut style.shadow_opacity,0..=255).text("Shadow")).changed();changed|=ui.add(egui::Slider::new(&mut style.offset_x,-1.0..=1.0).text("Horizontal position")).changed();changed|=ui.add(egui::Slider::new(&mut style.offset_y,-1.0..=1.0).text("Vertical position")).changed();changed|=ui.add(egui::Slider::new(&mut style.pop_ticks,1..=240000).text("Pop duration ticks")).changed();ui.horizontal(|ui|{ui.label("Fill");changed|=ui.color_edit_button_srgb(&mut style.fill).changed();ui.label("Highlight");changed|=ui.color_edit_button_srgb(&mut style.highlight).changed();});});
                 ui.add_enabled_ui(idle,|ui|{
                     ui.horizontal(|ui|{ui.label("Word animation");egui::ComboBox::from_id_salt(("caption-pulse",&cap.id)).selected_text(style.pop_mode.label()).show_ui(ui,|ui|{for mode in video_editor::CaptionPop::ALL{changed|=ui.selectable_value(&mut style.pop_mode,mode,mode.label()).changed();}});});
+                    ui.horizontal(|ui|{ui.label("Outline");changed|=ui.color_edit_button_srgb(&mut style.outline).changed();ui.label("Shadow");changed|=ui.color_edit_button_srgb(&mut style.shadow).changed();});
+                    changed|=ui.add(egui::Slider::new(&mut style.shadow_x_em,-0.5..=0.5).text("Shadow X")).changed();
+                    changed|=ui.add(egui::Slider::new(&mut style.shadow_y_em,-0.5..=0.5).text("Shadow Y")).changed();
+                    ui.collapsing("Keyword colors",|ui|{
+                        let words=self.p.caption_links.get(&cap.id).map(|l|&l.source.words).unwrap_or(&cap.words);
+                        for token in words.iter().map(|w|w.text.as_str()).collect::<std::collections::BTreeSet<_>>(){
+                            ui.push_id(token,|ui|{ui.horizontal(|ui|{
+                                ui.label(token);let mut color=style.word_colors.get(token).copied().unwrap_or(style.fill);
+                                if ui.color_edit_button_srgb(&mut color).changed(){style.word_colors.insert(token.into(),color);changed=true;}
+                                if ui.button("Reset").clicked(){changed|=style.word_colors.remove(token).is_some();}
+                            });});
+                        }
+                    });
                     changed|=ui.checkbox(&mut style.auto_fit,"Auto fit").changed();
                     changed|=ui.checkbox(&mut style.center_lines,"Center each line").changed();
                     changed|=ui.add(egui::Slider::new(&mut style.max_lines,0..=8).text("Maximum lines (0 = unlimited)")).changed();
