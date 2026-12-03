@@ -100,10 +100,10 @@ impl CaptionPop{
 }
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Default,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
-pub enum CaptionPreset{#[default]Classic,Creator,Impact,HighlightPill,GamingRed}
+pub enum CaptionPreset{#[default]Classic,Creator,Impact,HighlightPill,GamingRed,NeonCyan,NeonMagenta,NeonRed,SynthwavePurple,ToxicGreen}
 impl CaptionPreset{
-    pub const ALL:[Self;5]=[Self::Classic,Self::Creator,Self::Impact,Self::HighlightPill,Self::GamingRed];
-    pub fn label(self)->&'static str{match self{Self::Classic=>"Classic",Self::Creator=>"Creator pop",Self::Impact=>"Impact punch",Self::HighlightPill=>"Highlight pill",Self::GamingRed=>"Gaming red"}}
+    pub const ALL:[Self;10]=[Self::Classic,Self::Creator,Self::Impact,Self::HighlightPill,Self::GamingRed,Self::NeonCyan,Self::NeonMagenta,Self::NeonRed,Self::SynthwavePurple,Self::ToxicGreen];
+    pub fn label(self)->&'static str{match self{Self::Classic=>"Classic",Self::Creator=>"Creator pop",Self::Impact=>"Impact punch",Self::HighlightPill=>"Highlight pill",Self::GamingRed=>"Gaming red",Self::NeonCyan=>"Neon cyan",Self::NeonMagenta=>"Neon magenta",Self::NeonRed=>"Neon red",Self::SynthwavePurple=>"Synthwave purple",Self::ToxicGreen=>"Toxic green"}}
     pub fn style(self)->CaptionStyle{
         let mut s=CaptionStyle::default();
         match self{
@@ -111,6 +111,22 @@ impl CaptionPreset{
             Self::Creator=>{s.size_ratio=0.075;s.word_pop=0.16;s.pop_mode=CaptionPop::Spring;s.shadow_opacity=180;s.auto_fit=true;s.max_lines=2;s.center_lines=true;s.enter_ticks=19200;s.exit_ticks=14400;s.transition_slide_em=0.18;},
             Self::Impact=>{s.size_ratio=0.09;s.word_pop=0.25;s.pop_mode=CaptionPop::Punch;s.outline_em=0.085;s.shadow_opacity=200;s.auto_fit=true;s.max_lines=2;s.center_lines=true;},
             Self::GamingRed=>{s.size_ratio=0.115;s.fill=[255,0,0];s.highlight=[255,0,0];s.outline=[0,0,0];s.outline_em=0.12;s.auto_fit=true;s.max_lines=1;s.center_lines=true;},
+            Self::NeonCyan|Self::NeonMagenta|Self::NeonRed|Self::SynthwavePurple|Self::ToxicGreen=>{
+                let (fill,highlight,outline,outer,tight,tracking)=match self{
+                    Self::NeonCyan=>([210,249,255],[255,255,255],[4,27,43],[0,177,255,230],[70,240,255,240],0.05),
+                    Self::NeonMagenta=>([255,211,242],[255,255,255],[42,3,36],[255,0,154,230],[255,100,219,240],0.05),
+                    Self::NeonRed=>([255,90,80],[255,230,218],[37,2,2],[255,20,5,235],[255,116,63,240],0.04),
+                    Self::SynthwavePurple=>([234,211,255],[255,245,255],[30,9,65],[110,32,255,230],[245,91,255,240],0.07),
+                    Self::ToxicGreen=>([210,255,166],[248,255,231],[4,30,8],[31,255,16,230],[157,255,67,240],0.06),
+                    _=>unreachable!(),
+                };
+                s.size_ratio=0.075;s.fill=fill;s.highlight=highlight;s.outline=outline;s.outline_em=0.025;
+                s.glow=outer;s.glow_blur_em=0.20;s.glow_strength=245;
+                s.core_glow=tight;s.core_glow_blur_em=0.055;s.core_glow_strength=190;
+                s.active_glow_boost=65;s.tracking_em=tracking;s.word_spacing_em=0.40;
+                s.shadow_opacity=100;s.shadow_blur_em=0.04;s.shadow_x_em=0.0;s.shadow_y_em=0.035;
+                s.word_pop=0.10;s.pop_mode=CaptionPop::Spring;s.auto_fit=true;s.max_lines=2;s.center_lines=true;
+            },
             Self::HighlightPill=>{s.size_ratio=0.065;s.highlight=[18,20,24];s.active_background=[255,224,0,255];s.background_pad_em=0.13;s.background_radius_em=0.12;s.outline_em=0.0;s.word_pop=0.10;s.pop_mode=CaptionPop::Punch;s.auto_fit=true;s.max_lines=2;s.center_lines=true;},
         }
         s
@@ -127,6 +143,9 @@ pub struct CaptionStyle{
     pub tracking_em:f64,pub word_spacing_em:f64,
     pub shadow:[u8;3],pub shadow_opacity:u8,pub shadow_x_em:f64,pub shadow_y_em:f64,
     pub shadow_blur_em:f64,pub glow:[u8;4],pub glow_blur_em:f64,pub glow_strength:u32,
+    /// Tight halo and additional gain on the currently spoken word. Zero alpha/boost disables each.
+    pub core_glow:[u8;4],pub core_glow_blur_em:f64,pub core_glow_strength:u32,
+    pub active_glow_boost:u32,pub glow_flicker:f64,
     pub word_pop:f64,pub pop_ticks:i64,
     /// Canvas-relative offsets from the legacy bottom-center position.
     pub offset_x:f64,pub offset_y:f64,
@@ -136,13 +155,20 @@ pub struct CaptionStyle{
     pub enter_ticks:i64,pub exit_ticks:i64,pub transition_slide_em:f64,
 }
 impl Default for CaptionStyle{
-    fn default()->Self{Self{size_ratio:0.0625,fill:[255,255,255],highlight:[255,224,0],outline:[0,0,0],outline_em:1.0/18.0,word_colors:BTreeMap::new(),tracking_em:0.0,word_spacing_em:0.30,shadow:[0,0,0],shadow_opacity:0,shadow_x_em:0.04,shadow_y_em:0.08,shadow_blur_em:0.0,glow:[255,64,32,0],glow_blur_em:0.12,glow_strength:150,word_pop:0.0,pop_ticks:48000,offset_x:0.0,offset_y:0.0,pop_mode:CaptionPop::Sine,auto_fit:false,max_lines:0,center_lines:false,active_background:[255,224,0,0],background_pad_em:0.12,background_radius_em:0.10,enter_ticks:0,exit_ticks:0,transition_slide_em:0.0}}
+    fn default()->Self{Self{size_ratio:0.0625,fill:[255,255,255],highlight:[255,224,0],outline:[0,0,0],outline_em:1.0/18.0,word_colors:BTreeMap::new(),tracking_em:0.0,word_spacing_em:0.30,shadow:[0,0,0],shadow_opacity:0,shadow_x_em:0.04,shadow_y_em:0.08,shadow_blur_em:0.0,glow:[255,64,32,0],glow_blur_em:0.12,glow_strength:150,core_glow:[255,255,255,0],core_glow_blur_em:0.05,core_glow_strength:150,active_glow_boost:0,glow_flicker:0.0,word_pop:0.0,pop_ticks:48000,offset_x:0.0,offset_y:0.0,pop_mode:CaptionPop::Sine,auto_fit:false,max_lines:0,center_lines:false,active_background:[255,224,0,0],background_pad_em:0.12,background_radius_em:0.10,enter_ticks:0,exit_ticks:0,transition_slide_em:0.0}}
 }
 impl CaptionStyle{
     pub fn valid(&self)->bool{
         (0.01..=0.15).contains(&self.size_ratio)&&(0.0..=0.30).contains(&self.outline_em)&&(-0.1..=0.5).contains(&self.tracking_em)&&(0.0..=1.0).contains(&self.word_spacing_em)&&self.word_colors.len()<=256&&self.word_colors.keys().all(|w|!w.trim().is_empty()&&w.len()<=512&&!w.chars().any(char::is_control))
-        &&(-0.5..=0.5).contains(&self.shadow_x_em)&&(-0.5..=0.5).contains(&self.shadow_y_em)&&(0.0..=0.5).contains(&self.shadow_blur_em)&&(0.0..=0.5).contains(&self.glow_blur_em)&&self.glow_strength<=400
+        &&(-0.5..=0.5).contains(&self.shadow_x_em)&&(-0.5..=0.5).contains(&self.shadow_y_em)&&(0.0..=0.5).contains(&self.shadow_blur_em)&&(0.0..=0.5).contains(&self.glow_blur_em)&&self.glow_strength<=400&&(0.0..=0.25).contains(&self.core_glow_blur_em)&&self.core_glow_strength<=400&&self.active_glow_boost<=200&&(0.0..=0.5).contains(&self.glow_flicker)
         &&(0.0..=0.5).contains(&self.word_pop)&&(1..=240000).contains(&self.pop_ticks)&&(-1.0..=1.0).contains(&self.offset_x)&&(-1.0..=1.0).contains(&self.offset_y)&&self.max_lines<=8&&(0.0..=0.5).contains(&self.background_pad_em)&&(0.0..=0.5).contains(&self.background_radius_em)&&(0..=240000).contains(&self.enter_ticks)&&(0..=240000).contains(&self.exit_ticks)&&(-1.0..=1.0).contains(&self.transition_slide_em)
+    }
+    /// A smooth, deterministic modulation; no random state or wall clock.
+    pub fn glow_modulation(&self,tick:i64)->f64{
+        if self.glow_flicker==0.0{return 1.0}
+        let t=tick.rem_euclid(TICKS_PER_SECOND) as f64/TICKS_PER_SECOND as f64;
+        let wave=0.5+0.3*(std::f64::consts::TAU*3.0*t).sin()+0.2*(std::f64::consts::TAU*7.0*t+0.7).sin();
+        1.0-self.glow_flicker*wave.clamp(0.0,1.0)
     }
     pub fn word_color(&self,text:&str,active:bool)->[u8;3]{self.word_colors.get(text).copied().unwrap_or(if active{self.highlight}else{self.fill})}
     /// Shared placement for all render paths. Clamp the whole caption to the canvas.
