@@ -23,6 +23,7 @@ export function mountTitle(parent,{generator,getFonts,getDefault,getFontBytes,ge
  };
  const choice=(obj,key,label,items)=>{const el=node("select");for(const [id,name] of items)el.append(option(id,name));el.value=obj[key];el.onchange=()=>obj[key]=el.value;field(label,el);return el;};
  num(draft,"width","Title canvas width",1,4096);num(draft,"height","Title canvas height",1,4096);
+ const wrap=node("input");wrap.type="checkbox";wrap.checked=!!t.wrap_words;wrap.onchange=()=>t.wrap_words=wrap.checked;field("Wrap words to canvas",wrap);
  num(t,"font_px","Font size (px)",4,512);num(t,"tracking_em","Tracking (em)",-.1,.5,.01);num(t,"line_height","Line height",.8,3,.05);num(t,"padding","Padding (px)",0,256);
  choice(t,"align","Text alignment",[["left","Left"],["center","Center"],["right","Right"]]);
  choice(t,"vertical","Vertical alignment",[["top","Top"],["center","Center"],["bottom","Bottom"]]);
