@@ -100,16 +100,17 @@ impl CaptionPop{
 }
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Default,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
-pub enum CaptionPreset{#[default]Classic,Creator,Impact,HighlightPill}
+pub enum CaptionPreset{#[default]Classic,Creator,Impact,HighlightPill,GamingRed}
 impl CaptionPreset{
-    pub const ALL:[Self;4]=[Self::Classic,Self::Creator,Self::Impact,Self::HighlightPill];
-    pub fn label(self)->&'static str{match self{Self::Classic=>"Classic",Self::Creator=>"Creator pop",Self::Impact=>"Impact punch",Self::HighlightPill=>"Highlight pill"}}
+    pub const ALL:[Self;5]=[Self::Classic,Self::Creator,Self::Impact,Self::HighlightPill,Self::GamingRed];
+    pub fn label(self)->&'static str{match self{Self::Classic=>"Classic",Self::Creator=>"Creator pop",Self::Impact=>"Impact punch",Self::HighlightPill=>"Highlight pill",Self::GamingRed=>"Gaming red"}}
     pub fn style(self)->CaptionStyle{
         let mut s=CaptionStyle::default();
         match self{
             Self::Classic=>{},
             Self::Creator=>{s.size_ratio=0.075;s.word_pop=0.16;s.pop_mode=CaptionPop::Spring;s.shadow_opacity=180;s.auto_fit=true;s.max_lines=2;s.center_lines=true;s.enter_ticks=19200;s.exit_ticks=14400;s.transition_slide_em=0.18;},
             Self::Impact=>{s.size_ratio=0.09;s.word_pop=0.25;s.pop_mode=CaptionPop::Punch;s.outline_em=0.085;s.shadow_opacity=200;s.auto_fit=true;s.max_lines=2;s.center_lines=true;},
+            Self::GamingRed=>{s.size_ratio=0.115;s.fill=[255,0,0];s.highlight=[255,0,0];s.outline=[0,0,0];s.outline_em=0.12;s.auto_fit=true;s.max_lines=1;s.center_lines=true;},
             Self::HighlightPill=>{s.size_ratio=0.065;s.highlight=[18,20,24];s.active_background=[255,224,0,255];s.background_pad_em=0.13;s.background_radius_em=0.12;s.outline_em=0.0;s.word_pop=0.10;s.pop_mode=CaptionPop::Punch;s.auto_fit=true;s.max_lines=2;s.center_lines=true;},
         }
         s
@@ -120,6 +121,8 @@ impl CaptionPreset{
 #[serde(default)]
 pub struct CaptionStyle{
     pub size_ratio:f64,pub fill:[u8;3],pub highlight:[u8;3],pub outline:[u8;3],pub outline_em:f64,
+    /// Exact transcript token colors (override both ordinary and active fill).
+    pub word_colors:BTreeMap<String,[u8;3]>,
     pub shadow:[u8;3],pub shadow_opacity:u8,pub shadow_x_em:f64,pub shadow_y_em:f64,
     pub word_pop:f64,pub pop_ticks:i64,
     /// Canvas-relative offsets from the legacy bottom-center position.
@@ -130,14 +133,15 @@ pub struct CaptionStyle{
     pub enter_ticks:i64,pub exit_ticks:i64,pub transition_slide_em:f64,
 }
 impl Default for CaptionStyle{
-    fn default()->Self{Self{size_ratio:0.0625,fill:[255,255,255],highlight:[255,224,0],outline:[0,0,0],outline_em:1.0/18.0,shadow:[0,0,0],shadow_opacity:0,shadow_x_em:0.04,shadow_y_em:0.08,word_pop:0.0,pop_ticks:48000,offset_x:0.0,offset_y:0.0,pop_mode:CaptionPop::Sine,auto_fit:false,max_lines:0,center_lines:false,active_background:[255,224,0,0],background_pad_em:0.12,background_radius_em:0.10,enter_ticks:0,exit_ticks:0,transition_slide_em:0.0}}
+    fn default()->Self{Self{size_ratio:0.0625,fill:[255,255,255],highlight:[255,224,0],outline:[0,0,0],outline_em:1.0/18.0,word_colors:BTreeMap::new(),shadow:[0,0,0],shadow_opacity:0,shadow_x_em:0.04,shadow_y_em:0.08,word_pop:0.0,pop_ticks:48000,offset_x:0.0,offset_y:0.0,pop_mode:CaptionPop::Sine,auto_fit:false,max_lines:0,center_lines:false,active_background:[255,224,0,0],background_pad_em:0.12,background_radius_em:0.10,enter_ticks:0,exit_ticks:0,transition_slide_em:0.0}}
 }
 impl CaptionStyle{
     pub fn valid(&self)->bool{
-        (0.01..=0.15).contains(&self.size_ratio)&&(0.0..=0.15).contains(&self.outline_em)
+        (0.01..=0.15).contains(&self.size_ratio)&&(0.0..=0.30).contains(&self.outline_em)&&self.word_colors.len()<=256&&self.word_colors.keys().all(|w|!w.trim().is_empty()&&w.len()<=512&&!w.chars().any(char::is_control))
         &&(-0.5..=0.5).contains(&self.shadow_x_em)&&(-0.5..=0.5).contains(&self.shadow_y_em)
         &&(0.0..=0.5).contains(&self.word_pop)&&(1..=240000).contains(&self.pop_ticks)&&(-1.0..=1.0).contains(&self.offset_x)&&(-1.0..=1.0).contains(&self.offset_y)&&self.max_lines<=8&&(0.0..=0.5).contains(&self.background_pad_em)&&(0.0..=0.5).contains(&self.background_radius_em)&&(0..=240000).contains(&self.enter_ticks)&&(0..=240000).contains(&self.exit_ticks)&&(-1.0..=1.0).contains(&self.transition_slide_em)
     }
+    pub fn word_color(&self,text:&str,active:bool)->[u8;3]{self.word_colors.get(text).copied().unwrap_or(if active{self.highlight}else{self.fill})}
     /// Shared placement for all render paths. Clamp the whole caption to the canvas.
     pub fn position(&self,canvas_w:u32,canvas_h:u32,w:u32,h:u32)->(i32,i32){
         let max_x=canvas_w.saturating_sub(w) as i32;let max_y=canvas_h.saturating_sub(h) as i32;
