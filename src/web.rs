@@ -79,6 +79,16 @@ impl BrowserProject{
         let img=self.titles[asset].render_at(tick);
         let mut out=Vec::with_capacity(8+img.as_raw().len());out.extend(img.width().to_le_bytes());out.extend(img.height().to_le_bytes());out.extend(img.into_raw());Ok(out)
     })())}
+    pub fn caption_edits(&self,transcript:&str,options:&str,font:&[u8])->std::result::Result<String,JsValue>{js((||{
+        let words:Vec<crate::Word>=serde_json::from_str(transcript)?;
+        let mut opts:crate::captions::GroupOptions=serde_json::from_str(options)?;
+        let info=crate::fonts::info(font)?;
+        if opts.font_id.as_ref().is_some_and(|id|id!=&info.id){anyhow::bail!("Caption font hash mismatch")}
+        opts.font_id=Some(info.id);
+        let edits=crate::captions::group(&self.project,&words,&opts)?;
+        for edit in &edits{if let Edit::AddCaption{caption}=edit{CaptionRaster::from_bytes(caption,font,self.project.width,self.project.height)?;}}
+        Ok(serde_json::to_string(&edits)?)
+    })())}
     pub fn caption_rgba(&self,index:u32,frame:u32,font:&[u8])->std::result::Result<Vec<u8>,JsValue>{
         let tick=js(self.project.fps.frame_tick(u64::from(frame)))?;self.caption_at(index,tick as f64,font)
     }
