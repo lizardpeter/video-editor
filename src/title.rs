@@ -17,25 +17,45 @@ impl VerticalAlign{pub const ALL:[Self;3]=[Self::Top,Self::Center,Self::Bottom];
 #[serde(rename_all="snake_case")]
 pub enum RevealMode{#[default]None,Typewriter,Character,Word,Line}
 impl RevealMode{pub const ALL:[Self;5]=[Self::None,Self::Typewriter,Self::Character,Self::Word,Self::Line];}
+#[derive(Debug,Clone,Copy,PartialEq,Eq,Default,Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum RevealOrder{#[default]Forward,Reverse,CenterOut,OutsideIn}
+impl RevealOrder{
+ pub const ALL:[Self;4]=[Self::Forward,Self::Reverse,Self::CenterOut,Self::OutsideIn];
+ fn rank(self,index:usize,count:usize)->usize{
+   debug_assert!(index<count);
+   let center=(count-1)/2;
+   let center_rank=if count%2==0{
+     if index<=center{2*(center-index)}else{2*(index-center)-1}
+   }else if index<center{2*(center-index)-1}else{2*(index-center)};
+   match self{Self::Forward=>index,Self::Reverse=>count-1-index,Self::CenterOut=>center_rank,Self::OutsideIn=>count-1-center_rank}
+ }
+}
 #[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
 #[serde(default)]
-pub struct Reveal{pub mode:RevealMode,pub delay_ticks:i64,pub duration_ticks:i64,pub stagger:f64,pub offset_y:f64,pub easing:Easing}
-impl Default for Reveal{fn default()->Self{Self{mode:RevealMode::None,delay_ticks:0,duration_ticks:144000,stagger:0.65,offset_y:24.0,easing:Easing::TemporalBezier{outgoing_influence:0.12,incoming_influence:0.85,outgoing_velocity:0.0,incoming_velocity:0.0}}}}
+pub struct Reveal{
+ pub mode:RevealMode,pub delay_ticks:i64,pub duration_ticks:i64,pub stagger:f64,pub offset_y:f64,pub easing:Easing,
+ pub order:RevealOrder,pub offset_x:f64,pub start_scale:f64,pub start_rotation:f64,pub fade:bool,
+}
+impl Default for Reveal{fn default()->Self{Self{mode:RevealMode::None,delay_ticks:0,duration_ticks:144000,stagger:0.65,offset_y:24.0,order:RevealOrder::Forward,offset_x:0.0,start_scale:1.0,start_rotation:0.0,fade:true,easing:Easing::TemporalBezier{outgoing_influence:0.12,incoming_influence:0.85,outgoing_velocity:0.0,incoming_velocity:0.0}}}}
 impl Reveal{
  /// Once settled, the title source is immutable regardless of later clip transforms.
  pub fn settled_at(&self,tick:i64)->bool{self.mode==RevealMode::None||tick>=self.delay_ticks.saturating_add(self.duration_ticks)}
- pub fn valid(&self)->bool{(0..=144000000).contains(&self.delay_ticks)&&(1..=144000000).contains(&self.duration_ticks)&&(0.0..=0.95).contains(&self.stagger)&&(-512.0..=512.0).contains(&self.offset_y)&&self.easing.valid()}
- fn progress(&self,tick:i64,index:usize,count:usize)->(f64,f64){
-   if self.mode==RevealMode::None{return (1.0,0.0)}
-   if tick<self.delay_ticks{return (0.0,self.offset_y)}
+ pub fn valid(&self)->bool{(0..=144000000).contains(&self.delay_ticks)&&(1..=144000000).contains(&self.duration_ticks)&&(0.0..=0.95).contains(&self.stagger)&&(-512.0..=512.0).contains(&self.offset_y)&&(-512.0..=512.0).contains(&self.offset_x)&&(0.1..=2.0).contains(&self.start_scale)&&(-180.0..=180.0).contains(&self.start_rotation)&&self.easing.valid()}
+ // Return eased phase for an active unit, or None before its reveal.
+ fn phase(&self,tick:i64,index:usize,count:usize)->Option<f64>{
+   if self.mode==RevealMode::None{return Some(1.0)}
+   if tick<self.delay_ticks{return None}
+   if self.settled_at(tick){return Some(1.0)}
    let t=((i128::from(tick)-i128::from(self.delay_ticks)) as f64/self.duration_ticks as f64).clamp(0.0,1.0);
-   if self.mode==RevealMode::Typewriter{return (if index<((t*count as f64).floor() as usize){1.0}else{0.0},0.0)}
-   let stagger=if count<=1{0.0}else{self.stagger*index as f64/(count-1) as f64};
+   let rank=self.order.rank(index,count);
+   if self.mode==RevealMode::Typewriter{return if rank<((t*count as f64).floor() as usize){Some(1.0)}else{None}}
+   let stagger=if count<=1{0.0}else{self.stagger*rank as f64/(count-1) as f64};
    let span=if count<=1{1.0}else{1.0-self.stagger};
-   if t<stagger{return (0.0,self.offset_y)}
+   if t<stagger{return None}
    let local=((t-stagger)/span).clamp(0.0,1.0);
-   let e=self.easing.sample(local);let e=if e.is_finite(){e.clamp(-2.0,3.0)}else{local};
-   (e.clamp(0.0,1.0),self.offset_y*(1.0-e))
+   if local>=1.0{return Some(1.0)}
+   let e=self.easing.sample(local);Some(if e.is_finite(){e.clamp(-2.0,3.0)}else{local})
  }
 }
 #[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
@@ -60,7 +80,7 @@ impl Title{
 struct Bitmap{w:usize,h:usize,xmin:i32,ymin:i32,alpha:Vec<u8>,outline:Vec<u8>}
 struct Glyph{id:u16,x:i32,y:i32,unit:usize}
 struct Draft{id:u16,x:f64,y:f64,cluster:u32,word:usize,line:usize}
-pub struct TitleRaster{width:u32,height:u32,spec:Title,bitmaps:BTreeMap<u16,Bitmap>,glyphs:Vec<Glyph>,units:usize,bytes:usize}
+pub struct TitleRaster{width:u32,height:u32,spec:Title,bitmaps:BTreeMap<u16,Bitmap>,glyphs:Vec<Glyph>,units:usize,pivots:Vec<(f64,f64)>,bytes:usize}
 fn expanded(alpha:&[u8],w:usize,h:usize,r:usize)->Vec<u8>{
  if r==0||w==0||h==0{return vec![]}
  let ow=w+2*r;let oh=h+2*r;let mut dst=vec![0u8;ow*oh];
@@ -79,6 +99,39 @@ fn stamp(mask:&mut [u8],width:usize,height:usize,alpha:&[u8],w:usize,h:usize,x:i
  for yy in y0..y1{let row=(yy as i64-i64::from(y)) as usize*w;for xx in x0..x1{
    let v=(u16::from(alpha[row+(xx as i64-i64::from(x)) as usize])*u16::from(opacity)+127)/255;
    let d=&mut mask[yy*width+xx];*d=(*d).max(v as u8);
+ }}
+}
+// Inverse-map coverage pixels around the shared word/line/cluster pivot.
+ // Bilinear coverage preserves antialiasing during subpixel translation/rotation/scale.
+struct GlyphTransform{cx:f64,cy:f64,dx:f64,dy:f64,scale:f64,sin:f64,cos:f64}
+impl GlyphTransform{
+ fn forward(&self,x:f64,y:f64)->(f64,f64){
+   let x=(x-self.cx)*self.scale;let y=(y-self.cy)*self.scale;
+   (self.cx+self.dx+x*self.cos-y*self.sin,self.cy+self.dy+x*self.sin+y*self.cos)
+ }
+ fn inverse(&self,x:f64,y:f64)->(f64,f64){
+   let x=x-self.cx-self.dx;let y=y-self.cy-self.dy;
+   (self.cx+(x*self.cos+y*self.sin)/self.scale,self.cy+(-x*self.sin+y*self.cos)/self.scale)
+ }
+}
+fn stamp_transformed(mask:&mut [u8],width:usize,height:usize,alpha:&[u8],w:usize,h:usize,x:i32,y:i32,opacity:u8,t:&GlyphTransform){
+ if opacity==0||w==0||h==0{return}
+ // Extend by a half pixel for the bilinear filter's transparent border.
+ let left=x as f64-0.5;let top=y as f64-0.5;let right=x as f64+w as f64+0.5;let bottom=y as f64+h as f64+0.5;
+ let corners=[t.forward(left,top),t.forward(right,top),t.forward(left,bottom),t.forward(right,bottom)];
+ let x0=corners.iter().map(|p|p.0).fold(f64::INFINITY,f64::min).floor().clamp(0.0,width as f64) as usize;
+ let x1=corners.iter().map(|p|p.0).fold(f64::NEG_INFINITY,f64::max).ceil().clamp(0.0,width as f64) as usize;
+ let y0=corners.iter().map(|p|p.1).fold(f64::INFINITY,f64::min).floor().clamp(0.0,height as f64) as usize;
+ let y1=corners.iter().map(|p|p.1).fold(f64::NEG_INFINITY,f64::max).ceil().clamp(0.0,height as f64) as usize;
+ let read=|sx:i32,sy:i32|->f64{if sx>=0&&sy>=0&&(sx as usize)<w&&(sy as usize)<h{f64::from(alpha[sy as usize*w+sx as usize])}else{0.0}};
+ for yy in y0..y1{for xx in x0..x1{
+   let (sx,sy)=t.inverse(xx as f64+0.5,yy as f64+0.5);
+   let sx=sx-x as f64-0.5;let sy=sy-y as f64-0.5;
+   let ix=sx.floor() as i32;let iy=sy.floor() as i32;let fx=sx-ix as f64;let fy=sy-iy as f64;
+   let a=read(ix,iy)*(1.0-fx)+read(ix+1,iy)*fx;
+   let b=read(ix,iy+1)*(1.0-fx)+read(ix+1,iy+1)*fx;
+   let coverage=((a*(1.0-fy)+b*fy)*f64::from(opacity)/255.0).round() as u8;
+   let d=&mut mask[yy*width+xx];*d=(*d).max(coverage);
  }}
 }
 fn paint(dst:&mut Rgba<u8>,color:[u8;4],coverage:u8){
@@ -192,18 +245,35 @@ impl TitleRaster{
    let word_index:BTreeMap<_,_>=words.into_iter().enumerate().map(|(i,k)|(k,i)).collect();
    let line_index:BTreeMap<_,_>=drafts.iter().map(|d|d.line).collect::<BTreeSet<_>>().into_iter().enumerate().map(|(i,k)|(k,i)).collect();
    let units=match spec.reveal.mode{RevealMode::None=>1,RevealMode::Typewriter|RevealMode::Character=>cluster_index.len(),RevealMode::Word=>word_index.len(),RevealMode::Line=>line_index.len()};
-   let glyphs=drafts.into_iter().map(|g|{let unit=match spec.reveal.mode{RevealMode::None=>0,RevealMode::Typewriter|RevealMode::Character=>cluster_index[&(g.line,g.cluster)],RevealMode::Word=>word_index[&g.word],RevealMode::Line=>line_index[&g.line]};Glyph{id:g.id,x:g.x.round() as i32,y:g.y.round() as i32,unit}}).collect();
-   Ok(Self{width,height,spec:spec.clone(),bitmaps,glyphs,units,bytes:bytes_used})
+   let glyphs:Vec<Glyph>=drafts.into_iter().map(|g|{let unit=match spec.reveal.mode{RevealMode::None=>0,RevealMode::Typewriter|RevealMode::Character=>cluster_index[&(g.line,g.cluster)],RevealMode::Word=>word_index[&g.word],RevealMode::Line=>line_index[&g.line]};Glyph{id:g.id,x:g.x.round() as i32,y:g.y.round() as i32,unit}}).collect();
+   let mut bounds=vec![(f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY);units];
+   for g in &glyphs{let m=&bitmaps[&g.id];let b=&mut bounds[g.unit];b.0=b.0.min(g.x as f64);b.1=b.1.min(g.y as f64);b.2=b.2.max(g.x as f64+m.w as f64);b.3=b.3.max(g.y as f64+m.h as f64);}
+   let pivots=bounds.into_iter().map(|(l,t,r,b)|((l+r)*0.5,(t+b)*0.5)).collect();
+   Ok(Self{width,height,spec:spec.clone(),bitmaps,glyphs,units,pivots,bytes:bytes_used})
  }
- pub fn memory_bytes(&self)->usize{self.bytes+self.glyphs.len()*std::mem::size_of::<Glyph>()}
+ pub fn memory_bytes(&self)->usize{self.bytes+self.glyphs.len()*std::mem::size_of::<Glyph>()+self.pivots.len()*std::mem::size_of::<(f64,f64)>()}
  pub fn render_at(&self,tick:i64)->RgbaImage{
    if self.spec.reveal.mode!=RevealMode::None&&tick<self.spec.reveal.delay_ticks{return RgbaImage::new(self.width,self.height)}
    let w=self.width as usize;let h=self.height as usize;let mut fill=vec![0u8;w*h];let mut outline=if self.spec.outline_px>0{vec![0u8;w*h]}else{vec![]};
    for g in &self.glyphs{
-     let (alpha,offset)=self.spec.reveal.progress(tick,g.unit,self.units);let a=(alpha*255.0).round() as u8;if a==0{continue}
-     let m=&self.bitmaps[&g.id];let y=g.y+offset.round() as i32;
-     stamp(&mut fill,w,h,&m.alpha,m.w,m.h,g.x,y,a);
-     if !outline.is_empty()&&!m.outline.is_empty(){let r=self.spec.outline_px as usize;stamp(&mut outline,w,h,&m.outline,m.w+2*r,m.h+2*r,g.x-r as i32,y-r as i32,a);}
+     let reveal=&self.spec.reveal;let Some(phase)=reveal.phase(tick,g.unit,self.units)else{continue};
+     let a=if reveal.fade{(phase.clamp(0.0,1.0)*255.0).round() as u8}else{255};if a==0{continue}
+     let m=&self.bitmaps[&g.id];let remaining=1.0-phase;
+     let dx=reveal.offset_x*remaining;let dy=reveal.offset_y*remaining;
+     let scale=(1.0+(reveal.start_scale-1.0)*remaining).clamp(0.05,3.0);
+     let rotation=reveal.start_rotation*remaining;
+     let r=self.spec.outline_px as usize;
+     if dx==0.0&&scale==1.0&&rotation==0.0{
+       // Preserve the original integer vertical-only reveal exactly, including settled pixels.
+       let y=g.y+dy.round() as i32;
+       stamp(&mut fill,w,h,&m.alpha,m.w,m.h,g.x,y,a);
+       if !outline.is_empty()&&!m.outline.is_empty(){stamp(&mut outline,w,h,&m.outline,m.w+2*r,m.h+2*r,g.x-r as i32,y-r as i32,a);}
+     }else{
+       let (cx,cy)=self.pivots[g.unit];let (sin,cos)=rotation.to_radians().sin_cos();
+       let t=GlyphTransform{cx,cy,dx,dy,scale,sin,cos};
+       stamp_transformed(&mut fill,w,h,&m.alpha,m.w,m.h,g.x,g.y,a,&t);
+       if !outline.is_empty()&&!m.outline.is_empty(){stamp_transformed(&mut outline,w,h,&m.outline,m.w+2*r,m.h+2*r,g.x-r as i32,g.y-r as i32,a,&t);}
+     }
    }
    let mut img=RgbaImage::new(self.width,self.height);
    for (x,y,dst) in img.enumerate_pixels_mut(){
@@ -227,7 +297,24 @@ impl TitleRaster{
  }
  #[test]fn reveal_settles_only_after_its_window(){
    let r=Reveal{mode:RevealMode::Word,delay_ticks:100,duration_ticks:200,easing:Easing::Steps{count:4,jump_start:true},..Default::default()};
-   assert!(!r.settled_at(299));assert!(r.settled_at(300));assert_eq!(r.progress(101,3,4).0,0.0);assert_eq!(r.progress(300,3,4),(1.0,0.0));assert!(Reveal::default().settled_at(0));
+   assert!(!r.settled_at(299));assert!(r.settled_at(300));assert_eq!(r.phase(101,3,4),None);assert_eq!(r.phase(300,3,4),Some(1.0));assert!(Reveal::default().settled_at(0));
+ }
+ #[test]fn reveal_order_is_a_permutation_and_center_is_first(){
+   for n in 1..=32{for order in RevealOrder::ALL{let mut ranks=(0..n).map(|i|order.rank(i,n)).collect::<Vec<_>>();ranks.sort_unstable();assert_eq!(ranks,(0..n).collect::<Vec<_>>());}}
+   assert_eq!((0..5).map(|i|RevealOrder::CenterOut.rank(i,5)).collect::<Vec<_>>(),vec![3,1,0,2,4]);
+   assert_eq!((0..4).map(|i|RevealOrder::CenterOut.rank(i,4)).collect::<Vec<_>>(),vec![2,0,1,3]);
+ }
+ #[test]fn affine_reveal_is_seekable_and_settles_to_identical_pixels(){
+   let (bytes,id)=font();let mut spec=Title{text:"MOTION DESIGN".into(),font_id:id,font_px:42.0,outline_px:2,shadow:[0,0,0,100],reveal:Reveal{mode:RevealMode::Word,..Default::default()},..Default::default()};
+   let original=TitleRaster::new(&spec,640,240,bytes).unwrap();
+   spec.reveal.order=RevealOrder::Reverse;spec.reveal.offset_x=-35.0;spec.reveal.start_scale=0.6;spec.reveal.start_rotation=-35.0;
+   let transformed=TitleRaster::new(&spec,640,240,bytes).unwrap();
+   let mid=transformed.render_at(72000);
+   assert_ne!(mid,original.render_at(72000));assert!(mid.pixels().any(|p|p[3]>0));
+   assert_eq!(transformed.render_at(144000),original.render_at(144000));
+   assert_eq!(transformed.render_at(72000),mid);
+   assert!(transformed.render_at(-1).pixels().all(|p|p[3]==0));
+   spec.reveal.start_scale=f64::NAN;assert!(TitleRaster::new(&spec,640,240,bytes).is_err());
  }
  #[test]fn word_wrap_matches_explicit_lines_and_preserves_legacy_layout(){
    let (bytes,id)=font();let mut spec=Title{text:"MOTION DESIGN".into(),font_id:id,font_px:42.0,..Default::default()};
