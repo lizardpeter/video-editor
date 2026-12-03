@@ -72,7 +72,16 @@
             "offset_x": -14,
             "start_scale": 0.68,
             "start_rotation": -12
-          }
+          },
+          "shadow": [
+            0,
+            0,
+            0,
+            175
+          ],
+          "shadow_x": 0,
+          "shadow_y": 6,
+          "shadow_blur": 5
         }
       }
     },
@@ -113,7 +122,15 @@
             "offset_x": 18,
             "start_scale": 0.9,
             "start_rotation": 0
-          }
+          },
+          "glow": [
+            255,
+            184,
+            56,
+            180
+          ],
+          "glow_blur": 6,
+          "glow_strength": 180
         }
       }
     },
