@@ -386,7 +386,7 @@ async function startExport(){
   try{
     while(busy)await new Promise(r=>setTimeout(r,10));
     const p=model(),generation=projectGeneration,settings=outputSettings(),q=outputPlan(p);
-    const audible=new Set(JSON.parse(engine.audible_tracks()));const hasAudio=settings.includeAudio&&p.clips.some(c=>audible.has(c.track)&&c.gain>0&&(p.assets[c.asset].has_audio||p.assets[c.asset].kind==="audio"));
+    const audible=new Set(JSON.parse(engine.audible_tracks()));const hasAudio=settings.includeAudio&&p.clips.some(c=>c.start<q.end&&c.start+c.duration>q.start&&audible.has(c.track)&&c.gain>0&&(p.assets[c.asset].has_audio||p.assets[c.asset].kind==="audio"));
     const pcm=hasAudio?await audio.mix(engine,p,media,(n,total)=>status("Mixing audio "+Math.round(n*100/total)+"%"),controller.signal,q):null;
     const encode=settings.backend==="ffmpeg"?exportFFmpeg:exportVideo;
     const result=await encode({...settings,pcm,width:q.width,height:q.height,fpsNum:q.fpsNum,fpsDen:q.fpsDen,frames:q.frames,signal:controller.signal,
@@ -488,7 +488,7 @@ async function boot(){
     const opts={prefix:id("speech"),max_words:Number($("caption-count").value),font_id:defaultFont,style:{size_ratio:Number($("caption-size").value)/100,word_pop:Number($("caption-pop").value)/100,shadow_opacity:160,highlight:[1,3,5].map(i=>parseInt($("caption-highlight").value.slice(i,i+2),16))}};
     const ops=JSON.parse(engine.caption_edits(source,JSON.stringify(opts),font,$("caption-source").value,$("caption-experimental").checked));edit(ops);status("Created "+ops.length+" editable caption groups");
   }catch(e){status(String(e));}};
-  window.editorTest={getProject:()=>JSON.parse(engine.json()),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()],defaultFont:()=>defaultFont,mixAudio:()=>audio.mix(engine,model(),media),presets:()=>animationPanel.catalog};
+  window.editorTest={getProject:()=>JSON.parse(engine.json()),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()],defaultFont:()=>defaultFont,mixAudio:range=>audio.mix(engine,model(),media,()=>{},undefined,range),deliveryPlan:()=>outputPlan(),presets:()=>animationPanel.catalog};
   document.body.dataset.ready="true";
 }
 boot().catch(e=>status("Engine initialization failed: "+e));
