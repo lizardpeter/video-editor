@@ -24,6 +24,8 @@ enum Commands{
     #[cfg(feature="native-media")]
     MixAudio{project:PathBuf,output:PathBuf},
     #[cfg(feature="native-media")]
+    SilencePlan{project:PathBuf,clip:String,#[arg(long,default_value_t = -42.0,allow_hyphen_values=true)]threshold_db:f64,#[arg(long,default_value_t=450)]minimum_ms:u32,#[arg(long,default_value_t=100)]padding_ms:u32,#[arg(long)]compact:bool,#[arg(long)]allow_word_cuts:bool,#[arg(long)]edits_only:bool},
+    #[cfg(feature="native-media")]
     RenderFrames{project:PathBuf,output_dir:PathBuf,#[arg(long)]start:u64,#[arg(long)]end:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     #[cfg(feature="native-media")]
     DecodeFrame{file:PathBuf,output:PathBuf,#[arg(long,default_value_t=0)]frame:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
@@ -54,6 +56,13 @@ fn main()->Result<()>{
         Commands::FontShape{id,text}=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.shape(&id,&text)?)?),
         #[cfg(feature="native-media")]
         Commands::MixAudio{project,output}=>video_editor::native_audio::wav_mix(&Project::load(&project)?,&project,&output)?,
+        #[cfg(feature="native-media")]
+        Commands::SilencePlan{project,clip,threshold_db,minimum_ms,padding_ms,compact,allow_word_cuts,edits_only}=>{
+            let p=Project::load(&project)?;
+            let opts=video_editor::silence::Options{threshold_db,minimum_ms,padding_ms,compact,protect_words:!allow_word_cuts};
+            let plan=video_editor::native_audio::silence_plan(&p,&project,&clip,&opts)?;
+            if edits_only{println!("{}",serde_json::to_string_pretty(&plan.edits)?);}else{println!("{}",serde_json::to_string_pretty(&plan)?);}
+        },
         #[cfg(feature="native-media")]
         Commands::RenderFrames{project,output_dir,start,end,acceleration}=>println!("{}",serde_json::to_string_pretty(&video_editor::native_render::render_frames(&Project::load(&project)?,&project,&output_dir,start,end,acceleration)?)?),
         #[cfg(feature="native-media")]
