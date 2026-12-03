@@ -33,6 +33,7 @@ pub(crate) fn dilate_disk(alpha:&[u8],w:usize,h:usize,r:usize)->Vec<u8>{
     }
     dst
 }
+fn blur_sigma(px:f32,em:f64)->u32{(f64::from(px)*em).round().clamp(0.0,32.0) as u32}
 fn stroke_radius(px:f32,em:f64)->usize{if em==0.0{0}else{(f64::from(px)*em).round().clamp(1.0,96.0) as usize}}
 fn width_for_line(x:f32,px:f32)->f32{(x-px*0.3).max(0.0)}
 pub(crate) fn over(dst:&mut Rgba<u8>,rgb:[u8;3],a:u8){
@@ -93,11 +94,12 @@ impl CaptionRaster {
         let mut bounds=vec![(i32::MAX,i32::MAX,i32::MIN,i32::MIN);cap.words.len()];
         for g in &glyphs{if g.w>0&&g.h>0{let b=&mut bounds[g.word];b.0=b.0.min(g.x);b.1=b.1.min(g.y);b.2=b.2.max(g.x+g.w as i32);b.3=b.3.max(g.y+g.h as i32);}}
         let centers:Vec<_>=bounds.iter().map(|b|if b.0==i32::MAX{(0.0,0.0)}else{((f64::from(b.0)+f64::from(b.2))/2.0,(f64::from(b.1)+f64::from(b.3))/2.0)}).collect();
-        let extra=cap.style.word_pop>0.0||cap.style.shadow_opacity>0||cap.style.outline_em>1.0/18.0||cap.style.active_background[3]>0||cap.style.transition_slide_em!=0.0;
+        let extra=cap.style.word_pop>0.0||cap.style.shadow_opacity>0||cap.style.outline_em>1.0/18.0||cap.style.active_background[3]>0||cap.style.transition_slide_em!=0.0||cap.style.glow[3]>0;
         let pad=if extra{
             let max_word=bounds.iter().filter(|b|b.0!=i32::MAX).map(|b|(b.2-b.0).max(b.3-b.1)).max().unwrap_or(0) as f64;
             let bg=if cap.style.active_background[3]>0{cap.style.background_pad_em*(1.0+cap.style.word_pop)}else{0.0};
-            (max_word*cap.style.word_pop/2.0+f64::from(px)*(cap.style.outline_em*(1.0+cap.style.word_pop)+cap.style.shadow_x_em.abs().max(cap.style.shadow_y_em.abs())+bg+cap.style.transition_slide_em.abs())+2.0).ceil() as i32
+            let soft=if cap.style.shadow_opacity>0{crate::title::blur_support(blur_sigma(px,cap.style.shadow_blur_em))}else{0}.max(if cap.style.glow[3]>0&&cap.style.glow_strength>0{crate::title::blur_support(blur_sigma(px,cap.style.glow_blur_em))}else{0});
+            (soft as f64+max_word*cap.style.word_pop/2.0+f64::from(px)*(cap.style.outline_em*(1.0+cap.style.word_pop)+cap.style.shadow_x_em.abs().max(cap.style.shadow_y_em.abs())+bg+cap.style.transition_slide_em.abs())+2.0).ceil() as i32
         }else{0};
         for g in &mut glyphs{g.x+=pad;g.y+=pad;}
         let centers=centers.into_iter().map(|(x,y)|(x+f64::from(pad),y+f64::from(pad))).collect();
@@ -144,8 +146,34 @@ impl CaptionRaster {
         let radius=stroke_radius(self.px,self.style.outline_em);
         let shadow_x=(f64::from(self.px)*self.style.shadow_x_em).round() as i32;
         let shadow_y=(f64::from(self.px)*self.style.shadow_y_em).round() as i32;
+        let shadow_sigma=blur_sigma(self.px,self.style.shadow_blur_em);
+        let glow_on=self.style.glow[3]>0&&self.style.glow_strength>0;
+        let soft_effects=glow_on||(self.style.shadow_opacity>0&&shadow_sigma>0);
+        if soft_effects{
+            let width=self.width as usize;let height=self.height as usize;
+            let mut coverage=vec![0u8;width*height];
+            for g in &self.glyphs{
+                if g.w==0||g.h==0{continue}
+                let s=if Some(g.word)==highlight{scale}else{1.0};let (cx,cy)=self.centers[g.word];
+                let x=(cx+(f64::from(g.x)-cx)*s).round() as i32;let y=(cy+(f64::from(g.y)-cy)*s).round() as i32;
+                let w=(g.w as f64*s).round().max(1.0) as usize;let h=(g.h as f64*s).round().max(1.0) as usize;
+                for row in 0..h{for col in 0..w{let xx=x+col as i32;let yy=y+row as i32;
+                    if xx>=0&&yy>=0&&(xx as usize)<width&&(yy as usize)<height{
+                        let a=g.alpha[(row*g.h/h)*g.w+col*g.w/w];let d=&mut coverage[yy as usize*width+xx as usize];*d=(*d).max(a);
+                    }
+                }}
+            }
+            let shadow=(self.style.shadow_opacity>0).then(||crate::title::SoftMask::new(&coverage,width,height,shadow_sigma));
+            let glow=glow_on.then(||crate::title::SoftMask::new(&coverage,width,height,blur_sigma(self.px,self.style.glow_blur_em)));
+            for (x,y,pixel) in img.enumerate_pixels_mut(){
+                if let Some(mask)=&shadow{let a=(u16::from(mask.coverage(i64::from(x)-i64::from(shadow_x),i64::from(y)-i64::from(shadow_y),100))*u16::from(self.style.shadow_opacity)+127)/255;
+                    if a>0{over(pixel,self.style.shadow,a as u8);}}
+                if let Some(mask)=&glow{let c=self.style.glow;let a=(u16::from(mask.coverage(i64::from(x),i64::from(y),self.style.glow_strength))*u16::from(c[3])+127)/255;
+                    if a>0{over(pixel,[c[0],c[1],c[2]],a as u8);}}
+            }
+        }
         for pass in 0..3{
-            if pass==0&&self.style.shadow_opacity==0{continue}
+            if pass==0&&(self.style.shadow_opacity==0||soft_effects){continue}
             if pass==1&&radius==0{continue}
             let (ox,oy,opacity)=match pass{0=>(shadow_x,shadow_y,self.style.shadow_opacity),_=>(0,0,255)};
             let mut stroke_mask=if pass==1{vec![0u8;self.width as usize*self.height as usize]}else{vec![]};
