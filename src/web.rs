@@ -3,7 +3,7 @@ use wasm_bindgen::prelude::*;
 use anyhow::{Context,Result,bail};
 use image::RgbaImage;
 use serde::Deserialize;
-use crate::{Project,Rate,Edit,frame_plan,compositor::{Layer,cpu},text::CaptionRaster};
+use crate::{Project,Rate,Edit,frame_plan,compositor::Layer,text::CaptionRaster};
 fn js<T>(r:Result<T>)->std::result::Result<T,JsValue>{r.map_err(|e|JsValue::from_str(&format!("{e:#}")))}
 fn tick_value(tick:f64)->Result<i64>{if !tick.is_finite()||tick<0.0||tick>9007199254740991.0||tick.fract()!=0.0{bail!("Invalid timeline tick")}Ok(tick as i64)}
 fn default_cos()->i32{crate::compositor::ROT_Q}
@@ -156,6 +156,10 @@ pub fn font_info(font:&[u8])->std::result::Result<String,JsValue>{js((||Ok(serde
 pub fn compositor_shader()->String{include_str!("composite.wgsl").into()}
 #[wasm_bindgen]
 pub fn composite_cpu(width:u32,height:u32,geometry:&str,rgba:&[u8])->std::result::Result<Vec<u8>,JsValue>{
+    composite_cpu_with_alpha(width,height,geometry,rgba,false)
+}
+#[wasm_bindgen]
+pub fn composite_cpu_with_alpha(width:u32,height:u32,geometry:&str,rgba:&[u8],transparent:bool)->std::result::Result<Vec<u8>,JsValue>{
     js((||{
         let inputs:Vec<Input>=serde_json::from_str(geometry)?;
         if inputs.len()>256{bail!("Too many layers")}
@@ -169,7 +173,7 @@ pub fn composite_cpu(width:u32,height:u32,geometry:&str,rgba:&[u8])->std::result
         }
         if offset!=rgba.len(){bail!("Extra layer bytes")}
         let layers:Vec<_>=images.iter().zip(inputs.iter()).map(|(image,i)|Ok(Layer{image,x:i.x,y:i.y,width:i.width,height:i.height,opacity:i.opacity,cos_q:i.cos_q,sin_q:i.sin_q,color:i.color,blend:crate::color::BlendMode::from_code(i.blend_code)?,raster:i.raster})).collect::<Result<Vec<_>>>()?;
-        Ok(cpu(width,height,&layers)?.into_raw())
+        Ok(crate::compositor::cpu_with_alpha(width,height,&layers,transparent)?.into_raw())
     })())
 }
 
