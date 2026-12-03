@@ -77,16 +77,16 @@ fn main()->Result<()>{
         Commands::AddClip{project,id,asset,start,source_in,duration,track}=>{let mut p=Project::load(&project)?;p.apply(&[Edit::AddClip{clip:Clip::new(id,asset,start,source_in,duration,track)}])?;p.save(&project)?;},
         Commands::CaptionImport{project,transcript,options,words_per_caption,font_id,clip,allow_experimental_timing}=>{
             let mut p=Project::load(&project)?;
-            let words=video_editor::captions::import_words(&p,&fs::read_to_string(transcript)?,clip.as_deref(),allow_experimental_timing)?;
+            let transcript=fs::read_to_string(transcript)?;
             let mut opts:video_editor::captions::GroupOptions=match options{Some(f)=>serde_json::from_slice(&fs::read(f)?)?,None=>Default::default()};
             if let Some(n)=words_per_caption{opts.max_words=n;}
             if let Some(id)=font_id{opts.font_id=Some(id);}
             let library=video_editor::fonts::Library::portable()?;
             if opts.font_id.is_none(){opts.font_id=Some(library.default_id()?);}
-            let ops=video_editor::captions::group(&p,&words,&opts)?;
-            for op in &ops{if let Edit::AddCaption{caption}=op{video_editor::text::CaptionRaster::new(caption,&library,p.width,p.height)?;}}
+            let ops=video_editor::captions::import_edits(&p,&transcript,clip.as_deref(),allow_experimental_timing,&opts)?;
+            for op in &ops{if let Edit::AddCaption{caption}|Edit::AddLinkedCaption{caption,..}=op{video_editor::text::CaptionRaster::new(caption,&library,p.width,p.height)?;}}
             p.apply(&ops)?;p.save(&project)?;
-            println!("{}",serde_json::json!({"words":words.len(),"captions":ops.len()}));
+            let words:usize=ops.iter().map(|op|match op{Edit::AddCaption{caption}|Edit::AddLinkedCaption{caption,..}=>caption.words.len(),_=>0}).sum();println!("{}",serde_json::json!({"words":words,"captions":ops.len()}));
         },
         Commands::Apply{project,edits}=>{let mut p=Project::load(&project)?;let ops:Vec<Edit>=serde_json::from_slice(&fs::read(edits)?)?;p.apply(&ops)?;p.save(&project)?;},
         Commands::Render{project,output,acceleration}=>render::render_with(&Project::load(&project)?,&project,&output,acceleration)?,
