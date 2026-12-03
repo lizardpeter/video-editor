@@ -33,6 +33,8 @@ enum Commands{
     Validate{project:PathBuf},
     /// Compact machine-readable project structure and exact file revision.
     ProjectReport{project:PathBuf},
+    /// Inspect an encoded deliverable with optional full decode and loudness measurement.
+    MediaReport{file:PathBuf,#[arg(long)]decode:bool,#[arg(long)]loudness:bool},
     /// Inspect visible layers, audible clips and active caption words at a tick.
     TimelineReport{project:PathBuf,#[arg(long)]tick:i64},
     /// Validate a transaction without writing the project.
@@ -98,6 +100,7 @@ fn main()->Result<()>{
             report["missing_asset_ids"]=serde_json::json!(missing);
             println!("{}",serde_json::to_string_pretty(&report)?);
         },
+        Commands::MediaReport{file,decode,loudness}=>println!("{}",serde_json::to_string_pretty(&video_editor::media_report::report(&file,decode,loudness)?)?),
         Commands::TimelineReport{project,tick}=>println!("{}",serde_json::to_string_pretty(&video_editor::diagnostics::timeline_at(&Project::load(&project)?,tick)?)?),
         Commands::CheckEdits{project,edits}=>{
             let bytes=fs::read(&project)?;let mut p:Project=serde_json::from_slice(&bytes)?;p.validate()?;
