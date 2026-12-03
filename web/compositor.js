@@ -33,7 +33,7 @@ export class BrowserCompositor {
     if(!Number.isInteger(w)||!Number.isInteger(h)||w<=0||h<=0||w>16384||h>16384)throw Error("Invalid canvas");
     for(const l of layers){
       validateRaster(l);
-      if(!Number.isInteger(l.blend_code??0)||(l.blend_code??0)<0||(l.blend_code??0)>7)throw Error("Invalid blend mode");
+      if(!Number.isInteger(l.blend_code??0)||(l.blend_code??0)<0||(l.blend_code??0)>8)throw Error("Invalid blend mode");
       const color=l.color??IDENTITY;if(!Array.isArray(color)||color.length!==12||color.some((v,i)=>!Number.isInteger(v)||Math.abs(v)>(i%4===3?1048576:131072)))throw Error("Invalid color matrix");
       if(!Number.isInteger(l.src_width)||!Number.isInteger(l.src_height)||l.src_width<1||l.src_height<1||l.src_width>16384||l.src_height>16384||l.rgba.byteLength!==l.src_width*l.src_height*4||
         !Number.isInteger(l.width)||!Number.isInteger(l.height)||l.width<1||l.height<1||l.width>16384||l.height>16384||!Number.isInteger(l.x)||!Number.isInteger(l.y)||Math.abs(l.x)>1000000||Math.abs(l.y)>1000000||!Number.isInteger(l.opacity)||l.opacity<0||l.opacity>255||!Number.isInteger(l.cos_q??16384)||!Number.isInteger(l.sin_q??0)||Math.abs(l.cos_q??16384)>16384||Math.abs(l.sin_q??0)>16384||((l.cos_q??16384)===0&&(l.sin_q??0)===0))throw Error("Invalid layer");
