@@ -32,6 +32,60 @@ sha256sum -c input.sha256
 cmp preview.png auto.png
 "$bin" render project.json output.mp4 --acceleration cpu
 test -s output.mp4
+# Matched full/limited range YUV fixtures, metadata and real decoding.
+python3 - <<'PY'
+open('limited.yuv','wb').write(bytes([16]*8+[235]*8+[128]*8))
+open('full.yuv','wb').write(bytes([0]*8+[255]*8+[128]*8))
+PY
+for range in limited full; do
+  tag=tv; if [ "$range" = full ]; then tag=pc; fi
+  "$ff" -v error -n -f rawvideo -pixel_format yuv420p -video_size 4x4 -framerate 1 -i "$range.yuv" -c:v ffv1 -color_range "$tag" -colorspace bt709 "$range.mkv"
+  "$bin" decode-frame "$range.mkv" "$range.ppm" --acceleration cpu
+done
+python3 - <<'PY'
+for name in ('limited','full'):
+    pixels=open(name+'.ppm','rb').read().split(b'\n',3)[3]
+    assert max(pixels[:24])<=3 and min(pixels[24:])>=252,(name,list(pixels))
+PY
+"$bin" render-range project.json range-limited.mp4 --acceleration cpu
+"$bin" render-range project.json range-full.mp4 --full --acceleration cpu
+"$bin" media-report range-limited.mp4 > range-limited.json
+"$bin" media-report range-full.mp4 > range-full.json
+python3 - <<'PY'
+import json
+for name,tag in [('limited','tv'),('full','pc')]:
+    v=next(s for s in json.load(open('range-'+name+'.json'))['streams'] if s['codec_type']=='video')
+    assert v['color_range']==tag and v['color_space']=='bt709',v
+PY
+# Generate exact transparent fixture, no external image library needed.
+python3 - <<'PY'
+import struct,zlib
+def chunk(k,v):
+    return struct.pack('>I',len(v))+k+v+struct.pack('>I',zlib.crc32(k+v)&0xffffffff)
+w,h=16,16
+row=b'\x00'+bytes([255,0,0,128])*8+bytes([0,0,0,0])*8
+open('alpha.png','wb').write(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(row*h))+chunk(b'IEND',b''))
+PY
+"$bin" new alpha-project.json --width 16 --height 16 --seconds 1
+"$bin" import alpha-project.json alpha alpha.png
+"$bin" add-clip alpha-project.json alpha-clip alpha --duration 240000
+"$bin" apply alpha-project.json <(printf '%s' '[{"op":"set_transparent","transparent":true}]')
+"$bin" preview alpha-project.json alpha-preview.png --acceleration cpu
+"$bin" render-alpha alpha-project.json alpha.mov --acceleration cpu
+"$bin" render-alpha alpha-project.json alpha.gif --gif --acceleration cpu
+if "$bin" render alpha-project.json forbidden.mp4 --acceleration cpu; then exit 1; fi
+"$ff" -v error -n -i alpha-preview.png -frames:v 1 -f rawvideo -pix_fmt rgba alpha-preview.rgba
+"$ff" -v error -n -i alpha.mov -frames:v 1 -f rawvideo -pix_fmt rgba alpha-mov.rgba
+"$ff" -v error -n -i alpha.gif -frames:v 1 -f rawvideo -pix_fmt rgba alpha-gif.rgba
+python3 - <<'PY'
+p=open('alpha-preview.rgba','rb').read()
+assert p[:4]==bytes([255,0,0,128]) and p[8*4+3]==0
+p=open('alpha-mov.rgba','rb').read()
+assert abs(p[3]-128)<=2 and p[8*4+3]<=2
+p=open('alpha-gif.rgba','rb').read()
+assert p[8*4+3]==0 and p[3]==255
+PY
+
 sha256sum -c input.sha256
 
 "$ff" -v error -n -f lavfi -i testsrc2=size=160x90:rate=30 -t 6 -c:v libx264 -g 30 -bf 2 seek.mp4
