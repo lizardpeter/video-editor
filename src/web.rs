@@ -73,6 +73,16 @@ impl BrowserProject{
         if offset!=pcm.len()||index!=lengths.len(){bail!("Extra PCM input")}
         Ok(result)
     })())}
+    pub fn mix_audio_float(&self,start:u32,frames:u32,pcm:&[f32],lengths:&[u32])->std::result::Result<Vec<f32>,JsValue>{js((||{
+        let mut offset=0usize;let mut index=0usize;
+        let result=crate::audio::mix_float(&self.project,u64::from(start),frames as usize,|_|{
+            let len=*lengths.get(index).context("Missing PCM length")? as usize;
+            let end=offset.checked_add(len).context("PCM size overflow")?;
+            let samples=pcm.get(offset..end).context("Missing PCM samples")?.to_vec();index+=1;offset=end;Ok(samples)
+        })?;
+        if offset!=pcm.len()||index!=lengths.len(){bail!("Extra PCM input")}
+        Ok(result)
+    })())}
     pub fn generated_rgba(&self,asset:&str,tick:f64)->std::result::Result<Vec<u8>,JsValue>{js((||{
         if !tick.is_finite()||tick<0.0||tick>9007199254740991.0||tick.fract()!=0.0{bail!("Invalid generator time")}
         let g=self.project.assets.get(asset).and_then(|a|a.generator.as_ref()).context("Unknown generated asset")?;
