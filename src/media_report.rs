@@ -32,7 +32,7 @@ fn parse_loudnorm(log:&str)->Result<Value>{
 }
 fn loudness(path:&Path)->Result<Value>{
     let output=crate::media::command("ffmpeg")?
-        .args(["-hide_banner","-nostdin","-loglevel","info","-protocol_whitelist","file","-i"]).arg(path)
+        .args(["-hide_banner","-nostdin","-nostats","-loglevel","info","-protocol_whitelist","file","-i"]).arg(path)
         .args(["-map","0:a:0","-vn","-sn","-dn","-af","loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json","-f","null","-"])
         .stdin(Stdio::null()).stdout(Stdio::null()).output().context("Measure encoded audio loudness")?;
     ensure!(output.status.success(),"Loudness measurement failed: {}",String::from_utf8_lossy(&output.stderr));
