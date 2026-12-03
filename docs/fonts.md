@@ -72,3 +72,12 @@ The existing `glow` RGBA, `glow_blur_em`, `glow_strength` represent the wide out
 Paint order: shadow, wide halo, tight halo, outline, glyph fill (the optional active background is behind these). Halos use cropped soft coverage masks and normal alpha compositing in the existing CPU rasterizer; this is not yet a linear-light HDR additive bloom pass over the footage. Animated previews and native exports use the same rasterizer. The static reference export backend rejects time-varying flicker just as it rejects other unsupported animations.
 
 The browser smoke test saves actual Futura engine-rendered screenshots of each neon preset as CI artifacts; native tests verify independent layer changes, real pixel coverage, word-local boost, deterministic seeking, and all five palettes.
+
+
+### Linear-light emission and spill
+
+The shared CPU/WGSL compositor now exposes the separate `linear_add` blend mode (code 8). It converts source and destination sRGB channels to a fixed Q16 linear-light lookup table, adds source radiance weighted by opacity, clamps to SDR white, and maps back using the identical integer inverse lookup on every backend. Existing blend modes retain their previous arithmetic. This is distinct from the legacy gamma-space Add mode.
+
+Caption `spill_strength` (0–200%, default 0) enables an independent light-emission layer behind normal caption paint, with `spill_blur_em` (0–0.5 em) controlling softness. It uses the outer halo's RGB/alpha, follows active-word scale, boost, flicker and group transitions, and shares caption placement. Native and browser compositors add this layer in linear light onto the actual footage. New applications of the neon presets use 35% spill; existing saved styles remain unchanged unless edited. Set spill strength to zero for the previous behavior.
+
+The output remains an opaque RGBA8 SDR frame, with per-pass clipping at SDR white. This is not an HDR framebuffer, tone mapper, scene-wide bloom, or HDR10 export pipeline. Blur masks are CPU-generated; light addition runs on the selected CPU/GPU compositor. Static reference export rejects enabled spill. Tests cover linear-light arithmetic, CPU/Vulkan and WASM/WebGPU parity and light emission over a nonblack backdrop.
