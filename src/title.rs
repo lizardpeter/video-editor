@@ -75,7 +75,7 @@ impl Title{
    ensure!(!self.text.trim().is_empty()&&self.text.len()<=2048&&self.text.split('\n').count()<=32&&self.text.chars().count()<=512&&self.text.chars().all(|c|!c.is_control()||c=='\n'),"Title must be 1..512 characters, at most 32 lines; use explicit line breaks");
    ensure!(self.font_id.len()==64&&self.font_id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)),"Title requires an exact font ID");
    ensure!((4.0..=512.0).contains(&self.font_px)&&(-0.1..=0.5).contains(&self.tracking_em)&&(0.8..=3.0).contains(&self.line_height),"Invalid typography");
-   ensure!(self.padding<=256&&self.padding.saturating_mul(2)<width.min(height)&&self.outline_px<=8&&(-64..=64).contains(&self.shadow_x)&&(-64..=64).contains(&self.shadow_y)&&self.reveal.valid()&&self.shadow_blur<=32&&self.glow_blur<=32&&self.glow_strength<=400,"Invalid title style");
+   ensure!(self.padding<=256&&self.padding.saturating_mul(2)<width.min(height)&&self.outline_px<=96&&(-64..=64).contains(&self.shadow_x)&&(-64..=64).contains(&self.shadow_y)&&self.reveal.valid()&&self.shadow_blur<=32&&self.glow_blur<=32&&self.glow_strength<=400,"Invalid title style");
    Ok(())
  }
 }
@@ -83,17 +83,7 @@ struct Bitmap{w:usize,h:usize,xmin:i32,ymin:i32,alpha:Vec<u8>,outline:Vec<u8>}
 struct Glyph{id:u16,x:i32,y:i32,unit:usize}
 struct Draft{id:u16,x:f64,y:f64,cluster:u32,word:usize,line:usize}
 pub struct TitleRaster{width:u32,height:u32,spec:Title,bitmaps:BTreeMap<u16,Bitmap>,glyphs:Vec<Glyph>,units:usize,pivots:Vec<(f64,f64)>,bytes:usize}
-fn expanded(alpha:&[u8],w:usize,h:usize,r:usize)->Vec<u8>{
- if r==0||w==0||h==0{return vec![]}
- let ow=w+2*r;let oh=h+2*r;let mut dst=vec![0u8;ow*oh];
- // Circular dilation of the anti-aliased coverage. Done once per unique glyph.
- let rr=(r*r) as i32;
- let offsets:Vec<(i32,i32)>=(-(r as i32)..=r as i32).flat_map(|dy|(-(r as i32)..=r as i32).filter_map(move|dx|if dx*dx+dy*dy<=rr{Some((dx,dy))}else{None})).collect();
- for y in 0..h{for x in 0..w{let v=alpha[y*w+x];if v==0{continue}for &(dx,dy) in &offsets{
-   let at=((y+r) as i32+dy) as usize*ow+((x+r) as i32+dx) as usize;dst[at]=dst[at].max(v);
- }}}
- dst
-}
+fn expanded(alpha:&[u8],w:usize,h:usize,r:usize)->Vec<u8>{crate::text::dilate_disk(alpha,w,h,r)}
 fn stamp(mask:&mut [u8],width:usize,height:usize,alpha:&[u8],w:usize,h:usize,x:i32,y:i32,opacity:u8){
  if opacity==0||w==0||h==0{return}
  let x0=x.max(0) as usize;let y0=y.max(0) as usize;let x1=(i64::from(x)+w as i64).clamp(0,width as i64) as usize;let y1=(i64::from(y)+h as i64).clamp(0,height as i64) as usize;
