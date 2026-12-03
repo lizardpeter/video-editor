@@ -2,7 +2,7 @@
 use anyhow::{bail,Context,Result};
 use std::{collections::{BTreeMap,BTreeSet},fs::File,io::{Read,Write,Seek,SeekFrom,BufWriter},path::Path,process::Stdio};
 use crate::{Project,MediaKind,project_root,audio::{self,Span}};
-pub struct Session{project:Project,files:BTreeMap<String,File>,_cache:tempfile::TempDir}
+pub struct Session{project:Project,files:BTreeMap<String,File>,processor:crate::master_audio::Processor,processed_until:u64,_cache:tempfile::TempDir}
 impl Session{
     pub fn new(p:&Project,path:&Path)->Result<Self>{Self::new_cancellable(p,path,None)}
     pub fn new_cancellable(p:&Project,path:&Path,cancel:Option<&std::sync::atomic::AtomicBool>)->Result<Self>{
@@ -28,12 +28,19 @@ impl Session{
             let file=File::open(target)?;if file.metadata()?.len()%8!=0{bail!("Invalid decoded PCM")}
             files.insert(id,file);
         }
-        Ok(Self{project:p.clone(),_cache:cache,files})
+        Ok(Self{project:p.clone(),_cache:cache,files,processor:crate::master_audio::Processor::new(&p.master_audio)?,processed_until:0})
     }
     pub fn block(&mut self,start:u64,frames:usize)->Result<Vec<f32>>{
         Ok(self.block_unclamped(start,frames)?.into_iter().map(|v|v.clamp(-1.0,1.0) as f32).collect())
     }
     pub fn block_unclamped(&mut self,start:u64,frames:usize)->Result<Vec<f64>>{
+        if !self.project.master_audio.active(){return self.raw_block(start,frames)}
+        anyhow::ensure!(frames<=audio::BLOCK,"Audio block exceeds limit");
+        if start<self.processed_until{self.processor=crate::master_audio::Processor::new(&self.project.master_audio)?;self.processed_until=0;}
+        while self.processed_until<start{let at=self.processed_until;let n=(start-at).min(audio::BLOCK as u64) as usize;let mut pcm=self.raw_block(at,n)?;self.processor.process(&mut pcm)?;self.processed_until+=n as u64;}
+        let mut pcm=self.raw_block(start,frames)?;self.processor.process(&mut pcm)?;self.processed_until=start.checked_add(frames as u64).context("Audio state overflow")?;Ok(pcm)
+    }
+    fn raw_block(&mut self,start:u64,frames:usize)->Result<Vec<f64>>{
         let files=&mut self.files;
         audio::mix_unclamped(&self.project,start,frames,|s:&Span|{
             let f=files.get_mut(&s.asset).context("Missing decoded audio asset")?;
