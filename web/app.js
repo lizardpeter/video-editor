@@ -2,7 +2,7 @@ import init,{BrowserProject,BrowserAccumulator,audio_peaks,composite_cpu,composi
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
 import {exportVideo,probeOutput} from "./export.js";
-import {deliveryPlan,fitGeometry,deliveryEstimate,hasDeliveryAudio} from "./delivery.js";
+import {deliveryPlan,fitGeometry,renderFitGeometry,deliveryEstimate,hasDeliveryAudio} from "./delivery.js";
 import {builtins,defaults,validateProfile,sanitizeProfiles} from "./delivery-profiles.js";
 import {exportFFmpeg,exportAudioFFmpeg} from "./ffmpeg-export.js";
 import {exportWebp} from "./webp-export.js";
@@ -432,7 +432,7 @@ function refreshOutputPlan(){
 // Render at the fitted composition resolution; crop or pad only after
 // composition. Never resize the completed project-resolution preview.
 function createDeliveryRenderer(p,q,fitMode){
-  const fit=fitGeometry(p.width,p.height,q.width,q.height,fitMode);
+  const fit=renderFitGeometry(p.width,p.height,q.width,q.height,fitMode);
   if(fit.width*fit.height>16777216)throw Error("Fitted composition exceeds 16 Mi pixels; choose Fit or a smaller delivery resolution");
   if(p.transparent&&p.motion_blur?.samples>1&&fit.width*fit.height>8388608)throw Error("Transparent motion blur exceeds 8 Mi pixels");
   const canvasProject={...p,width:fit.width,height:fit.height};
@@ -662,7 +662,7 @@ async function boot(){
     const opts={prefix:id("speech"),max_words:Number($("caption-count").value),font_id:defaultFont,style:{size_ratio:Number($("caption-size").value)/100,word_pop:Number($("caption-pop").value)/100,shadow_opacity:160,highlight:[1,3,5].map(i=>parseInt($("caption-highlight").value.slice(i,i+2),16))}};
     const ops=JSON.parse(engine.caption_edits(source,JSON.stringify(opts),font,$("caption-source").value,$("caption-experimental").checked));edit(ops);status("Created "+ops.length+" editable caption groups");
   }catch(e){status(String(e));}};
-  window.editorTest={getProject:()=>JSON.parse(engine.json()),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()],defaultFont:()=>defaultFont,mixAudio:range=>audio.mix(engine,model(),media,()=>{},undefined,range),readMedia:(key,tick)=>read(media.get(key),tick),deliveryPlan:()=>outputPlan(),presets:()=>animationPanel.catalog};
+  window.editorTest={getProject:()=>JSON.parse(engine.json()),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()],defaultFont:()=>defaultFont,mixAudio:range=>audio.mix(engine,model(),media,()=>{},undefined,range),readMedia:(key,tick)=>read(media.get(key),tick),deliveryPlan:()=>outputPlan(),deliveryFrame:async(q,mode="fit",f=0)=>{while(busy)await new Promise(r=>setTimeout(r,10));const p=model(),renderer=createDeliveryRenderer(p,q,mode);try{return await deliveryPixels(f,projectGeneration,p,q,undefined,renderer);}finally{renderer.free();}},presets:()=>animationPanel.catalog};
   document.body.dataset.ready="true";
 }
 boot().catch(e=>status("Engine initialization failed: "+e));
