@@ -22,7 +22,7 @@ enum Commands{
     #[cfg(feature="native-media")]
     MediaInfo{file:PathBuf},
     #[cfg(feature="native-media")]
-    MixAudio{project:PathBuf,output:PathBuf},
+    MixAudio{project:PathBuf,output:PathBuf,#[arg(long)]marked:bool},
     #[cfg(feature="native-media")]
     SilencePlan{project:PathBuf,clip:String,#[arg(long,default_value_t = -42.0,allow_hyphen_values=true)]threshold_db:f64,#[arg(long,default_value_t=450)]minimum_ms:u32,#[arg(long,default_value_t=100)]padding_ms:u32,#[arg(long)]compact:bool,#[arg(long)]allow_word_cuts:bool,#[arg(long)]edits_only:bool},
     #[cfg(feature="native-media")]
@@ -54,13 +54,13 @@ enum Commands{
     AddClip{project:PathBuf,id:String,asset:String,#[arg(long,default_value_t=0)]start:i64,#[arg(long,default_value_t=0)]source_in:i64,#[arg(long)]duration:i64,#[arg(long,default_value_t=0)]track:i32},
     CaptionImport{project:PathBuf,transcript:PathBuf,#[arg(long)]options:Option<PathBuf>,#[arg(long)]words_per_caption:Option<usize>,#[arg(long)]font_id:Option<String>,#[arg(long)]clip:Option<String>,#[arg(long)]allow_experimental_timing:bool},
     Apply{project:PathBuf,edits:PathBuf,#[arg(long)]expect_revision:Option<String>},
-    Render{project:PathBuf,output:PathBuf,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
+    Render{project:PathBuf,output:PathBuf,#[arg(long)]marked:bool,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     #[cfg(feature="native-media")]
-    RenderRange{project:PathBuf,output:PathBuf,#[arg(long)]full:bool,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
+    RenderRange{project:PathBuf,output:PathBuf,#[arg(long)]marked:bool,#[arg(long)]full:bool,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     #[cfg(feature="native-media")]
-    RenderWebp{project:PathBuf,output:PathBuf,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
+    RenderWebp{project:PathBuf,output:PathBuf,#[arg(long)]marked:bool,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     #[cfg(feature="native-media")]
-    RenderAlpha{project:PathBuf,output:PathBuf,#[arg(long)]gif:bool,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
+    RenderAlpha{project:PathBuf,output:PathBuf,#[arg(long)]marked:bool,#[arg(long)]gif:bool,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     Preview{project:PathBuf,output:PathBuf,#[arg(long,default_value_t=0)]frame:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
 }
 fn main()->Result<()>{
@@ -77,7 +77,7 @@ fn main()->Result<()>{
         Commands::FontList=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.list()?)?),
         Commands::FontShape{id,text}=>println!("{}",serde_json::to_string_pretty(&video_editor::fonts::Library::portable()?.shape(&id,&text)?)?),
         #[cfg(feature="native-media")]
-        Commands::MixAudio{project,output}=>video_editor::native_audio::wav_mix(&Project::load(&project)?,&project,&output)?,
+        Commands::MixAudio{project,output,marked}=>{let p=Project::load(&project)?;if marked{let r=p.timeline_range.context("No marked timeline range")?;video_editor::native_audio::wav_mix_interval(&p,&project,&output,r.start,r.end)?;}else{video_editor::native_audio::wav_mix(&p,&project,&output)?;}},
         #[cfg(feature="native-media")]
         Commands::SilencePlan{project,clip,threshold_db,minimum_ms,padding_ms,compact,allow_word_cuts,edits_only}=>{
             let p=Project::load(&project)?;
@@ -147,13 +147,13 @@ fn main()->Result<()>{
             let words:usize=ops.iter().map(|op|match op{Edit::AddCaption{caption}|Edit::AddLinkedCaption{caption,..}=>caption.words.len(),_=>0}).sum();println!("{}",serde_json::json!({"words":words,"captions":ops.len()}));
         },
         Commands::Apply{project,edits,expect_revision}=>{let bytes=fs::read(&project)?;let revision=video_editor::diagnostics::fingerprint(&bytes);if let Some(expected)=expect_revision{anyhow::ensure!(expected==revision,"Project revision changed; inspect and validate edits again");}let mut p:Project=serde_json::from_slice(&bytes)?;p.validate()?;let ops:Vec<Edit>=serde_json::from_slice(&fs::read(edits)?)?;p.apply(&ops)?;anyhow::ensure!(video_editor::diagnostics::fingerprint(&fs::read(&project)?)==revision,"Project changed during edit validation");p.save(&project)?;},
-        Commands::Render{project,output,acceleration}=>render::render_with(&Project::load(&project)?,&project,&output,acceleration)?,
+        Commands::Render{project,output,acceleration,marked}=>{let p=Project::load(&project)?;if marked{render::render_marked(&p,&project,&output,acceleration)?;}else{render::render_with(&p,&project,&output,acceleration)?;}},
         #[cfg(feature="native-media")]
-        Commands::RenderRange{project,output,full,acceleration}=>video_editor::native_render::render_range(&Project::load(&project)?,&project,&output,acceleration,full)?,
+        Commands::RenderRange{project,output,full,acceleration,marked}=>{let p=Project::load(&project)?;if marked{let r=p.timeline_range.context("No marked timeline range")?;video_editor::native_render::render_color_interval(&p,&project,&output,acceleration,full,r.start,r.end)?;}else{video_editor::native_render::render_range(&p,&project,&output,acceleration,full)?;}},
         #[cfg(feature="native-media")]
-        Commands::RenderWebp{project,output,acceleration}=>video_editor::native_render::render_webp(&Project::load(&project)?,&project,&output,acceleration)?,
+        Commands::RenderWebp{project,output,acceleration,marked}=>{let p=Project::load(&project)?;if marked{let r=p.timeline_range.context("No marked timeline range")?;video_editor::native_render::render_webp_interval(&p,&project,&output,acceleration,r.start,r.end)?;}else{video_editor::native_render::render_webp(&p,&project,&output,acceleration)?;}},
         #[cfg(feature="native-media")]
-        Commands::RenderAlpha{project,output,gif,acceleration}=>video_editor::native_render::render_alpha_format(&Project::load(&project)?,&project,&output,acceleration,gif)?,
+        Commands::RenderAlpha{project,output,gif,acceleration,marked}=>{let p=Project::load(&project)?;if marked{let r=p.timeline_range.context("No marked timeline range")?;video_editor::native_render::render_alpha_interval(&p,&project,&output,acceleration,gif,r.start,r.end)?;}else{video_editor::native_render::render_alpha_format(&p,&project,&output,acceleration,gif)?;}},
         Commands::Preview{project,output,frame,acceleration}=>render::preview_with(&Project::load(&project)?,&project,&output,frame,acceleration)?,
     }
     Ok(())
