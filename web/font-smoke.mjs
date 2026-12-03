@@ -42,5 +42,14 @@ try{
  assert.equal(await page.evaluate(()=>window.editorTest.defaultFont()),id);
  assert.equal(await page.evaluate(()=>window.editorTest.getProject().captions[0].font_id),id);
  assert.equal(await page.evaluate(()=>window.editorTest.getProject().captions[0].style.active_background[3]),255);
+
+ await page.locator("#scrub").evaluate(e=>{e.value=0;e.dispatchEvent(new Event("input",{bubbles:true}));});
+ await page.getByRole("tab",{name:"Clip",exact:true}).click();
+ await page.getByLabel("futura-test caption preset",{exact:true}).selectOption("gaming_red");
+ await page.getByRole("button",{name:"Apply caption preset",exact:true}).first().click();
+ await page.waitForFunction(()=>window.editorTest.getProject().captions[0].style.fill[0]===255&&window.editorTest.getProject().captions[0].style.fill[1]===0);
+ await page.evaluate(()=>{const e=window.editorTest,c=e.getProject().captions[0];e.apply([{op:"set_caption_words",id:c.id,words:[{text:"Zombies",start:0,end:240000}]},{op:"set_caption_style",id:c.id,style:{...c.style,offset_y:-0.35}}]);});
+ await page.waitForFunction(()=>{const c=document.getElementById("view"),d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;let red=0;for(let i=0;i<d.length;i+=4)if(d[i]===255&&d[i+1]===0&&d[i+2]===0)red++;return red>500;});
+ await page.screenshot({path:"web-caption-gaming.png"});
  console.log("Automatic bundled Futura discovery, exact hash, CFF caption rendering and persistence passed");
 }finally{await browser.close();}
