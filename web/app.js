@@ -531,7 +531,7 @@ async function boot(){
   function updateAudioFormat(){
     const format=$("audio-format").value,lossless=format==="wav"||format==="flac";
     $("audio-bitrate").disabled=lossless;
-    $("audio-format-hint").textContent="48 kHz · stereo · "+(format==="wav"?"32-bit float PCM, uncompressed":format==="flac"?"24-bit integer PCM, losslessly compressed after quantization":"Compressed audio")+(format==="wav"?". Direct WAV export.":". Local FFmpeg; the page may pause during encoding.")+" Uses the selected in/out range.";
+    $("audio-format-hint").textContent="48 kHz · stereo · "+(format==="wav"?"32-bit float PCM, uncompressed, retains over-range samples":format==="flac"?"24-bit integer PCM, losslessly compressed after quantization":"Compressed audio")+(format==="wav"?". Direct WAV export.":". Local FFmpeg; the page may pause during encoding.")+" Uses the selected in/out range.";
   }
   $("audio-format").onchange=updateAudioFormat;updateAudioFormat();
   async function startAudioExport(quickWav){
@@ -548,7 +548,7 @@ async function boot(){
         if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<=start||end>p.duration)throw Error("Invalid audio export range");
         range={audioStart:Math.ceil(start/5),audioEnd:Math.ceil(end/5)};
       }
-      const pcm=await audio.mix(engine,p,media,(n,total)=>status("Mixing "+Math.round(n*100/total)+"%"),controller.signal,range);
+      const pcm=await audio.mix(engine,p,media,(n,total)=>status("Mixing "+Math.round(n*100/total)+"%"),controller.signal,range,format==="wav");
       controller.signal.throwIfAborted();
       const result=format==="wav"?{blob:wav(pcm),extension:"wav"}:await exportAudioFFmpeg({pcm,format,bitrate:Math.round(Number($("audio-bitrate").value)*1000),signal:controller.signal,progress:({phase})=>status(phase)});
       download(result.blob,name+"."+result.extension);status("Audio export complete · "+result.extension.toUpperCase());
