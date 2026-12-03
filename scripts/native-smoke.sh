@@ -100,3 +100,15 @@ assert a==b, 'TTS sample-clock and timeline-clock imports must produce identical
 PY
 "$bin" preview tts-project.json tts-preview.png --frame 15 --acceleration cpu
 cmp caption-preview.png tts-preview.png
+
+# Moving the source clip also moves its projected captions; trimming is reversible.
+"$bin" apply tts-project.json <(printf '%s' '[{"op":"trim_clip","id":"clip","source_in":60000,"duration":120000}]')
+python3 - <<'PY'
+import json
+p=json.load(open('tts-project.json'))
+assert len(p['caption_links'])==2
+assert [w['text'] for c in p['captions'] for w in c['words']]==['TWO','THREE']
+PY
+"$bin" apply tts-project.json <(printf '%s' '[{"op":"trim_clip","id":"clip","source_in":0,"duration":240000}]')
+"$bin" preview tts-project.json tts-restored.png --frame 15 --acceleration cpu
+cmp tts-restored.png caption-preview.png
