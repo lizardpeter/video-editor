@@ -335,7 +335,8 @@ impl eframe::App for Editor {
             }else{ui.label("Select a clip");}
             }else{ui.separator();ui.heading("Caption fonts");
             ui.label(format!("{} fonts available",self.fonts.len()));
-            let caps=self.p.captions.clone();
+            let mut caps=self.p.captions.clone();
+            for (id,link) in &self.p.caption_links{if !caps.iter().any(|c|&c.id==id){caps.push(link.source.clone());}}
             for cap in caps{
                 ui.label(&cap.id);
                 let mut selected=cap.font_id.clone();
@@ -346,7 +347,8 @@ impl eframe::App for Editor {
                 if selected!=cap.font_id{if let Some(font_id)=selected{self.edit(&[Edit::SetCaptionFont{id:cap.id.clone(),font_id}]);}}
                 let mut style=cap.style.clone();let mut changed=false;
                 ui.add_enabled_ui(idle,|ui|{changed|=ui.add(egui::Slider::new(&mut style.size_ratio,0.01..=0.15).text("Font size")).changed();changed|=ui.add(egui::Slider::new(&mut style.word_pop,0.0..=0.5).text("Word pop")).changed();changed|=ui.add(egui::Slider::new(&mut style.outline_em,0.0..=0.15).text("Outline")).changed();changed|=ui.add(egui::Slider::new(&mut style.shadow_opacity,0..=255).text("Shadow")).changed();changed|=ui.add(egui::Slider::new(&mut style.offset_x,-1.0..=1.0).text("Horizontal position")).changed();changed|=ui.add(egui::Slider::new(&mut style.offset_y,-1.0..=1.0).text("Vertical position")).changed();changed|=ui.add(egui::Slider::new(&mut style.pop_ticks,1..=240000).text("Pop duration ticks")).changed();ui.horizontal(|ui|{ui.label("Fill");changed|=ui.color_edit_button_srgb(&mut style.fill).changed();ui.label("Highlight");changed|=ui.color_edit_button_srgb(&mut style.highlight).changed();});});
-                if changed{self.edit(&[Edit::SetCaptionStyle{id:cap.id.clone(),style}]);}
+                if changed{self.edit(&[Edit::SetCaptionStyle{id:cap.id.clone(),style:style.clone()}]);}
+                if ui.add_enabled(idle,egui::Button::new("Apply style to all captions")).clicked(){self.edit(&[Edit::SetAllCaptionStyles{style}]);}
                 if ui.add_enabled(idle,egui::Button::new("Remove caption")).clicked(){self.edit(&[Edit::RemoveCaption{id:cap.id}]);}
             }
             }
