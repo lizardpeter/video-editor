@@ -231,6 +231,29 @@ a=json.load(open('master-audit.json'));b=json.load(open('master-range.json'))
 assert a['windows'][1]['metrics']==b['windows'][0]['metrics'],(a['windows'][1],b['windows'][0])
 PY
 sha256sum -c agent-before.sha256
+# Read-only loudness planning must use actual Float32 project PCM and verify
+# its proposed gain, not mutate the timeline or normalize the source.
+"$bin" loudness-plan project.json --target-lufs -16 --ceiling-dbtp -1.5 > loudness-plan.json
+python3 - <<'PY'
+import json,hashlib
+p=json.load(open('loudness-plan.json'))
+assert p['revision']==hashlib.sha256(open('project.json','rb').read()).hexdigest()
+assert p['measured_peak_within_ceiling'],p
+assert abs(p['measured_proposal']['integrated_lufs']+16)<=0.5,p
+assert p['edits'][0]['op']=='set_master_audio'
+json.dump(p['edits'],open('loudness-edits.json','w'))
+PY
+cp project.json loudness-project.json
+"$bin" apply loudness-project.json loudness-edits.json
+"$bin" mix-audio loudness-project.json loudness.wav
+"$bin" media-report loudness.wav --loudness > loudness-applied.json
+python3 - <<'PY'
+import json
+a=json.load(open('loudness-applied.json'))['loudness']
+b=json.load(open('loudness-plan.json'))['measured_proposal']
+assert a==b,(a,b)
+PY
+sha256sum -c agent-before.sha256
 "$bin" mix-audio project.json mixed.wav
 python3 - <<'PY'
 import struct
