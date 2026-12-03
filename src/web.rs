@@ -213,6 +213,7 @@ pub struct BrowserAccumulator{inner:Option<crate::temporal::Accumulator>}
 impl BrowserAccumulator{
  #[wasm_bindgen(constructor)]
  pub fn new(w:u32,h:u32,samples:u8)->std::result::Result<BrowserAccumulator,JsValue>{js((||Ok(Self{inner:Some(crate::temporal::Accumulator::new(w,h,samples)?)}))())}
+ pub fn with_alpha(w:u32,h:u32,samples:u8)->std::result::Result<BrowserAccumulator,JsValue>{js((||Ok(Self{inner:Some(crate::temporal::Accumulator::new_with_alpha(w,h,samples,true)?)}))())}
  pub fn add(&mut self,rgba:&[u8])->std::result::Result<(),JsValue>{js((||self.inner.as_mut().context("Accumulator finished")?.add(rgba))())}
  pub fn finish(&mut self)->std::result::Result<Vec<u8>,JsValue>{js((||self.inner.take().context("Accumulator finished")?.finish())())}
 }
