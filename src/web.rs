@@ -10,14 +10,14 @@ fn default_cos()->i32{crate::compositor::ROT_Q}
 #[derive(Deserialize)]
 struct Input{src_width:u32,src_height:u32,x:i32,y:i32,width:u32,height:u32,opacity:u8,#[serde(default="default_cos")]cos_q:i32,#[serde(default)]sin_q:i32,#[serde(default)]color:crate::color::Matrix,#[serde(default)]blend_code:u32,#[serde(default)]raster:crate::raster::Raster}
 #[wasm_bindgen]
-pub struct BrowserProject{project:Project,titles:std::collections::BTreeMap<String,crate::title::TitleRaster>}
+pub struct BrowserProject{project:Project,titles:std::collections::BTreeMap<String,crate::title::TitleRaster>,caption_cache:std::collections::VecDeque<(u32,[u8;32],CaptionRaster)>}
 #[wasm_bindgen]
 impl BrowserProject{
     #[wasm_bindgen(constructor)]
-    pub fn new(json:&str)->std::result::Result<BrowserProject,JsValue>{js((||{let project:Project=serde_json::from_str(json)?;project.validate()?;Ok(Self{project,titles:std::collections::BTreeMap::new()})})())}
-    pub fn empty(width:u32,height:u32,fps:u32,seconds:u32)->std::result::Result<BrowserProject,JsValue>{js((||{let project=Project::new(width,height,Rate{num:fps,den:1},i64::from(seconds)*crate::TICKS_PER_SECOND);project.validate()?;Ok(Self{project,titles:std::collections::BTreeMap::new()})})())}
+    pub fn new(json:&str)->std::result::Result<BrowserProject,JsValue>{js((||{let project:Project=serde_json::from_str(json)?;project.validate()?;Ok(Self{project,titles:std::collections::BTreeMap::new(),caption_cache:std::collections::VecDeque::new()})})())}
+    pub fn empty(width:u32,height:u32,fps:u32,seconds:u32)->std::result::Result<BrowserProject,JsValue>{js((||{let project=Project::new(width,height,Rate{num:fps,den:1},i64::from(seconds)*crate::TICKS_PER_SECOND);project.validate()?;Ok(Self{project,titles:std::collections::BTreeMap::new(),caption_cache:std::collections::VecDeque::new()})})())}
     pub fn json(&self)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string_pretty(&self.project)?))())}
-    pub fn apply(&mut self,json:&str)->std::result::Result<(),JsValue>{js((||{let edits:Vec<Edit>=serde_json::from_str(json)?;self.project.apply(&edits)?;if edits.iter().any(|e|matches!(e,Edit::SetGenerator{..}|Edit::AddAsset{..}|Edit::RelinkAsset{..})){self.titles.clear();}Ok(())})())}
+    pub fn apply(&mut self,json:&str)->std::result::Result<(),JsValue>{js((||{let edits:Vec<Edit>=serde_json::from_str(json)?;self.project.apply(&edits)?;self.caption_cache.clear();if edits.iter().any(|e|matches!(e,Edit::SetGenerator{..}|Edit::AddAsset{..}|Edit::RelinkAsset{..})){self.titles.clear();}Ok(())})())}
     pub fn timeline_drag(&self,id:&str,kind:&str,desired:f64,track:i32,threshold:f64,playhead:f64,snap:bool)->std::result::Result<String,JsValue>{js((||{
         let kind:crate::timeline::DragKind=serde_json::from_value(serde_json::Value::String(kind.into()))?;
         if !desired.is_finite()||desired.abs()>9007199254740991.0||desired.fract()!=0.0{bail!("Invalid drag time")}
@@ -100,15 +100,25 @@ impl BrowserProject{
         for edit in &edits{if let Edit::AddCaption{caption}|Edit::AddLinkedCaption{caption,..}=edit{CaptionRaster::from_bytes(caption,font,self.project.width,self.project.height)?;}}
         Ok(serde_json::to_string(&edits)?)
     })())}
-    pub fn caption_rgba(&self,index:u32,frame:u32,font:&[u8])->std::result::Result<Vec<u8>,JsValue>{
+    pub fn caption_rgba(&mut self,index:u32,frame:u32,font:&[u8])->std::result::Result<Vec<u8>,JsValue>{
         let tick=js(self.project.fps.frame_tick(u64::from(frame)))?;self.caption_at(index,tick as f64,font)
     }
-    pub fn caption_at(&self,index:u32,tick:f64,font:&[u8])->std::result::Result<Vec<u8>,JsValue>{js((||{
+    pub fn caption_at(&mut self,index:u32,tick:f64,font:&[u8])->std::result::Result<Vec<u8>,JsValue>{js((||{
         let cap=self.project.captions.get(index as usize).context("Caption index")?;
         let tick=tick_value(tick)?;
         if tick<cap.words[0].start||tick>=cap.words.last().unwrap().end{return Ok(vec![])}
-        let raster=CaptionRaster::from_bytes(cap,font,self.project.width,self.project.height)?;
-        let img=raster.render_at(tick);
+        // Cache bounded glyph coverage and strokes across frames. Font bytes
+        // remain part of the key even for a caption using the default font.
+        use sha2::{Digest,Sha256};
+        let hash:[u8;32]=Sha256::digest(font).into();
+        let entry=if let Some(i)=self.caption_cache.iter().position(|(idx,h,_)|*idx==index&&*h==hash){
+            self.caption_cache.remove(i).unwrap()
+        }else{
+            (index,hash,CaptionRaster::from_bytes(cap,font,self.project.width,self.project.height)?)
+        };
+        let img=entry.2.render_at(tick);
+        while self.caption_cache.len()>=2{self.caption_cache.pop_front();}
+        self.caption_cache.push_back(entry);
         let mut out=Vec::with_capacity(8+img.as_raw().len());out.extend(img.width().to_le_bytes());out.extend(img.height().to_le_bytes());out.extend(img.into_raw());Ok(out)
     })())}
 }
