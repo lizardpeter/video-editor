@@ -184,3 +184,21 @@ pub fn render_frames(p:&Project,path:&Path,out:&Path,start:u64,end:u64,mode:Acce
     f.persist_noclobber(out.join("manifest.json")).map_err(|e|e.error)?;
     Ok(manifest)
 }
+
+
+/// Render sparse or contiguous samples with a persistent session, then inspect
+/// actual composited pixels and report the exact sampled timeline state.
+pub fn audit_frames(p:&Project,path:&Path,start:u64,end:u64,step:u64,mode:Acceleration)->Result<serde_json::Value>{
+    anyhow::ensure!(step>0&&start<end&&p.fps.frame_tick(end-1)?<p.duration,"Invalid frame audit range");
+    anyhow::ensure!((end-start).div_ceil(step)<=10000,"Frame audit exceeds 10000 samples");
+    let mut session=Session::new(p,path,mode)?;
+    let mut reports=vec![];
+    let mut frame=start;
+    while frame<end{
+        let img=session.frame(frame)?;
+        let tick=p.fps.frame_tick(frame)?;
+        reports.push(serde_json::json!({"frame":frame,"tick":tick,"shutter_ticks":crate::temporal::frame_ticks(p,frame)?,"pixels":crate::diagnostics::frame_metrics(img.width(),img.height(),img.as_raw())?,"timeline":crate::diagnostics::timeline_at(p,tick)?}));
+        frame=frame.checked_add(step).context("Frame audit overflow")?;
+    }
+    Ok(serde_json::json!({"report_version":crate::diagnostics::REPORT_VERSION,"start_frame":start,"end_frame_exclusive":end,"step":step,"backend":session.backend(),"frames":reports}))
+}
