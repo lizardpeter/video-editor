@@ -30,6 +30,7 @@ export const formats={
  gif:{extension:"gif",type:"image/gif",video:["-c:v","gif","-vf","split[a][b];[a]palettegen=stats_mode=single:reserve_transparent=1[p];[b][p]paletteuse=new=1:alpha_threshold=128","-loop","0"],audio:null,alpha:true}
 };
 export async function exportFFmpeg({width,height,fpsNum,fpsDen,frames,render,pcm=null,signal,progress=()=>{},format="mp4",quality=18,preset="fast",audioBitrate=192000,bitrate=null,colorRange="auto",transparent=false}){
+ if(format==="webm-alpha"||format==="webm")throw Error("Software VP9 WASM is disabled after a reproducible browser crash; use WebCodecs WebM for opaque video or native VP9 alpha export");
  const f=formats[format];if(!f)throw Error("Unknown FFmpeg format");
  if(!["auto","limited","full"].includes(colorRange))throw Error("Invalid output color range");
  if(transparent&&!f.alpha)throw Error("Selected container cannot preserve alpha");
