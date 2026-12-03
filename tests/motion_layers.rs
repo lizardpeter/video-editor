@@ -39,3 +39,23 @@ fn settings(name:&str)->LayerSettings{LayerSettings{name:name.into(),..Default::
  let mut pieces=video_editor::audio::mix(&p,23000,1000,read).unwrap();pieces.extend(video_editor::audio::mix(&p,24000,3096,read).unwrap());
  assert_eq!(full,pieces);assert!(full.iter().all(|v|(*v-0.125).abs()<1e-6));
 }
+
+#[test]fn stack_order_and_track_edits_are_exact_and_transactional(){
+ use video_editor::{MotionLayerTrack,animation::LayerMode};
+ let mut p=project(MediaKind::Image);
+ let keys=|value|vec![Keyframe{tick:0,value,easing:Easing::Linear},Keyframe{tick:240000,value,easing:Easing::Linear}];
+ let track=|mode,value|MotionLayerTrack{property:Property::X,mode,keys:keys(value)};
+ for (id,mode,value) in [("add",LayerMode::Add,10.0),("multiply",LayerMode::Multiply,2.0)]{
+  p.apply(&[Edit::AddMotionLayer{id:"c".into(),layer_id:id.into(),settings:settings(id),tracks:vec![track(mode,value)]}]).unwrap();
+ }
+ assert_eq!(p.clips[0].x.sample(120000),20.0);
+ p.apply(&[Edit::ReorderMotionLayers{id:"c".into(),order:vec!["multiply".into(),"add".into()]}]).unwrap();
+ assert_eq!(p.clips[0].x.sample(120000),10.0);assert_eq!(p.clips[0].motion_layers()[0].id,"multiply");
+ p.apply(&[Edit::SetMotionLayerTrack{id:"c".into(),layer_id:"add".into(),track:track(LayerMode::Add,25.0)}]).unwrap();
+ assert_eq!(p.clips[0].x.sample(120000),25.0);
+ let before=serde_json::to_string(&p).unwrap();let mut bad=track(LayerMode::Add,50.0);bad.keys[0].tick=1;
+ assert!(p.apply(&[Edit::SetMotionLayerTrack{id:"c".into(),layer_id:"add".into(),track:bad}]).is_err());
+ assert!(p.apply(&[Edit::ReorderMotionLayers{id:"c".into(),order:vec!["add".into(),"add".into()]}]).is_err());
+ assert_eq!(before,serde_json::to_string(&p).unwrap());
+ let q:Project=serde_json::from_str(&before).unwrap();q.validate().unwrap();assert_eq!(q.clips[0].x.sample(120000),25.0);
+}

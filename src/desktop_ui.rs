@@ -64,14 +64,51 @@ pub fn scope_texture(ctx:&egui::Context,mode:video_editor::scopes::Scope,image:&
 
 pub fn value_graph(ui:&mut egui::Ui,c:&Clip,property:Property,tick:i64)->Option<Edit>{
  let curve=property.get(c);let points:Vec<_>=(0..=128).map(|i|{let t=(i128::from(c.duration)*i/128) as i64;(t,curve.sample(t))}).collect();
- let (mut lo,mut hi)=(f64::INFINITY,f64::NEG_INFINITY);for (_,v) in &points{if v.is_finite(){lo=lo.min(*v);hi=hi.max(*v);}}
+ let base:Vec<_>=points.iter().map(|(t,_)|(*t,curve.base_sample(*t))).collect();
+ let (mut lo,mut hi)=(f64::INFINITY,f64::NEG_INFINITY);for (_,v) in points.iter().chain(&base){if v.is_finite(){lo=lo.min(*v);hi=hi.max(*v);}}
  if !lo.is_finite()||!hi.is_finite(){lo=0.;hi=1.;}let pad=(hi-lo).abs().mul_add(0.12,0.05).max(lo.abs()*0.04);lo-=pad;hi+=pad;
  let (rect,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(60.0),128.0),egui::Sense::hover());let p=ui.painter_at(rect);p.rect_filled(rect,3.0,Color32::from_rgb(21,22,24));
  let x=|t:i64|rect.left()+8.0+(rect.width()-16.0)*(t as f64/c.duration as f64) as f32;let y=|v:f64|rect.bottom()-8.0-(rect.height()-16.0)*((v-lo)/(hi-lo)) as f32;
  for i in 0..=4{let xx=rect.left()+rect.width()*i as f32/4.0;let yy=rect.top()+rect.height()*i as f32/4.0;p.line_segment([Pos2::new(xx,rect.top()),Pos2::new(xx,rect.bottom())],Stroke::new(1.0_f32,Color32::from_gray(52)));p.line_segment([Pos2::new(rect.left(),yy),Pos2::new(rect.right(),yy)],Stroke::new(1.0_f32,Color32::from_gray(52)));}
+ if !curve.layers.is_empty(){p.add(egui::Shape::line(base.iter().filter(|(_,v)|v.is_finite()).map(|(t,v)|Pos2::new(x(*t),y(*v))).collect(),Stroke::new(1.0_f32,Color32::from_rgb(218,171,94))));}
  p.add(egui::Shape::line(points.iter().filter(|(_,v)|v.is_finite()).map(|(t,v)|Pos2::new(x(*t),y(*v))).collect(),Stroke::new(2.0_f32,Color32::from_rgb(130,183,220))));
  p.line_segment([Pos2::new(x(tick),rect.top()),Pos2::new(x(tick),rect.bottom())],Stroke::new(1.0_f32,Color32::from_rgb(237,169,85)));
  for k in curve.keys.iter().filter(|k|k.tick>=0&&k.tick<=c.duration){p.circle_filled(Pos2::new(x(k.tick),y(k.value)),3.5,Color32::from_rgb(237,169,85));}
+ if !curve.layers.is_empty(){ui.label("Blue: composed value · Amber: editable base");}
  let mut edit=None;egui::ScrollArea::vertical().id_salt("key-list").max_height(140.0).show(ui,|ui|{for k in curve.keys.iter().filter(|k|k.tick>=0&&k.tick<=c.duration).take(128){ui.push_id(k.tick,|ui|{let mut time=k.tick as f64/TICKS_PER_SECOND as f64;let mut value=k.value;ui.horizontal(|ui|{let a=ui.add(egui::DragValue::new(&mut time).range(0.0..=c.duration as f64/TICKS_PER_SECOND as f64).speed(0.001).suffix(" s"));let b=ui.add(egui::DragValue::new(&mut value).speed(0.01));if a.changed()||b.changed(){edit=Some(Edit::MoveKeyframe{id:c.id.clone(),property,from:k.tick,to:(time*TICKS_PER_SECOND as f64).round() as i64,value});}});});}});
  edit
+}
+
+pub fn layer_strip(ui:&mut egui::Ui,duration:i64,start:i64,end:i64,enabled:bool,weight:f64){
+ let (rect,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(30.0),10.0),egui::Sense::hover());
+ ui.painter().rect_filled(rect,3.0,Color32::from_gray(18));
+ let x=|t:i64|rect.left()+rect.width()*(t as f64/duration as f64).clamp(0.0,1.0) as f32;
+ let r=Rect::from_min_max(Pos2::new(x(start),rect.top()),Pos2::new(x(end),rect.bottom()));
+ ui.painter().rect_filled(r,3.0,if enabled{Color32::from_rgb((60.0+40.0*weight) as u8,(80.0+60.0*weight) as u8,(100.0+80.0*weight) as u8)}else{Color32::from_gray(52)});
+}
+pub fn layer_tracks(ui:&mut egui::Ui,c:&Clip,g:&video_editor::MotionLayerSummary,local:i64,catalog:&video_editor::presets::Catalog)->Option<Edit>{
+ use video_editor::{MotionLayerTrack,animation::LayerMode};
+ let mut edit=None;
+ egui::CollapsingHeader::new("Edit layer keyframes").default_open(false).show(ui,|ui|{
+   for &property in &g.properties{ui.push_id(property.label(),|ui|{egui::CollapsingHeader::new(property.label()).default_open(false).show(ui,|ui|{
+     let Some(layer)=property.get(c).layers.iter().find(|l|l.id==g.id) else{return};
+     let mut mode=layer.mode;let mut keys=layer.keys.clone();let mut changed=false;
+     egui::ComboBox::from_id_salt("blend-operation").selected_text(format!("{mode:?}")).show_ui(ui,|ui|{for m in [LayerMode::Add,LayerMode::Multiply,LayerMode::Override]{ui.selectable_value(&mut mode,m,format!("{m:?}"));}});changed|=mode!=layer.mode;
+     let mut remove=None;let count=keys.len();
+     egui::ScrollArea::vertical().id_salt("layer-key-list").max_height(200.0).show(ui,|ui|{
+      for (index,k) in keys.iter_mut().enumerate().take(128){ui.push_id(index,|ui|{
+        let mut seconds=k.tick as f64/TICKS_PER_SECOND as f64;
+        ui.horizontal(|ui|{let editable=index>0&&index+1<count;
+          if ui.add_enabled(editable,egui::DragValue::new(&mut seconds).speed(0.001).suffix(" s")).changed(){k.tick=(seconds*TICKS_PER_SECOND as f64).round() as i64;changed=true;}
+          changed|=ui.add(egui::DragValue::new(&mut k.value).speed(0.01).range(-1_000_000.0..=1_000_000.0)).changed();
+          if ui.add_enabled(editable,egui::Button::new("−")).clicked(){remove=Some(index);}
+        });
+        egui::ComboBox::from_id_salt("layer-key-easing").selected_text(format!("{:?}",k.easing)).show_ui(ui,|ui|{for e in catalog.easings.values(){changed|=ui.selectable_value(&mut k.easing,e.easing,&e.name).changed();}});
+      });}
+     });
+     if let Some(index)=remove{keys.remove(index);changed=true;}
+     if ui.add_enabled(local>g.start&&local<g.end&&!keys.iter().any(|k|k.tick==local),egui::Button::new("Add key at playhead")).clicked(){keys.push(Keyframe{tick:local,value:layer.value_at(local),easing:Easing::Linear});changed=true;}
+     if changed{keys.sort_by_key(|k|k.tick);edit=Some(Edit::SetMotionLayerTrack{id:c.id.clone(),layer_id:g.id.clone(),track:MotionLayerTrack{property,mode,keys}});}
+   });});}
+ });edit
 }

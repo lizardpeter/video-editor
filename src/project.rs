@@ -60,14 +60,14 @@ impl Clip {
         let mut groups:Vec<MotionLayerSummary>=vec![];
         for property in Property::ALL{for l in &property.get(self).layers{
             if let Some(g)=groups.iter_mut().find(|g|g.id==l.id){g.properties.push(property);}
-            else if !l.keys.is_empty(){let (start,end)=l.bounds();groups.push(MotionLayerSummary{id:l.id.clone(),settings:l.settings.clone(),start,end,properties:vec![property]});}
-        }}groups
+            else if !l.keys.is_empty(){let (start,end)=l.bounds();groups.push(MotionLayerSummary{id:l.id.clone(),priority:l.priority,settings:l.settings.clone(),start,end,properties:vec![property]});}
+        }}groups.sort_by_key(|g|g.priority);groups
     }
     fn validate_motion_layers(&self)->Result<()>{
-        let mut seen:BTreeMap<&str,(&LayerSettings,(i64,i64))>=BTreeMap::new();
+        let mut seen:BTreeMap<&str,(&LayerSettings,(i64,i64),u32)>=BTreeMap::new();
         for property in Property::ALL{for l in &property.get(self).layers{
             if !l.valid(){bail!("Invalid motion layer {}",l.id)}
-            let entry=(&l.settings,l.bounds());
+            let entry=(&l.settings,l.bounds(),l.priority);
             if let Some(prior)=seen.insert(&l.id,entry){if prior!=entry{bail!("Inconsistent motion layer group {}",l.id)}}
         }}
         if seen.len()>64{bail!("Too many animation layers")}
@@ -129,7 +129,7 @@ impl Property{
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct MotionLayerTrack{pub property:Property,pub mode:LayerMode,pub keys:Vec<Keyframe>}
 #[derive(Debug,Clone,Serialize,Deserialize)]
-pub struct MotionLayerSummary{pub id:String,pub settings:LayerSettings,pub start:i64,pub end:i64,pub properties:Vec<Property>}
+pub struct MotionLayerSummary{pub id:String,pub priority:u32,pub settings:LayerSettings,pub start:i64,pub end:i64,pub properties:Vec<Property>}
 #[derive(Debug,Clone,Serialize,Deserialize)]
 #[serde(tag="op",rename_all="snake_case")]
 pub enum Edit {
@@ -161,6 +161,8 @@ pub enum Edit {
     SetMotionLayer{id:String,layer_id:String,settings:LayerSettings},
     RetimeMotionLayer{id:String,layer_id:String,start:i64,end:i64},
     RemoveMotionLayer{id:String,layer_id:String},
+    ReorderMotionLayers{id:String,order:Vec<String>},
+    SetMotionLayerTrack{id:String,layer_id:String,track:MotionLayerTrack},
     SetKeyframe {id:String,property:Property,key:Keyframe},
     RemoveKeyframe {id:String,property:Property,tick:i64},
     MoveKeyframe {id:String,property:Property,from:i64,to:i64,value:f64},
@@ -239,10 +241,11 @@ impl Project {
                     let c=p.clip_mut(id)?;
                     if !CurveLayer::valid_id(layer_id)||!settings.valid()||tracks.is_empty()||tracks.len()>Property::ALL.len()||c.motion_layers().iter().any(|g|&g.id==layer_id){bail!("Invalid or duplicate motion layer {layer_id}")}
                     let duration=c.duration;let mut properties=vec![];
+                    let priority=c.motion_layers().iter().map(|g|g.priority).max().unwrap_or(0).checked_add(1).context("Motion layer priority overflow; reorder the stack")?;
                     for track in tracks{
                         if properties.contains(&track.property){bail!("Duplicate motion layer property")}
                         properties.push(track.property);
-                        let layer=CurveLayer{id:layer_id.clone(),settings:settings.clone(),mode:track.mode,keys:track.keys.clone()};
+                        let layer=CurveLayer{id:layer_id.clone(),priority,settings:settings.clone(),mode:track.mode,keys:track.keys.clone()};
                         if !layer.valid(){bail!("Invalid motion layer keys")}
                         let (start,end)=layer.bounds();if start<0||end>duration{bail!("Motion layer outside clip")}
                         track.property.curve(c).layers.push(layer);
@@ -261,6 +264,19 @@ impl Project {
                 Edit::RemoveMotionLayer{id,layer_id}=>{
                     let c=p.clip_mut(id)?;let mut found=false;for property in Property::ALL{let layers=&mut property.curve(c).layers;let n=layers.len();layers.retain(|l|&l.id!=layer_id);found|=n!=layers.len();}
                     if !found{bail!("Unknown motion layer {layer_id}")}
+                },
+                Edit::ReorderMotionLayers{id,order}=>{
+                    let c=p.clip_mut(id)?;let groups=c.motion_layers();let actual:BTreeSet<&str>=groups.iter().map(|g|g.id.as_str()).collect();let requested:BTreeSet<&str>=order.iter().map(String::as_str).collect();
+                    if order.len()!=actual.len()||requested!=actual{bail!("Motion layer order must contain each existing ID exactly once")}
+                    let priorities:BTreeMap<&str,u32>=order.iter().enumerate().map(|(i,id)|(id.as_str(),i as u32+1)).collect();
+                    for property in Property::ALL{let layers=&mut property.curve(c).layers;for l in layers.iter_mut(){l.priority=priorities[l.id.as_str()];}layers.sort_by_key(|l|l.priority);}
+                },
+                Edit::SetMotionLayerTrack{id,layer_id,track}=>{
+                    let c=p.clip_mut(id)?;
+                    let l=track.property.curve(c).layers.iter_mut().find(|l|&l.id==layer_id).with_context(||format!("Unknown motion layer track {layer_id}"))?;
+                    let bounds=l.bounds();let mut next=l.clone();next.mode=track.mode;next.keys=track.keys.clone();
+                    if !next.valid()||next.bounds()!=bounds{bail!("Invalid motion layer track; use retime_motion_layer to change endpoints")}
+                    *l=next;
                 },
                 Edit::SetKeyframe{id,property,key}=>{if key.tick<0{bail!("New keyframes require nonnegative clip-local time")};property.curve(p.clip_mut(id)?).set_key(key.clone())},
                 Edit::MoveKeyframe{id,property,from,to,value}=>{

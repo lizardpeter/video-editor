@@ -76,3 +76,5 @@ video-editor motion-layers project.json clip-1
 ```
 
 Agent operations: add_motion_layer (with typed tracks), set_motion_layer (settings), retime_motion_layer (start/end), remove_motion_layer. Layers are supported by the native-media and WASM engines; the legacy FFmpeg reference renderer rejects them. At most 32 layers per scalar curve and 64 groups per clip.
+
+Layer precedence is explicit and shared across properties. Reorder via `reorder_motion_layers` with a permutation of group IDs; earlier layers evaluate first. `set_motion_layer_track` replaces one track's blend operation and ordinary editable keys while retaining group bounds and metadata. Interior keys may be added/removed, easing changed and values adjusted; move or resize the whole group with retime. The editor displays a clip-relative bar and per-track keyframe controls. The graph shows composed output in blue and the editable base in amber.

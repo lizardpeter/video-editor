@@ -19,6 +19,12 @@ try{
  assert.equal(await page.evaluate(()=>window.editorTest.getProject().clips[0].scale_x.keys.length),0);
  await page.getByRole("button",{name:"Apply animation",exact:true}).click();
  await page.waitForFunction(()=>window.editorTest.getProject().clips[0].scale_x.layers?.length===2);
+ const original=await page.evaluate(()=>window.editorTest.getProject().clips[0].scale_x.layers.map(l=>l.id));
+ await page.locator(".motion-layer-card").first().getByRole("button",{name:"Later",exact:true}).click();
+ await page.waitForFunction(id=>window.editorTest.getProject().clips[0].scale_x.layers[0].id===id,original[1]);
+ const first=page.locator(".motion-layer-card").first();await first.getByText("Edit layer keyframes",{exact:true}).click();
+ await first.getByLabel("Layer property").selectOption("scale_x");await first.getByLabel("Layer key value").first().fill("0.6");await first.getByRole("button",{name:"Save layer keyframes",exact:true}).click();
+ await page.waitForFunction(()=>window.editorTest.getProject().clips[0].scale_x.layers[0].keys[0].value===0.6);
  await page.locator(".motion-layer-card").first().getByLabel("Weight (%)").fill("50");
  await page.locator(".motion-layer-card").first().getByRole("button",{name:"Update layer"}).click();
  await page.waitForFunction(()=>window.editorTest.getProject().clips[0].scale_x.layers[0].settings.weight===0.5);

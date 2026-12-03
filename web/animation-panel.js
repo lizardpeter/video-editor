@@ -39,7 +39,7 @@ export class AnimationPanel{
       this.edit(JSON.parse(ops));this.status(applyMode.value==="layer"?"Independent motion layer added":"Base animation applied");};
    button(section,"Apply animation",run(apply));
    const hint=node("p","Layers keep base keys intact. Relative moves add, scales multiply, absolute tracks override at their selected weight. Layers normally affect only their time window.");hint.className="hint";section.append(hint);
-   mountMotionLayers(section,{clip,engine:this.engine,edit:this.edit,status:this.status});
+   mountMotionLayers(section,{clip,engine:this.engine,edit:this.edit,status:this.status,properties:this.properties,catalog:this.catalog,getTick});
    section.append(node("h2","Curve editor"));
    const property=node("select");for(const prop of this.properties)property.append(option(prop.id,prop.name));property.value=this.property;field(section,"Property",property);
    const value=number(0,-1000000,1000000,.01);field(section,"Key value",value);
@@ -109,14 +109,19 @@ export class AnimationPanel{
  }
 }
 
-function mountMotionLayers(parent,{clip,engine,edit,status}){
+function mountMotionLayers(parent,{clip,engine,edit,status,properties,catalog,getTick}){
  const root=node("section");root.className="motion-layers";root.append(node("h2","Motion layers"));parent.append(root);
  const groups=JSON.parse(engine().motion_layers(clip.id));if(!groups.length){const p=node("p","No independent layers yet.");p.className="hint";root.append(p);return;}
  const run=fn=>()=>{try{fn();}catch(e){status(String(e));}};
- for(const group of groups){
+ const move=(index,delta)=>{const order=groups.map(g=>g.id);const other=index+delta;if(other<0||other>=order.length)return;[order[index],order[other]]=[order[other],order[index]];edit([{op:"reorder_motion_layers",id:clip.id,order}]);};
+ for(const [index,group] of groups.entries()){
    const box=node("div");box.className="motion-layer-card";root.append(box);
    const title=node("strong",group.settings.name);box.append(title);
+   const earlier=button(box,"Earlier",run(()=>move(index,-1))),later=button(box,"Later",run(()=>move(index,1)));earlier.disabled=index===0;later.disabled=index===groups.length-1;
    const info=node("p",group.properties.join(" · "));info.className="hint";box.append(info);
+   const strip=node("div");strip.className="motion-layer-strip";const bar=node("div");bar.className="motion-layer-bar";
+   const left=Math.max(0,Math.min(1,group.start/clip.duration)),right=Math.max(0,Math.min(1,group.end/clip.duration));
+   bar.style.left=left*100+"%";bar.style.width=Math.max(0,(right-left)*100)+"%";bar.style.opacity=group.settings.enabled?String(.35+.65*group.settings.weight):".15";strip.append(bar);box.append(strip);
    const name=node("input");name.value=group.settings.name;field(box,"Name",name);
    const enabled=node("input");enabled.type="checkbox";enabled.checked=group.settings.enabled;field(box,"Enabled",enabled);
    const weight=number(group.settings.weight*100,0,100,1);field(box,"Weight (%)",weight);
@@ -127,6 +132,37 @@ function mountMotionLayers(parent,{clip,engine,edit,status}){
      const a=Math.round(Number(start.value)*T),b=Math.round(Number(end.value)*T);if(a!==group.start||b!==group.end)ops.push({op:"retime_motion_layer",id:clip.id,layer_id:group.id,start:a,end:b});
      edit(ops);status("Motion layer updated");
    }));
+   mountLayerTracks(box,{clip,group,properties,catalog,getTick,edit,status});
    button(box,"Remove layer",run(()=>{edit([{op:"remove_motion_layer",id:clip.id,layer_id:group.id}]);status("Motion layer removed");}));
  }
+}
+
+function mountLayerTracks(parent,{clip,group,properties,catalog,getTick,edit,status}){
+ const details=node("details");details.className="layer-track-editor";details.append(node("summary","Edit layer keyframes"));parent.append(details);
+ const prop=node("select");for(const id of group.properties){const m=properties.find(p=>p.id===id);if(m)prop.append(option(id,m.name));}field(details,"Layer property",prop);
+ const body=node("div");details.append(body);
+ const run=fn=>()=>{try{fn();}catch(e){status(String(e));}};
+ const redraw=()=>{
+   body.replaceChildren();const m=properties.find(p=>p.id===prop.value);if(!m)return;
+   const curve=m.path.length?m.path.reduce((v,k)=>v[k],clip):clip[m.id];
+   const layer=curve.layers.find(l=>l.id===group.id);if(!layer)return;
+   const keys=layer.keys.map(k=>({...k}));const mode=node("select");for(const id of ["add","multiply","override"])mode.append(option(id,id));mode.value=layer.mode;field(body,"Blend operation",mode);
+   const save=()=>{edit([{op:"set_motion_layer_track",id:clip.id,layer_id:group.id,track:{property:m.id,mode:mode.value,keys:keys.slice().sort((a,b)=>a.tick-b.tick)}}]);status("Layer keyframes updated");};
+   const table=node("div");table.className="layer-keys";body.append(table);
+   const drawKeys=()=>{
+     table.replaceChildren();for(const [index,k] of keys.entries()){
+       const line=node("div");line.className="layer-key-row";table.append(line);
+       const time=number(k.tick/T,group.start/T,group.end/T,.001);time.setAttribute("aria-label","Layer key time");time.disabled=index===0||index===keys.length-1;
+       time.onchange=()=>{k.tick=Math.round(Number(time.value)*T);};
+       const value=number(k.value,-1000000,1000000,.01);value.setAttribute("aria-label","Layer key value");value.onchange=()=>{k.value=Number(value.value);};
+       const easing=node("select");easing.setAttribute("aria-label","Layer key easing");easing.append(option("keep","Current: "+k.easing.type));for(const [id,e] of Object.entries(catalog.easings))easing.append(option(id,e.name));easing.onchange=()=>{if(easing.value!=="keep")k.easing={...catalog.easings[easing.value].easing};};
+       line.append(time,value,easing);
+       const remove=button(line,"Remove key",()=>{keys.splice(index,1);drawKeys();});remove.disabled=index===0||index===keys.length-1;
+     }
+   };
+   drawKeys();
+   button(body,"Add key at playhead",run(()=>{const t=getTick();if(t<=group.start||t>=group.end||keys.some(k=>k.tick===t))throw Error("Playhead must be inside the layer, at a free time");const value=sample_base_curve(JSON.stringify({default:0,keys:keys.slice().sort((a,b)=>a.tick-b.tick)}),t);keys.push({tick:t,value,easing:{type:"linear"}});keys.sort((a,b)=>a.tick-b.tick);drawKeys();}));
+   button(body,"Save layer keyframes",run(save));
+ };
+ prop.onchange=redraw;redraw();
 }

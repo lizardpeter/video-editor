@@ -232,12 +232,15 @@ impl eframe::App for Editor {
                 }else{self.presets.edits(&self.p,&c.id,&self.preset_id,offset,length,self.preset_replace)};
                 match ops{Ok(ops)=>self.edit(&ops),Err(e)=>self.status=e.to_string()}}
                 ui.separator();ui.heading("Motion layers");let groups=c.motion_layers();if groups.is_empty(){ui.label("No independent layers");}
-                for g in groups{ui.push_id(&g.id,|ui|{egui::CollapsingHeader::new(&g.settings.name).default_open(false).show(ui,|ui|{
+                let order:Vec<String>=groups.iter().map(|g|g.id.clone()).collect();for (index,g) in groups.iter().enumerate(){ui.push_id(&g.id,|ui|{egui::CollapsingHeader::new(&g.settings.name).default_open(false).show(ui,|ui|{
                     ui.label(format!("{} properties",g.properties.len()));
+                    ui.horizontal(|ui|{if ui.add_enabled(index>0,egui::Button::new("Earlier")).clicked(){let mut next=order.clone();next.swap(index,index-1);self.edit(&[Edit::ReorderMotionLayers{id:c.id.clone(),order:next}]);}if ui.add_enabled(index+1<order.len(),egui::Button::new("Later")).clicked(){let mut next=order.clone();next.swap(index,index+1);self.edit(&[Edit::ReorderMotionLayers{id:c.id.clone(),order:next}]);}});
+                    desktop_ui::layer_strip(ui,c.duration,g.start,g.end,g.settings.enabled,g.settings.weight);
                     let mut s=g.settings.clone();let mut changed=false;changed|=ui.checkbox(&mut s.enabled,"Enabled").changed();changed|=ui.add(egui::Slider::new(&mut s.weight,0.0..=1.0).text("Weight")).changed();changed|=ui.checkbox(&mut s.hold_before,"Hold before").changed();changed|=ui.checkbox(&mut s.hold_after,"Hold after").changed();
                     if changed{self.edit(&[Edit::SetMotionLayer{id:c.id.clone(),layer_id:g.id.clone(),settings:s}]);}
                     let mut start=seconds(g.start);let mut end=seconds(g.end);let time_changed=ui.add(egui::DragValue::new(&mut start).speed(0.01).suffix(" s start")).changed()|ui.add(egui::DragValue::new(&mut end).speed(0.01).suffix(" s end")).changed();
                     if time_changed{self.edit(&[Edit::RetimeMotionLayer{id:c.id.clone(),layer_id:g.id.clone(),start:(start*240000.0).round() as i64,end:(end*240000.0).round() as i64}]);}
+                    if let Some(op)=desktop_ui::layer_tracks(ui,&c,g,local,&self.presets){self.edit(&[op]);}
                     if ui.button("Remove layer").clicked(){self.edit(&[Edit::RemoveMotionLayer{id:c.id.clone(),layer_id:g.id.clone()}]);}
                 });});}
                 if ui.button("Refresh preset folder").clicked(){match video_editor::presets::Catalog::portable(){Ok(p)=>{self.presets=p;self.status="Preset library refreshed".into()},Err(e)=>self.status=e.to_string()}}

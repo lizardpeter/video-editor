@@ -127,16 +127,17 @@ pub struct LayerSettings{
 impl Default for LayerSettings{fn default()->Self{Self{name:"Animation".into(),enabled:true,weight:1.0,hold_before:false,hold_after:false}}}
 impl LayerSettings{pub fn valid(&self)->bool{!self.name.is_empty()&&self.name.len()<=160&&!self.name.chars().any(char::is_control)&&(0.0..=1.0).contains(&self.weight)}}
 #[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
-pub struct CurveLayer{pub id:String,pub settings:LayerSettings,pub mode:LayerMode,pub keys:Vec<Keyframe>}
+pub struct CurveLayer{pub id:String,#[serde(default)]pub priority:u32,pub settings:LayerSettings,pub mode:LayerMode,pub keys:Vec<Keyframe>}
 impl CurveLayer{
     pub fn valid_id(id:&str)->bool{!id.is_empty()&&id.len()<=128&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"-_.".contains(&b))}
     pub fn valid(&self)->bool{Self::valid_id(&self.id)&&self.settings.valid()&&(2..=1024).contains(&self.keys.len())&&self.keys.windows(2).all(|w|w[0].tick<w[1].tick)&&self.keys.iter().all(|k|k.value.is_finite()&&k.value.abs()<=1_000_000.0&&k.easing.valid())}
     pub fn bounds(&self)->(i64,i64){(self.keys[0].tick,self.keys[self.keys.len()-1].tick)}
+    pub fn value_at(&self,tick:i64)->f64{sample_keys(&self.keys,0.0,tick)}
     pub fn sample(&self,tick:i64)->Option<f64>{
         if !self.settings.enabled||self.settings.weight==0.0||self.keys.is_empty(){return None}
         let (start,end)=self.bounds();
         if (tick<start&&!self.settings.hold_before)||(tick>end&&!self.settings.hold_after){return None}
-        Some(sample_keys(&self.keys,0.0,tick))
+        Some(self.value_at(tick))
     }
     pub fn retime(&mut self,start:i64,end:i64)->anyhow::Result<()>{
         let (a,b)=self.bounds();let old_len=i128::from(b)-i128::from(a);let len=i128::from(end)-i128::from(start);
@@ -144,7 +145,8 @@ impl CurveLayer{
         let mut next=self.keys.clone();
         for k in &mut next{
             let n=(i128::from(k.tick)-i128::from(a)).checked_mul(len).ok_or_else(||anyhow::anyhow!("Animation layer time overflow"))?;
-            k.tick=i64::try_from(i128::from(start)+(n+old_len/2)/old_len)?;
+            let rounded=n.checked_add(old_len/2).ok_or_else(||anyhow::anyhow!("Animation layer time overflow"))?/old_len;
+            k.tick=i64::try_from(i128::from(start).checked_add(rounded).ok_or_else(||anyhow::anyhow!("Animation layer time overflow"))?)?;
         }
         anyhow::ensure!(next.windows(2).all(|w|w[0].tick<w[1].tick),"Animation layer is too short for its keys");
         self.keys=next;Ok(())
@@ -161,7 +163,7 @@ fn sample_keys(keys:&[Keyframe],default:f64,tick:i64)->f64{
 }
 impl Curve {
     pub fn constant(value:f64)->Self {Self{default:value,keys:vec![],layers:vec![]}}
-    pub fn valid(&self)->bool { self.default.is_finite() && self.keys.iter().all(|k| k.value.is_finite() && k.easing.valid()) && self.keys.windows(2).all(|w|w[0].tick<w[1].tick) && self.layers.len()<=32 && {let mut ids=std::collections::BTreeSet::new();self.layers.iter().all(|l|l.valid()&&ids.insert(&l.id))} }
+    pub fn valid(&self)->bool { self.default.is_finite() && self.keys.iter().all(|k| k.value.is_finite() && k.easing.valid()) && self.keys.windows(2).all(|w|w[0].tick<w[1].tick) && self.layers.len()<=32 && self.layers.windows(2).all(|w|w[0].priority<=w[1].priority) && {let mut ids=std::collections::BTreeSet::new();self.layers.iter().all(|l|l.valid()&&ids.insert(&l.id))} }
     pub fn animated(&self)->bool{!self.keys.is_empty()||!self.layers.is_empty()}
     pub fn base_sample(&self,tick:i64)->f64{sample_keys(&self.keys,self.default,tick)}
     pub fn set_key(&mut self,key:Keyframe){match self.keys.binary_search_by_key(&key.tick,|k|k.tick){Ok(i)=>self.keys[i]=key,Err(i)=>self.keys.insert(i,key)}}
