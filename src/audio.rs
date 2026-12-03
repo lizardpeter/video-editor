@@ -86,11 +86,16 @@ pub fn mix_float<F>(p:&Project,start:u64,frames:usize,read:F)->Result<Vec<f32>>
 where F:FnMut(&Span)->Result<Vec<f32>>{
     Ok(mix_unclamped(p,start,frames,read)?.into_iter().map(|v|v.clamp(-(f32::MAX as f64),f32::MAX as f64) as f32).collect())
 }
-pub fn mix_unclamped<F>(p:&Project,start:u64,frames:usize,mut read:F)->Result<Vec<f64>>
+pub fn mix_unclamped<F>(p:&Project,start:u64,frames:usize,read:F)->Result<Vec<f64>>
+where F:FnMut(&Span)->Result<Vec<f32>>{
+    mix_tracks(p,start,frames,read,None)
+}
+fn mix_tracks<F>(p:&Project,start:u64,frames:usize,mut read:F,mut effects:Option<&mut std::collections::BTreeMap<i32,crate::master_audio::Processor>>)->Result<Vec<f64>>
 where F:FnMut(&Span)->Result<Vec<f32>>{
     if frames>BLOCK{bail!("Audio block exceeds {BLOCK} frames")}
     let mut acc=vec![0.0_f64;frames*CHANNELS];
     let spans=plan(p,start,frames as u64)?;
+    let mut processed:std::collections::BTreeMap<i32,Vec<f64>>=effects.as_ref().map(|e|e.keys().map(|&track|(track,vec![0.0;frames*CHANNELS])).collect()).unwrap_or_default();
     let mut duck=std::collections::BTreeMap::new();
     let first=i64::try_from(i128::from(start)*5).context("Audio block time overflow")?;
     for rule in &p.ducking{
@@ -107,7 +112,8 @@ where F:FnMut(&Span)->Result<Vec<f32>>{
         if data.len()>n||data.len()%CHANNELS!=0{bail!("Invalid PCM source block")}
         let at=usize::try_from(span.output_offset)?*CHANNELS;
         let duck_gain=duck.get(&span.track);
-        for (i,(dst,src)) in acc[at..at+data.len()].chunks_exact_mut(CHANNELS).zip(data.chunks_exact(CHANNELS)).enumerate(){
+        let bus=processed.get_mut(&span.track).unwrap_or(&mut acc);
+        for (i,(dst,src)) in bus[at..at+data.len()].chunks_exact_mut(CHANNELS).zip(data.chunks_exact(CHANNELS)).enumerate(){
             let local=span.local_tick+5*i as i64;
             let env_tick=span.fade_offset+local;
             let fade_in=if span.fade_in==0{1.0}else{(env_tick as f64/span.fade_in as f64).clamp(0.0,1.0)};
@@ -120,7 +126,41 @@ where F:FnMut(&Span)->Result<Vec<f32>>{
             for (ch,(a,&s)) in dst.iter_mut().zip(src).enumerate(){if s.is_finite(){*a+=f64::from(s)*gain*balance[ch];}}
         }
     }
+    if let Some(chains)=effects.as_mut(){
+        for (track,pcm) in processed.iter_mut(){
+            // Feed silence through all enabled audible tracks, including gaps,
+            // so filters and dynamics retain their exact timeline history.
+            chains.get_mut(track).context("Missing track processor")?.process(pcm)?;
+            for (dst,src) in acc.iter_mut().zip(pcm.iter()){*dst+=*src;}
+        }
+    }
     Ok(acc)
+}
+/// Stateful DSP shared by native and WASM. Consume consecutive blocks from
+/// timeline zero (or any start if all effects are bypassed).
+pub struct TimelineMixer{
+    tracks:std::collections::BTreeMap<i32,crate::master_audio::Processor>,
+    master:crate::master_audio::Processor,
+    next:u64,active:bool,
+}
+pub fn effects_active(p:&Project)->bool{
+    p.master_audio.active()||p.track_audio.iter().any(|(&t,s)|p.track_audible(t)&&s.active())
+}
+impl TimelineMixer{
+    pub fn new(p:&Project)->Result<Self>{
+        let mut tracks=std::collections::BTreeMap::new();
+        for (&id,settings) in &p.track_audio{
+            if p.track_audible(id)&&settings.active(){tracks.insert(id,crate::master_audio::Processor::new(settings)?);}
+        }
+        Ok(Self{tracks,master:crate::master_audio::Processor::new(&p.master_audio)?,next:0,active:effects_active(p)})
+    }
+    pub fn next(&self)->u64{self.next}
+    pub fn block<F>(&mut self,p:&Project,start:u64,frames:usize,read:F)->Result<Vec<f64>> where F:FnMut(&Span)->Result<Vec<f32>>{
+        if self.active&&start!=self.next{bail!("Audio effects require consecutive blocks from timeline zero")}
+        let mut pcm=mix_tracks(p,start,frames,read,Some(&mut self.tracks))?;
+        if self.active{self.master.process(&mut pcm)?;}
+        self.next=start.checked_add(frames as u64).context("Audio state overflow")?;Ok(pcm)
+    }
 }
 #[cfg(test)]
 mod tests{
