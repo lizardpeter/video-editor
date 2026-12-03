@@ -132,7 +132,7 @@ pub fn title_controls(ui:&mut egui::Ui,g:&mut video_editor::generator::Generator
  egui::ComboBox::from_id_salt("title-align").selected_text(format!("{:?}",t.align)).show_ui(ui,|ui|{for v in Align::ALL{ui.selectable_value(&mut t.align,v,format!("{v:?}"));}});
  egui::ComboBox::from_id_salt("title-vertical").selected_text(format!("{:?}",t.vertical)).show_ui(ui,|ui|{for v in VerticalAlign::ALL{ui.selectable_value(&mut t.vertical,v,format!("{v:?}"));}});
  ui.horizontal(|ui|{ui.label("Fill");ui.color_edit_button_srgba_unmultiplied(&mut t.fill);});
- ui.horizontal(|ui|{ui.label("Outline");ui.color_edit_button_srgba_unmultiplied(&mut t.outline);});ui.add(egui::Slider::new(&mut t.outline_px,0..=8).text("Outline px"));
+ ui.horizontal(|ui|{ui.label("Outline");ui.color_edit_button_srgba_unmultiplied(&mut t.outline);});ui.add(egui::Slider::new(&mut t.outline_px,0..=96).text("Outline px"));
  ui.horizontal(|ui|{ui.label("Shadow");ui.color_edit_button_srgba_unmultiplied(&mut t.shadow);});
  ui.add(egui::DragValue::new(&mut t.shadow_x).range(-64..=64).prefix("Shadow X "));ui.add(egui::DragValue::new(&mut t.shadow_y).range(-64..=64).prefix("Shadow Y "));
  ui.add(egui::Slider::new(&mut t.shadow_blur,0..=32).text("Shadow softness px"));
