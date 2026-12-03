@@ -6,6 +6,7 @@ import {deliveryPlan,fitGeometry,deliveryEstimate,hasDeliveryAudio} from "./deli
 import {builtins,defaults,validateProfile,sanitizeProfiles} from "./delivery-profiles.js";
 import {exportFFmpeg,exportAudioFFmpeg} from "./ffmpeg-export.js";
 import {BrowserAudio,wav} from "./audio.js";
+import {AnimatedImage,imageType} from "./animated-image.js";
 import {AnimationPanel} from "./animation-panel.js";
 import {mountGenerator} from "./generator-panel.js";
 import {mountTitle} from "./title-panel.js";
@@ -261,14 +262,26 @@ function drawCaptionFonts(){
 function event(el,name){return new Promise((resolve,reject)=>{const done=()=>{cleanup();resolve();},fail=()=>{cleanup();reject(Error("Media load or seek failed"));};const cleanup=()=>{el.removeEventListener(name,done);el.removeEventListener("error",fail);clearTimeout(timer);};const timer=setTimeout(fail,15000);el.addEventListener(name,done,{once:true});el.addEventListener("error",fail,{once:true});});}
 async function bind(key,file,kind,validate=()=>{}){
   const url=URL.createObjectURL(file);
+  let animation=null;
   try{
+    const detected=await imageType(file);
+    if(detected?.animated){
+      if(kind!=="video"&&kind!=="image")throw Error("Animated image cannot replace audio");
+      animation=await AnimatedImage.open(file,detected.type);
+      const element={duration:animation.durationTicks/T};
+      const first=await animation.frame(0),poster=document.createElement("canvas");poster.width=first.src_width;poster.height=first.src_height;poster.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(first.rgba),poster.width,poster.height),0,0);
+      const preview=document.createElement("canvas");preview.width=160;preview.height=90;const context=preview.getContext("2d");const scale=Math.min(160/poster.width,90/poster.height);context.fillStyle="#101113";context.fillRect(0,0,160,90);context.drawImage(poster,(160-poster.width*scale)/2,(90-poster.height*scale)/2,poster.width*scale,poster.height*scale);
+      validate(element);
+      const old=media.get(key);if(old){old.animation?.close();URL.revokeObjectURL(old.url);}
+      media.set(key,{element,url,kind,file,animation,thumb:preview.toDataURL("image/jpeg",.8)});return element;
+    }
     let element;
     if(kind==="image"){element=new Image();element.src=url;await element.decode();}
     else{element=document.createElement(kind==="audio"?"audio":"video");element.preload="auto";element.muted=true;element.playsInline=true;const ready=event(element,"loadedmetadata");element.src=url;await ready;if(!Number.isFinite(element.duration)||element.duration<=0)throw Error("Invalid media duration");}
     validate(element);
-    if(media.has(key))URL.revokeObjectURL(media.get(key).url);const record={element,url,kind,file,thumb:thumbnail(element,kind)};media.set(key,record);
+    if(media.has(key)){media.get(key).animation?.close();URL.revokeObjectURL(media.get(key).url);}const record={element,url,kind,file,thumb:thumbnail(element,kind)};media.set(key,record);
     if(kind==="video"&&!record.thumb)element.addEventListener("loadeddata",()=>{if(media.get(key)===record){record.thumb=thumbnail(element,kind);const img=document.querySelector("[data-asset-id=\""+CSS.escape(key)+"\"] .asset-preview");if(img&&record.thumb){const picture=document.createElement("img");picture.src=record.thumb;picture.alt="";img.replaceChildren(picture);}}},{once:true});return element;
-  }catch(e){URL.revokeObjectURL(url);throw e;}
+  }catch(e){animation?.close();URL.revokeObjectURL(url);throw e;}
 }
 async function loadPeaks(key,decoded=null){
  const record=media.get(key);if(!record||record.peaks)return;
@@ -276,6 +289,7 @@ async function loadPeaks(key,decoded=null){
  catch(e){console.warn("Waveform unavailable",e);}
 }
 async function read(source,tick){
+  if(source.animation)return source.animation.frame(source.kind==="image"?0:tick);
   const el=source.element;
   if(source.kind==="video"){const t=Math.max(0,Math.min(tick/T,el.duration-0.000001));if(Math.abs(el.currentTime-t)>0.000001||el.readyState<2){if(el.readyState<2&&Math.abs(el.currentTime-t)<=0.000001){await event(el,"loadeddata");}else{const done=event(el,"seeked");el.currentTime=t;await done;}}}
   const w=source.kind==="image"?el.naturalWidth:el.videoWidth,h=source.kind==="image"?el.naturalHeight:el.videoHeight;
@@ -560,9 +574,9 @@ async function boot(){
   }
   $("wav").onclick=()=>startAudioExport(true);
   async function importMedia(files){if(importing||exporting)return;importing=true;try{for(const file of files){try{
-    const kind=file.type.startsWith("image/")?"image":file.type.startsWith("audio/")?"audio":"video",key=id("asset"),el=await bind(key,file,kind);
-    const duration=kind==="image"?5*T:Math.floor(el.duration*T);let has_audio=kind==="audio",decoded=null;
-    if(kind==="video"){try{decoded=await audio.decode(file);has_audio=true;}catch(e){console.warn("Browser could not probe video audio; use native media import for unsupported formats",e);}}
+    const detected=await imageType(file),kind=detected?.animated?"video":detected||file.type.startsWith("image/")?"image":file.type.startsWith("audio/")?"audio":"video",key=id("asset"),el=await bind(key,file,kind);
+    const duration=kind==="image"?5*T:media.get(key)?.animation?.durationTicks??Math.floor(el.duration*T);let has_audio=kind==="audio",decoded=null;
+    if(kind==="video"&&!media.get(key)?.animation){try{decoded=await audio.decode(file);has_audio=true;}catch(e){console.warn("Browser could not probe video audio; use native media import for unsupported formats",e);}}
     edit([{op:"add_asset",id:key,asset:{path:file.name,kind,duration,has_audio}}]);if(has_audio)loadPeaks(key,decoded);}
     catch(e){status(String(e));}
   }}finally{importing=false;$("import").value="";}}
@@ -584,7 +598,7 @@ async function boot(){
     else if(e.key==="Delete"){e.preventDefault();try{deleteSelected();}catch(err){status(String(err));}}
   });
   $("save").onclick=()=>download(new Blob([engine.json()],{type:"application/json"}),"project.json");
-  $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());stopPlayback();projectGeneration++;for(const src of media.values())URL.revokeObjectURL(src.url);media.clear();sourceViewer?.clear();generatedCache.clear();clearHistory();engine.free();engine=replacement;frame=0;selected=null;refresh();request();saveDraft();}catch(e){status(String(e));}};
+  $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());stopPlayback();projectGeneration++;for(const src of media.values()){src.animation?.close();URL.revokeObjectURL(src.url);}media.clear();sourceViewer?.clear();generatedCache.clear();clearHistory();engine.free();engine=replacement;frame=0;selected=null;refresh();request();saveDraft();}catch(e){status(String(e));}};
   $("png").onclick=()=>{if(displayedFrame!==frame||busy){status("Wait for the requested preview frame");return;}canvas.toBlob(b=>{if(b)download(b,"frame-"+displayedFrame+".png");},"image/png");};
   $("export").onclick=startExport;
   $("cancel").onclick=()=>exporting?.abort();
@@ -597,7 +611,7 @@ async function boot(){
     const opts={prefix:id("speech"),max_words:Number($("caption-count").value),font_id:defaultFont,style:{size_ratio:Number($("caption-size").value)/100,word_pop:Number($("caption-pop").value)/100,shadow_opacity:160,highlight:[1,3,5].map(i=>parseInt($("caption-highlight").value.slice(i,i+2),16))}};
     const ops=JSON.parse(engine.caption_edits(source,JSON.stringify(opts),font,$("caption-source").value,$("caption-experimental").checked));edit(ops);status("Created "+ops.length+" editable caption groups");
   }catch(e){status(String(e));}};
-  window.editorTest={getProject:()=>JSON.parse(engine.json()),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()],defaultFont:()=>defaultFont,mixAudio:range=>audio.mix(engine,model(),media,()=>{},undefined,range),deliveryPlan:()=>outputPlan(),presets:()=>animationPanel.catalog};
+  window.editorTest={getProject:()=>JSON.parse(engine.json()),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()],defaultFont:()=>defaultFont,mixAudio:range=>audio.mix(engine,model(),media,()=>{},undefined,range),readMedia:(key,tick)=>read(media.get(key),tick),deliveryPlan:()=>outputPlan(),presets:()=>animationPanel.catalog};
   document.body.dataset.ready="true";
 }
 boot().catch(e=>status("Engine initialization failed: "+e));
