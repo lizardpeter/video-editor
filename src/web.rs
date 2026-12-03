@@ -48,6 +48,13 @@ impl BrowserProject{
     pub fn frame_ticks(&self,frame:u32)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::temporal::frame_ticks(&self.project,u64::from(frame))?)?))())}
     pub fn plan_at(&self,tick:f64)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&frame_plan::samples_at(&self.project,tick_value(tick)?)?)?))())}
     pub fn geometry_at(&self,tick:f64,clip:&str,width:u32,height:u32)->std::result::Result<String,JsValue>{js((||{let sample=frame_plan::samples_at(&self.project,tick_value(tick)?)?.into_iter().find(|s|s.clip==clip).context("Clip is not active")?;Ok(serde_json::to_string(&sample.geometry(self.project.width,self.project.height,width,height)?)?)})())}
+    /// Scale timeline-pixel translations with the fitted composition canvas.
+    pub fn geometry_at_size(&self,tick:f64,clip:&str,sw:u32,sh:u32,cw:u32,ch:u32)->std::result::Result<String,JsValue>{js((||{
+        if cw==0||ch==0||cw>16384||ch>16384{bail!("Invalid delivery canvas")}
+        let mut sample=frame_plan::samples_at(&self.project,tick_value(tick)?)?.into_iter().find(|s|s.clip==clip).context("Clip is not active")?;
+        sample.x*=f64::from(cw)/f64::from(self.project.width);sample.y*=f64::from(ch)/f64::from(self.project.height);
+        Ok(serde_json::to_string(&sample.geometry(cw,ch,sw,sh)?)?)
+    })())}
     pub fn plan(&self,frame:u32)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&frame_plan::samples(&self.project,u64::from(frame))?)?))())}
     pub fn geometry(&self,frame:u32,clip:&str,width:u32,height:u32)->std::result::Result<String,JsValue>{js((||{let sample=frame_plan::samples(&self.project,u64::from(frame))?.into_iter().find(|s|s.clip==clip).context("Clip is not active")?;Ok(serde_json::to_string(&sample.geometry(self.project.width,self.project.height,width,height)?)?)})())}
     pub fn audible_tracks(&self)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&self.project.clips.iter().map(|c|c.track).filter(|&t|self.project.track_audible(t)).collect::<std::collections::BTreeSet<_>>())?))())}
