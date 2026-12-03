@@ -161,3 +161,14 @@ The native `render-webp project.json output.webp` command and browser Deliver â†
 ### Progressive web playback
 
 All MP4 render paths (native, browser WebCodecs and FFmpeg), M4A audio and ProRes MOV exports use fast-start metadata ordering (`moov` before `mdat`). Browser WebM places SeekHead, Info, Tracks and Cues before media clusters, with validated relative offsets. `media-report` exposes `container_layout.metadata_before_media`, top-level box offsets and fragmentation for MP4-family files; tests inspect actual encoded files. These are finite progressive-download files, not adaptive HLS/DASH streams. Actual streaming playback also depends on server MIME, byte-range support and client codec compatibility.
+
+
+### Optional master audio effects
+
+The native-media and browser mixers share a 48 kHz stereo Float64 DSP stage after clip automation, ducking and summation, before output saturation. In the project panel, Master audio effects exposes up to eight peaking parametric EQ bands (frequency, Q, gain), stereo-linked peak-envelope compression (threshold, ratio, attack, release, makeup), and a stereo-linked sample-peak limiter (ceiling, release). Effects are bypassed by default; existing projects remain unchanged. The limiter has instantaneous attenuation and smoothed recovery; it is not an oversampled true-peak limiter and cannot guarantee a post-codec true-peak ceiling. Final encoded loudness and true peak can be checked with `media-report --loudness`.
+
+Agents can apply the same settings atomically:
+```json
+[{"op":"set_master_audio","settings":{"eq":[{"hz":1000,"q":1,"gain_db":-3}],"compressor":{"enabled":true,"threshold_db":-18,"ratio":3,"attack_ms":10,"release_ms":100,"makeup_db":0},"limiter":{"enabled":true,"ceiling_db":-1,"release_ms":80}}}]
+```
+These are illustrative settings, not automatic mastering. Use an empty settings object to reset. The native session and browser processor retain filter state across blocks and pre-roll from timeline zero for exact selected-range output; long ranges can require processing earlier audio. Float32 WAV retains headroom unless intentionally limited. Audio audits measure the post-effects signal before output saturation. The legacy FFmpeg-only renderer rejects active effects. Per-clip/track effects, buses, noise reduction, look-ahead and true-peak limiting remain future work.
