@@ -33,4 +33,15 @@ Generate narration and a word timing manifest through the separate TTS Render pa
 
 ## Remaining work
 
-A production orchestrator should call these commands, maintain source provenance and licensing, inspect images/audio, revise and verify the final export. True-peak/LUFS analysis, caption geometry diagnostics, and full long-form production validation are separate follow-up improvements.
+A production orchestrator should call these commands, maintain source provenance and licensing, inspect images/audio, revise and verify the final export. Caption geometry diagnostics, robust browser audio delivery, and full long-form production validation are separate follow-up improvements.
+
+## Inspect the finished deliverable
+
+```sh
+video-editor review-sheet project.json review.png --start 0 --end 300 --step 30 --columns 5 --tile-width 320
+video-editor media-report final.mp4 --decode --loudness
+```
+
+`review-sheet` produces a PNG with up to 100 aspect-preserving thumbnails, bounded by 16 Mi pixels, and an exact JSON index of frame IDs, timeline ticks, cell positions, dimensions and original RGBA hashes. It renders the project (not the compressed output); inspect the final exported file separately. Existing output files are never overwritten.
+
+`media-report` examines the actual encoded file with the bundled FFprobe/FFmpeg binaries: byte length, SHA-256, container and per-stream metadata, optional full audio/video decode with error checking, and optional FFmpeg loudnorm input measurements for the first audio stream (integrated LUFS, true peak dBTP, loudness range and gate threshold). It writes no media and verifies file identity again after inspection. Silence/nonfinite loudness values are null. These are measurements of decoded exported audio, not an automatic normalization or pass/fail judgment; the agent decides targets and revisions. `audit-audio` remains the pre-clamp mix diagnostic and catches overload before encoding.
