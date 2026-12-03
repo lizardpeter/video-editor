@@ -124,6 +124,7 @@ function masterAudioControls(p){
  const clip=audioEffectsTarget.startsWith("clip:")?p.clips.find(c=>c.id===audioEffectsTarget.slice(5)):null;
  const track=audioEffectsTarget==="master"||clip?null:Number(audioEffectsTarget);
  const settings=structuredClone((clip?clip.audio_effects:track===null?p.master_audio:p.track_audio?.[track])??{eq:[],compressor:{enabled:false,threshold_db:-18,ratio:3,attack_ms:10,release_ms:100,makeup_db:0},limiter:{enabled:false,ceiling_db:-1,release_ms:80}});
+ settings.output_gain_db??=0;
  settings.filters??={highpass_hz:0,lowpass_hz:0};settings.gate??={enabled:false,threshold_db:-45,hysteresis_db:6,range_db:60,attack_ms:2,hold_ms:80,release_ms:120};settings.deesser??={enabled:false,hz:6000,threshold_db:-24,ratio:4,max_reduction_db:9,attack_ms:1,release_ms:50};
  const op=settings=>clip?{op:"set_clip_audio",id:clip.id,settings}:track===null?{op:"set_master_audio",settings}:{op:"set_track_audio",track,settings};
  const commit=()=>edit([op(settings)]);
@@ -142,6 +143,7 @@ function masterAudioControls(p){
  for(const [k,n,lo,hi,step] of [["hz","De-esser cutoff (Hz)",2000,16000,1],["threshold_db","De-esser threshold (dBFS)",-80,0,0.1],["ratio","De-esser ratio",1,20,0.1],["max_reduction_db","Maximum reduction (dB)",0,24,0.1],["attack_ms","De-esser attack (ms)",0.1,500,0.1],["release_ms","De-esser release (ms)",1,5000,1]])field(root,d,k,n,lo,hi,step);
  const c=settings.compressor,l=settings.limiter;
  toggle(root,c,"Enable compressor");for(const [k,n,lo,hi,step] of [["threshold_db","Threshold (dBFS)",-80,0,0.1],["ratio","Ratio",1,20,0.1],["attack_ms","Attack (ms)",0.1,500,0.1],["release_ms","Release (ms)",1,5000,1],["makeup_db","Makeup (dB)",-24,24,0.1]])field(root,c,k,n,lo,hi,step);
+ field(root,settings,"output_gain_db","Output gain before limiter (dB)",-60,24,0.1);
  toggle(root,l,"Enable sample-peak limiter");field(root,l,"ceiling_db","Ceiling (dBFS)",-24,0,0.1);field(root,l,"release_ms","Limiter release (ms)",1,5000,1);
  if(p.tracks?.[clip?.track??track]?.locked)for(const el of root.querySelectorAll("input,button"))el.disabled=true;
 }
