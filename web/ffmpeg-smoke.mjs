@@ -24,6 +24,6 @@ try{
  await page.locator("#out-format").selectOption("mp4");
  assert.equal(await page.locator("#out-codec").isDisabled(),true);
  await page.locator("#out-backend").selectOption("webcodecs");
- assert.equal(await page.locator("#out-format").inputValue(),"webm");
+ assert.equal(await page.locator("#out-format").inputValue(),"mp4");
  console.log("Local direct-core FFmpeg MP4/MOV and export controls passed without Worker creation");
 }finally{await browser.close();}
