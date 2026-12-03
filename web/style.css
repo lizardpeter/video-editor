@@ -41,3 +41,5 @@ h2{font-size:12px;font-weight:650;margin:0 0 10px}.media-actions{display:flex;fl
 .export-result-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .export-result-actions a{display:inline-flex;flex:1;justify-content:center;align-items:center;min-height:44px;padding:8px 12px;border:1px solid #62656a;border-radius:5px;text-decoration:none;color:#eee;background:#33363a}
 .export-result-actions a.primary{background:#dba360;color:#171717;border-color:#dba360;font-weight:600}
+
+#view.transparent-canvas{background:repeating-conic-gradient(#3b3d41 0 25%,#55585d 0 50%) 0/24px 24px}
