@@ -213,6 +213,23 @@ PY
 if "$bin" apply agent-overload.json agent-edits.json --expect-revision "$revision"; then exit 1; fi
 sha256sum -c agent-before.sha256
 
+# Master DSP must operate on the real mixed signal, before output saturation.
+cp project.json master-project.json
+"$bin" apply master-project.json <(printf '%s' '[{"op":"set_gain","id":"clip","gain":32},{"op":"set_master_audio","settings":{"eq":[{"hz":440,"q":1,"gain_db":6}],"compressor":{"enabled":true,"threshold_db":-18,"ratio":3,"attack_ms":1,"release_ms":80,"makeup_db":6},"limiter":{"enabled":true,"ceiling_db":-12,"release_ms":60}}}]')
+"$bin" mix-audio master-project.json master.wav
+"$bin" audit-audio master-project.json --window-ms 250 > master-audit.json
+"$bin" audit-audio master-project.json --start 60000 --end 120000 --window-ms 250 > master-range.json
+python3 - <<'PY'
+import math,struct,json
+p=open('master.wav','rb').read()
+assert struct.unpack_from('<H',p,20)[0]==3
+samples=struct.unpack('<'+'f'*((len(p)-44)//4),p[44:])
+peak=max(map(abs,samples))
+assert 0.15<peak<=10**(-12/20)+1e-7,peak
+a=json.load(open('master-audit.json'));b=json.load(open('master-range.json'))
+assert a['windows'][1]['metrics']==b['windows'][0]['metrics'],(a['windows'][1],b['windows'][0])
+PY
+sha256sum -c agent-before.sha256
 "$bin" mix-audio project.json mixed.wav
 python3 - <<'PY'
 import struct
