@@ -48,7 +48,7 @@ impl Session{
         let ticks=crate::temporal::frame_ticks(&self.project,frame)?;
         if ticks.len()==1{return self.frame_at(ticks[0])}
         let (w,h)=(self.project.width,self.project.height);
-        let mut accumulator=crate::temporal::Accumulator::new(w,h,ticks.len() as u8)?;
+        let mut accumulator=crate::temporal::Accumulator::new_with_alpha(w,h,ticks.len() as u8,self.project.transparent)?;
         let mut previous:Option<(i64,RgbaImage)>=None;
         for tick in ticks{
             if previous.as_ref().is_none_or(|(t,_)|*t!=tick){previous=Some((tick,self.frame_at(tick)?));}
