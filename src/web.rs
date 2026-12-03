@@ -80,13 +80,13 @@ impl BrowserProject{
         let mut out=Vec::with_capacity(8+img.as_raw().len());out.extend(img.width().to_le_bytes());out.extend(img.height().to_le_bytes());out.extend(img.into_raw());Ok(out)
     })())}
     pub fn caption_edits(&self,transcript:&str,options:&str,font:&[u8],clip_id:&str,allow_experimental:bool)->std::result::Result<String,JsValue>{js((||{
-        let words=crate::captions::import_words(&self.project,transcript,if clip_id.is_empty(){None}else{Some(clip_id)},allow_experimental)?;
+        let clip=if clip_id.is_empty(){None}else{Some(clip_id)};
         let mut opts:crate::captions::GroupOptions=serde_json::from_str(options)?;
         let info=crate::fonts::info(font)?;
         if opts.font_id.as_ref().is_some_and(|id|id!=&info.id){anyhow::bail!("Caption font hash mismatch")}
         opts.font_id=Some(info.id);
-        let edits=crate::captions::group(&self.project,&words,&opts)?;
-        for edit in &edits{if let Edit::AddCaption{caption}=edit{CaptionRaster::from_bytes(caption,font,self.project.width,self.project.height)?;}}
+        let edits=crate::captions::import_edits(&self.project,transcript,clip,allow_experimental,&opts)?;
+        for edit in &edits{if let Edit::AddCaption{caption}|Edit::AddLinkedCaption{caption,..}=edit{CaptionRaster::from_bytes(caption,font,self.project.width,self.project.height)?;}}
         Ok(serde_json::to_string(&edits)?)
     })())}
     pub fn caption_rgba(&self,index:u32,frame:u32,font:&[u8])->std::result::Result<Vec<u8>,JsValue>{
