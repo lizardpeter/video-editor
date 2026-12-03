@@ -4,7 +4,7 @@ import {LocalLibrary} from "./storage.js";
 import {exportVideo,probeOutput} from "./export.js";
 import {deliveryPlan,fitGeometry,deliveryEstimate,hasDeliveryAudio} from "./delivery.js";
 import {builtins,defaults,validateProfile,sanitizeProfiles} from "./delivery-profiles.js";
-import {exportFFmpeg} from "./ffmpeg-export.js";
+import {exportFFmpeg,exportAudioFFmpeg} from "./ffmpeg-export.js";
 import {BrowserAudio,wav} from "./audio.js";
 import {AnimationPanel} from "./animation-panel.js";
 import {mountGenerator} from "./generator-panel.js";
@@ -393,13 +393,14 @@ function outputControls(){
   if(!ff&&$("out-format").value==="mov")$("out-format").value="mp4";
   const mp4=$("out-format").value==="mp4";const allowed=mp4?["auto","h264","hevc","av1"]:["auto","vp8","vp9","av1"];
   for(const option of $("out-codec").options)option.disabled=!allowed.includes(option.value);
-  if(!allowed.includes($("out-codec").value))$("out-codec").value="auto";
+  if(!allowed.includes($("out-codec").value))$("out-codec").value=mp4?"h264":"auto";
   $("out-probe").disabled=ff;$("out-capabilities").textContent="";
   const mov=ff&&$("out-format").value==="mov";
   for(const key of ["out-codec","out-rate","out-latency","out-accel","out-keyframe"])$(key).disabled=ff;
   for(const key of ["out-crf","out-preset"])$(key).disabled=!ff||mov;
   $("out-bitrate").disabled=mov;
   $("out-audio-bitrate").disabled=mov||!$("out-audio").checked;
+  $("out-audio-codec").textContent=!$("out-audio").checked?"No audio track":mov?"PCM signed 16-bit · 48 kHz · stereo":mp4?"AAC-LC · 48 kHz · stereo":"Opus · 48 kHz · stereo";
   refreshOutputPlan();
   $("out-hint").textContent=ff?"Local single-thread FFmpeg; no workers. Encoding blocks the page and cannot be cancelled during the synchronous encode. Short jobs only (256 MiB raw staging).":"Local WebCodecs; hardware when available. MP4 audio requires device AAC support. Output framing fits or center-crops the project without stretching.";
 }
@@ -502,7 +503,7 @@ async function boot(){
   $("out-probe").onclick=async()=>{const p=model(),settings=outputSettings();$("out-probe").disabled=true;try{const q=outputPlan(p);const result=await probeOutput({...settings,width:q.width,height:q.height,fpsNum:q.fpsNum,fpsDen:q.fpsDen});$("out-capabilities").textContent=Object.entries(result.video).map(([key,ok])=>key.toUpperCase()+": "+(ok?"supported":"unavailable")).join(" · ")+" · Audio: "+(result.audio?"supported":"unavailable");}catch(e){status(String(e));}finally{$("out-probe").disabled=$("out-backend").value==="ffmpeg";}};
   mountWorkspace();scopesPanel=new ScopesPanel();scopesPanel.refresh=()=>{if(!busy&&displayedFrame===frame){scopesPanel.draw(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,true);}else request();};
   function changeWorkspace(mode){workspaceMode=mode;document.body.dataset.workspace=mode;for(const m of ["edit","color","deliver"])$("page-"+m).setAttribute("aria-pressed",String(m===mode));$("scopes-panel").hidden=mode!=="color";document.querySelector(".media-panel").hidden=mode==="color";if(mode==="color"){document.querySelector("[data-tab=inspect]").click();const detail=[...$("inspect").querySelectorAll("details")].find(d=>d.querySelector("summary")?.textContent==="Color correction");if(detail){for(const d of $("inspect").querySelectorAll("details"))d.open=d===detail;}scopesPanel.refresh();}else if(mode==="deliver"){document.querySelector("[data-tab=deliver-settings]").click();}else document.querySelector("[data-tab=inspect]").click();}
-  for(const mode of ["edit","color","deliver"])$("page-"+mode).onclick=()=>changeWorkspace(mode);$("deliver-video").onclick=()=>{$("export").click();};$("deliver-audio").onclick=()=>{$("wav").click();};
+  for(const mode of ["edit","color","deliver"])$("page-"+mode).onclick=()=>changeWorkspace(mode);$("deliver-video").onclick=()=>{$("export").click();};$("deliver-audio").onclick=()=>startAudioExport(false);
   $("asset-search").oninput=()=>{for(const d of $("assets").children)d.hidden=!d.dataset.search.includes($("asset-search").value.toLowerCase());};
   $("first-frame").onclick=()=>seekFrame(0);$("last-frame").onclick=()=>seekFrame(maxFrame());$("prev-frame").onclick=()=>seekFrame(frame-1);$("next-frame").onclick=()=>seekFrame(frame+1);
   $("timeline-zoom").oninput=()=>renderTimeline();$("fit-timeline").onclick=()=>{$("timeline-zoom").value=1;renderTimeline();};
@@ -527,14 +528,34 @@ async function boot(){
       requestAnimationFrame(step);
     }catch(e){if(!controller.signal.aborted)status(String(e));if(preparing===controller)stopPlayback();}
   };
-  $("wav").onclick=async()=>{
-    if(exporting||modeChanging)return;
+  function updateAudioFormat(){
+    const format=$("audio-format").value,lossless=format==="wav"||format==="flac";
+    $("audio-bitrate").disabled=lossless;
+    $("audio-format-hint").textContent="48 kHz · stereo · "+(format==="wav"?"32-bit float PCM, uncompressed":format==="flac"?"24-bit integer PCM, losslessly compressed after quantization":"Compressed audio")+(format==="wav"?". Direct WAV export.":". Local FFmpeg; the page may pause during encoding.")+" Uses the selected in/out range.";
+  }
+  $("audio-format").onchange=updateAudioFormat;updateAudioFormat();
+  async function startAudioExport(quickWav){
+    if(exporting||modeChanging||importing)return;
     stopPlayback();
     const controller=new AbortController();exporting=controller;$("cancel").hidden=false;$("workspace").inert=true;$("toolbar").inert=true;$("wav").disabled=true;$("export").disabled=true;
-    try{while(busy)await new Promise(r=>setTimeout(r,10));const pcm=await audio.mix(engine,model(),media,(n,total)=>status("Mixing "+Math.round(n*100/total)+"%"),controller.signal);controller.signal.throwIfAborted();download(wav(pcm),"mix.wav");status("Audio export complete");}
-    catch(e){status(controller.signal.aborted?"Export cancelled":String(e));}
+    try{
+      while(busy)await new Promise(r=>setTimeout(r,10));
+      const p=model(),format=quickWav?"wav":$("audio-format").value;
+      const name=quickWav?"mix":($("audio-name").value.trim().replace(/[\\/:*?"<>|\x00-\x1f]/g,"_").replace(/\.(wav|m4a|flac|mp3|opus|ogg)$/i,"")||"mix");
+      let range=null;
+      if(!quickWav&&$("out-range").value==="custom"){
+        const start=Math.round(Number($("out-in").value)*T),end=Math.round(Number($("out-out").value)*T);
+        if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<=start||end>p.duration)throw Error("Invalid audio export range");
+        range={audioStart:Math.ceil(start/5),audioEnd:Math.ceil(end/5)};
+      }
+      const pcm=await audio.mix(engine,p,media,(n,total)=>status("Mixing "+Math.round(n*100/total)+"%"),controller.signal,range);
+      controller.signal.throwIfAborted();
+      const result=format==="wav"?{blob:wav(pcm),extension:"wav"}:await exportAudioFFmpeg({pcm,format,bitrate:Math.round(Number($("audio-bitrate").value)*1000),signal:controller.signal,progress:({phase})=>status(phase)});
+      download(result.blob,name+"."+result.extension);status("Audio export complete · "+result.extension.toUpperCase());
+    }catch(e){status(controller.signal.aborted?"Export cancelled":String(e));}
     finally{exporting=null;$("cancel").hidden=true;$("workspace").inert=false;$("toolbar").inert=false;$("wav").disabled=false;$("export").disabled=false;pending=false;}
-  };
+  }
+  $("wav").onclick=()=>startAudioExport(true);
   async function importMedia(files){if(importing||exporting)return;importing=true;try{for(const file of files){try{
     const kind=file.type.startsWith("image/")?"image":file.type.startsWith("audio/")?"audio":"video",key=id("asset"),el=await bind(key,file,kind);
     const duration=kind==="image"?5*T:Math.floor(el.duration*T);let has_audio=kind==="audio",decoded=null;
