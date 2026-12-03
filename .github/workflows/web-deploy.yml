@@ -40,6 +40,13 @@ jobs:
           node generator-smoke.mjs
           node title-smoke.mjs
           node workspace-smoke.mjs
+      - run: bash scripts/package-web.sh
+      - run: |
+          python3 -m http.server 8080 > /tmp/video-editor-package-http.log 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          cd web
+          node package-smoke.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -50,7 +57,6 @@ jobs:
             web/web-caption-*.png
             web/web-futura.png
           if-no-files-found: ignore
-      - run: bash scripts/package-web.sh
       - uses: actions/upload-artifact@v4
         with:
           name: video-editor-web
