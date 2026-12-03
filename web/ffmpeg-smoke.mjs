@@ -31,7 +31,7 @@ try{
    const file=Buffer.from(bytes);assert.ok(file.length>500);
    if(format==="m4a")assert.equal(file.toString("ascii",4,8),"ftyp");
    if(format==="flac")assert.equal(file.toString("ascii",0,4),"fLaC");
-   if(format==="opus")assert.equal(file.toString("ascii",0,4),"OggS");
+   if(format==="opus"){assert.equal(file.toString("ascii",0,4),"OggS");let p=0,seq=0,granule=0n,skip=0;while(p<file.length){assert.equal(file.toString("ascii",p,p+4),"OggS");const n=file[p+26],size=27+n+file.subarray(p+27,p+27+n).reduce((a,b)=>a+b,0);assert.equal(file.readUInt32LE(p+18),seq++);if(p===0)skip=file.readUInt16LE(p+27+n+10);granule=file.readBigUInt64LE(p+6);if(p+size===file.length)assert.equal(file[p+5]&4,4);p+=size;}assert.equal(granule,48000n+BigInt(skip));}
    if(format==="mp3")assert.ok(file.toString("ascii",0,3)==="ID3"||(file[0]===255&&(file[1]&224)===224));
    await fs.writeFile("web-audio-only."+format,file);
  }
