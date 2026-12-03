@@ -390,7 +390,9 @@ impl eframe::App for Editor {
                         changed|=ui.add(egui::Slider::new(&mut style.core_glow_strength,0..=400).text("Tight halo strength %")).changed();
                         changed|=ui.add(egui::Slider::new(&mut style.active_glow_boost,0..=200).text("Spoken-word glow boost %")).changed();
                         changed|=ui.add(egui::Slider::new(&mut style.glow_flicker,0.0..=0.5).text("Neon flicker amount")).changed();
-                        ui.label("Zero opacity disables a layer; zero flicker keeps the glow steady.");
+                        changed|=ui.add(egui::Slider::new(&mut style.spill_strength,0..=200).text("Light spill %")).changed();
+                        changed|=ui.add(egui::Slider::new(&mut style.spill_blur_em,0.0..=0.5).text("Light spill softness")).changed();
+                        ui.label("Zero opacity disables a layer; zero flicker keeps the glow steady. Light spill uses linear-light addition.");
                     });
                     ui.collapsing("Keyword colors",|ui|{
                         let words=self.p.caption_links.get(&cap.id).map(|l|&l.source.words).unwrap_or(&cap.words);
