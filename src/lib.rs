@@ -42,3 +42,5 @@ pub mod diagnostics;
 
 #[cfg(not(target_arch="wasm32"))]
 pub mod media_report;
+
+pub mod animated_image;
