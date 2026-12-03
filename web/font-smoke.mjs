@@ -16,6 +16,13 @@ try{
  assert.equal(await page.evaluate(()=>window.editorTest.getProject().captions[0].font_id),id);
  await page.waitForFunction(()=>{const c=document.getElementById("view"),d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;for(let i=0;i<d.length;i+=4)if(d[i]===255&&d[i+1]===224&&d[i+2]===0)return true;return false;});
  await page.screenshot({path:"web-futura.png"});
+ await page.getByRole("tab",{name:"Clip",exact:true}).click();
+ await page.getByLabel("futura-test caption preset",{exact:true}).selectOption("highlight_pill");
+ await page.getByRole("button",{name:"Apply caption preset",exact:true}).click();
+ await page.waitForFunction(()=>window.editorTest.getProject().captions[0].style.active_background[3]===255);
+ await page.waitForFunction(()=>{const c=document.getElementById("view"),d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;let yellow=0,dark=0;for(let i=0;i<d.length;i+=4){if(d[i]===255&&d[i+1]===224&&d[i+2]===0)yellow++;if(d[i]===18&&d[i+1]===20&&d[i+2]===24)dark++;}return yellow>100&&dark>10;});
+ await page.screenshot({path:"web-caption-pill.png"});
+
  await page.getByRole("tab",{name:"Agent",exact:true}).click();
  const words=["THIS","IS","A","TIMED","CAPTION"].map((text,i)=>({text,start:240000+i*60000,end:240000+(i+1)*60000}));
  await page.locator("#caption-transcript").setInputFiles({name:"words.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(words))});
@@ -34,5 +41,6 @@ try{
  assert.ok((await page.evaluate(()=>window.editorTest.fontIds())).includes(id));
  assert.equal(await page.evaluate(()=>window.editorTest.defaultFont()),id);
  assert.equal(await page.evaluate(()=>window.editorTest.getProject().captions[0].font_id),id);
+ assert.equal(await page.evaluate(()=>window.editorTest.getProject().captions[0].style.active_background[3]),255);
  console.log("Automatic bundled Futura discovery, exact hash, CFF caption rendering and persistence passed");
 }finally{await browser.close();}
