@@ -71,3 +71,25 @@ pub fn wav_mix(p:&Project,path:&Path,out:&Path)->Result<()>{
     {let mut w=BufWriter::new(f.as_file_mut());session.write_pcm(&mut w)?;w.flush()?;}
     f.persist_noclobber(out).map_err(|e|e.error)?;Ok(())
 }
+
+/// Explicit analysis decodes the selected source irrespective of track mute,
+/// solo, gain or ducking; the temporary PCM file is removed on return.
+pub fn silence_plan(p:&Project,path:&Path,id:&str,opts:&crate::silence::Options)->Result<crate::silence::Plan>{
+    let (first,last)=crate::silence::source_range(p,id)?;
+    let clip=p.clips.iter().find(|c|c.id==id).context("Unknown clip")?;
+    let source=project_root(path).join(&p.assets[&clip.asset].path).canonicalize()?;
+    let cache=tempfile::tempdir()?;let target=cache.path().join("source.f32");
+    let status=crate::media::command("ffmpeg")?.args(["-hide_banner","-loglevel","error","-nostdin","-n","-protocol_whitelist","file","-i"]).arg(source)
+        .args(["-map","0:a:0","-vn","-sn","-dn","-ac","2","-ar","48000","-f","f32le"]).arg(&target)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).status()?;
+    if !status.success(){bail!("Silence analysis audio decode failed: {status}")}
+    let mut file=std::io::BufReader::new(File::open(target)?);
+    if file.get_ref().metadata()?.len()/8<last{bail!("Decoded audio does not cover the entire clip; trim to the actual audio duration")}
+    file.seek(SeekFrom::Start(first.checked_mul(8).context("PCM offset overflow")?))?;
+    let mut cursor=first;
+    crate::silence::analyze(p,id,opts,|at,n|{
+        if at!=cursor{bail!("Unexpected analysis sample position")}
+        let mut bytes=vec![0u8;n*8];file.read_exact(&mut bytes)?;cursor+=n as u64;
+        Ok(bytes.chunks_exact(4).map(|b|f32::from_le_bytes(b.try_into().unwrap())).collect())
+    })
+}
