@@ -380,6 +380,10 @@ impl eframe::App for Editor {
                     ui.horizontal(|ui|{ui.label("Outline");changed|=ui.color_edit_button_srgb(&mut style.outline).changed();ui.label("Shadow");changed|=ui.color_edit_button_srgb(&mut style.shadow).changed();});
                     changed|=ui.add(egui::Slider::new(&mut style.shadow_x_em,-0.5..=0.5).text("Shadow X")).changed();
                     changed|=ui.add(egui::Slider::new(&mut style.shadow_y_em,-0.5..=0.5).text("Shadow Y")).changed();
+                    changed|=ui.add(egui::Slider::new(&mut style.shadow_blur_em,0.0..=0.5).text("Shadow softness")).changed();
+                    ui.horizontal(|ui|{ui.label("Glow");changed|=ui.color_edit_button_srgba_unmultiplied(&mut style.glow).changed();});
+                    changed|=ui.add(egui::Slider::new(&mut style.glow_blur_em,0.0..=0.5).text("Glow softness")).changed();
+                    changed|=ui.add(egui::Slider::new(&mut style.glow_strength,0..=400).text("Glow strength %")).changed();
                     ui.collapsing("Keyword colors",|ui|{
                         let words=self.p.caption_links.get(&cap.id).map(|l|&l.source.words).unwrap_or(&cap.words);
                         for token in words.iter().map(|w|w.text.as_str()).collect::<std::collections::BTreeSet<_>>(){
