@@ -193,6 +193,31 @@ impl eframe::App for Editor {
                 if rules!=self.p.ducking{self.edit(&[Edit::SetDucking{rules}]);}
                 ui.label("Linked word timings follow narration edits. Whole clip mode ducks during the entire clip.");
             });
+            ui.collapsing("Master audio effects",|ui|{
+                let mut settings=self.p.master_audio.clone();let mut remove=None;
+                ui.add_enabled_ui(idle,|ui|{
+                    for (i,b) in settings.eq.iter_mut().enumerate(){ui.push_id(("master-eq",i),|ui|{
+                        ui.add(egui::DragValue::new(&mut b.hz).range(20.0..=20000.0).suffix(" Hz"));
+                        ui.add(egui::DragValue::new(&mut b.q).range(0.1..=12.0).speed(0.1).prefix("Q "));
+                        ui.add(egui::DragValue::new(&mut b.gain_db).range(-24.0..=24.0).speed(0.1).suffix(" dB"));
+                        if ui.button("Remove EQ band").clicked(){remove=Some(i);}
+                    });}
+                    if ui.add_enabled(settings.eq.len()<8,egui::Button::new("Add EQ band")).clicked(){settings.eq.push(Default::default());}
+                    let c=&mut settings.compressor;
+                    ui.checkbox(&mut c.enabled,"Compressor");
+                    ui.add(egui::DragValue::new(&mut c.threshold_db).range(-80.0..=0.0).prefix("Threshold ").suffix(" dBFS"));
+                    ui.add(egui::DragValue::new(&mut c.ratio).range(1.0..=20.0).speed(0.1).prefix("Ratio "));
+                    ui.add(egui::DragValue::new(&mut c.attack_ms).range(0.1..=500.0).prefix("Attack ").suffix(" ms"));
+                    ui.add(egui::DragValue::new(&mut c.release_ms).range(1.0..=5000.0).prefix("Release ").suffix(" ms"));
+                    ui.add(egui::DragValue::new(&mut c.makeup_db).range(-24.0..=24.0).prefix("Makeup ").suffix(" dB"));
+                    let l=&mut settings.limiter;ui.checkbox(&mut l.enabled,"Sample-peak limiter");
+                    ui.add(egui::DragValue::new(&mut l.ceiling_db).range(-24.0..=0.0).prefix("Ceiling ").suffix(" dBFS"));
+                    ui.add(egui::DragValue::new(&mut l.release_ms).range(1.0..=5000.0).prefix("Release ").suffix(" ms"));
+                });
+                if let Some(i)=remove{settings.eq.remove(i);}
+                if settings!=self.p.master_audio{self.edit(&[Edit::SetMasterAudio{settings}]);}
+                ui.label("Post-mix stereo effects. Limiter is sample-peak, not true-peak.");
+            });
             ui.collapsing("Render quality",|ui|{
                 let mut settings=self.p.motion_blur;
                 ui.add_enabled_ui(idle,|ui|{ui.add(egui::Slider::new(&mut settings.samples,1..=16).text("Shutter samples"));ui.add(egui::Slider::new(&mut settings.shutter_angle,0..=360).text("Shutter angle"));});
