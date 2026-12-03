@@ -75,6 +75,13 @@ try{
    e.apply([{op:"set_track_audio",track:0,settings:{}}]);return answer;
  });
  assert.ok(cleanup.baseline>0.01&&cleanup.processed<cleanup.baseline*0.02,JSON.stringify(cleanup));assert.equal(cleanup.same,true);
+ const clipFx=await page.evaluate(async()=>{
+   const e=window.editorTest,c=e.getProject().clips[0];e.apply([{op:"set_clip_audio",id:c.id,settings:{output_gain_db:-6,filters:{highpass_hz:80}}}]);
+   const full=await e.mixAudio(),part=await e.mixAudio({audioStart:35001,audioEnd:46003});
+   const peak=full.reduce((m,v)=>Math.max(m,Math.abs(v)),0),same=part.every((v,i)=>v===full[70002+i]);
+   e.apply([{op:"set_clip_audio",id:c.id,settings:{}}]);return {peak,same};
+ });
+ assert.equal(clipFx.same,true);assert.ok(clipFx.peak>0.03&&clipFx.peak<0.08,JSON.stringify(clipFx));
  const pause=Buffer.from(buffer);pause.fill(0,44+12000*4,44+36000*4);
  await page.locator("#import").setInputFiles({name:"pause.wav",mimeType:"audio/wav",buffer:pause});
  await page.locator("#assets .asset").filter({hasText:"pause.wav"}).getByRole("button",{name:"Insert",exact:true}).click();
