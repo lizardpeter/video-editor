@@ -37,5 +37,19 @@ try{
  ]);});
  const ducked=await page.evaluate(async()=>{const pcm=await window.editorTest.mixAudio();const mean=(a,b)=>{let sum=0;for(let i=a;i<b;i++)sum+=Math.abs(pcm[i*2]);return sum/(b-a);};return [mean(26400,28800),mean(34800,37200),mean(46800,49200)];});
  assert.ok(ducked[0]>0.05&&ducked[1]<ducked[0]*0.12&&ducked[2]>ducked[0]*0.9,JSON.stringify(ducked));
+
+ const pause=Buffer.from(buffer);pause.fill(0,44+12000*4,44+36000*4);
+ await page.locator("#import").setInputFiles({name:"pause.wav",mimeType:"audio/wav",buffer:pause});
+ await page.locator("#assets .asset").filter({hasText:"pause.wav"}).getByRole("button",{name:"Insert",exact:true}).click();
+ const snapshot=await page.evaluate(()=>JSON.stringify(window.editorTest.getProject()));
+ await page.getByText("Optional silence removal",{exact:true}).click();
+ await page.getByRole("button",{name:"Analyze silence",exact:true}).click();
+ await page.getByText("1 proposed cuts · 0.300 s removed",{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>JSON.stringify(window.editorTest.getProject())),snapshot);
+ await page.getByRole("button",{name:"Apply reviewed silence cuts",exact:true}).click();
+ const parts=await page.evaluate(()=>{const p=window.editorTest.getProject();return p.clips.filter(c=>p.assets[c.asset].path.includes("pause.wav"));});
+ assert.equal(parts.length,2);
+ assert.equal(parts[0].duration,84000);assert.equal(parts[1].source_in,156000);
+ assert.equal(parts[1].start-parts[0].start,156000);
  console.log("Browser audio mixing, WAV and synchronized WebM audio decode passed");
 }finally{await browser.close();}
