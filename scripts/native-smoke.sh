@@ -34,12 +34,12 @@ cmp preview.png auto.png
 test -s output.mp4
 # Matched full/limited range YUV fixtures, metadata and real decoding.
 python3 - <<'PY'
-open('limited.yuv','wb').write(bytes([16]*8+[235]*8+[128]*8))
-open('full.yuv','wb').write(bytes([0]*8+[255]*8+[128]*8))
+open('limited.yuv','wb').write(bytes([16]*2048+[235]*2048+[128]*2048))
+open('full.yuv','wb').write(bytes([0]*2048+[255]*2048+[128]*2048))
 PY
 for range in limited full; do
   tag=tv; if [ "$range" = full ]; then tag=pc; fi
-  "$ff" -v error -n -f rawvideo -pixel_format yuv420p -video_size 4x4 -framerate 1 -i "$range.yuv" -c:v ffv1 -color_range "$tag" -colorspace bt709 "$range.mkv"
+  "$ff" -v error -n -f rawvideo -pixel_format yuv420p -video_size 64x64 -framerate 1 -i "$range.yuv" -c:v ffv1 -level 3 -slices 4 -slicecrc 1 -color_range "$tag" -colorspace bt709 "$range.mkv"
   "$ff" -v error -n -i "$range.mkv" -frames:v 1 -pix_fmt yuv420p -f rawvideo "$range-decoded.yuv"
   cmp "$range.yuv" "$range-decoded.yuv"
   "$bin" decode-frame "$range.mkv" "$range.ppm" --acceleration cpu
@@ -47,7 +47,8 @@ done
 python3 - <<'PY'
 for name in ('limited','full'):
     pixels=open(name+'.ppm','rb').read().split(b'\n',3)[3]
-    assert max(pixels[:24])<=3 and min(pixels[24:])>=252,(name,list(pixels))
+    assert len(pixels)==64*64*3
+    assert max(pixels[:6144])<=3 and min(pixels[6144:])>=252,(name,max(pixels[:6144]),min(pixels[6144:]))
 PY
 "$bin" render-range project.json range-limited.mp4 --acceleration cpu
 "$bin" render-range project.json range-full.mp4 --full --acceleration cpu
