@@ -62,10 +62,38 @@ fn coord_q8(u:u32,source:u32,dest:u32)->i32{
     return i32((n/dest)*256u+((n%dest)*32768u+rem)/(dest*128u))-128;
 }
 fn unpack_pixel(s:u32)->vec4<u32>{return vec4<u32>(s&255u,(s>>8u)&255u,(s>>16u)&255u,s>>24u);}
+fn div_round(n:i32,d:i32)->i32{if(n<0){return -((-n+d/2)/d);}return (n+d/2)/d;}
+fn cubic_weights(t:i32)->vec4<i32>{
+    let t2=t*t;let t3=t2*t;
+    let a=div_round(-65536*t+512*t2-t3,131072);
+    let c=div_round(65536*t+1024*t2-3*t3,131072);
+    let d=div_round(-256*t2+t3,131072);
+    return vec4<i32>(a,256-a-c-d,c,d);
+}
+fn bicubic(x:u32,y:u32)->vec4<u32>{
+    let wx=cubic_weights(i32(x%256u));let wy=cubic_weights(i32(y%256u));
+    var alpha=0i;var rgb=vec3<i32>(0i);
+    for(var j=0i;j<4;j++){
+        let py=u32(clamp(i32(y/256u)+j-1,0,i32(g.src_h)-1));
+        var row_a=0i;var row_rgb=vec3<i32>(0i);
+        for(var k=0i;k<4;k++){
+            let px=u32(clamp(i32(x/256u)+k-1,0,i32(g.src_w)-1));
+            let p=vec4<i32>(unpack_pixel(src[py*g.src_w+px]));let a=p.a*wx[k];
+            row_a+=a;row_rgb+=p.rgb*a;
+        }
+        alpha+=row_a*wy[j];
+        rgb+=vec3<i32>(div_round(row_rgb.r,256),div_round(row_rgb.g,256),div_round(row_rgb.b,256))*wy[j];
+    }
+    let a=clamp(div_round(alpha,65536),0,255);
+    if(a==0){return vec4<u32>(0u);}
+    let den=max(div_round(alpha,256),1);
+    return vec4<u32>(u32(clamp(div_round(rgb.r,den),0,255)),u32(clamp(div_round(rgb.g,den),0,255)),u32(clamp(div_round(rgb.b,den),0,255)),u32(a));
+}
 fn sample_pixel(u:u32,v:u32)->vec4<u32>{
     if(g.sampling==0u){return unpack_pixel(src[((v/32768u)*g.src_h/g.height)*g.src_w+(u/32768u)*g.src_w/g.width]);}
     let x=u32(clamp(coord_q8(u,g.src_w,g.width),0,i32(g.src_w-1u)*256));
     let y=u32(clamp(coord_q8(v,g.src_h,g.height),0,i32(g.src_h-1u)*256));
+    if(g.sampling==2u){return bicubic(x,y);}
     let x0=x/256u;let y0=y/256u;let x1=min(x0+1u,g.src_w-1u);let y1=min(y0+1u,g.src_h-1u);
     let fx=x%256u;let fy=y%256u;
     let p0=unpack_pixel(src[y0*g.src_w+x0]);if(fx==0u&&fy==0u){return p0;}
