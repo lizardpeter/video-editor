@@ -288,7 +288,7 @@ async function framePixels(f,generation,signal){
 }
 async function sampledPixels(ticks,generation,p,signal){
   if(ticks.length===1)return framePixelsAt(ticks[0],generation,p,signal);
-  const acc=new BrowserAccumulator(p.width,p.height,ticks.length);
+  const acc=p.transparent?BrowserAccumulator.with_alpha(p.width,p.height,ticks.length):new BrowserAccumulator(p.width,p.height,ticks.length);
   try{
     let previous=null,previousTick=null;
     for(const tick of ticks){
