@@ -16,6 +16,19 @@ try{
  assert.equal(await page.evaluate(()=>window.editorTest.getProject().captions[0].font_id),id);
  await page.waitForFunction(()=>{const c=document.getElementById("view"),d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;for(let i=0;i<d.length;i+=4)if(d[i]===255&&d[i+1]===224&&d[i+2]===0)return true;return false;});
  await page.screenshot({path:"web-futura.png"});
+ await page.getByRole("tab",{name:"Agent",exact:true}).click();
+ const words=["THIS","IS","A","TIMED","CAPTION"].map((text,i)=>({text,start:240000+i*60000,end:240000+(i+1)*60000}));
+ await page.locator("#caption-transcript").setInputFiles({name:"words.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(words))});
+ await page.locator("#caption-count").fill("2");
+ await page.locator("#caption-pop").fill("18");
+ await page.getByRole("button",{name:"Create timed captions",exact:true}).click();
+ await page.waitForFunction(()=>window.editorTest.getProject().captions.length===4);
+ const groups=await page.evaluate(()=>window.editorTest.getProject().captions.slice(1));
+ assert.deepEqual(groups.map(c=>c.words.length),[2,2,1]);assert.deepEqual(groups.flatMap(c=>c.words),words);
+ assert.ok(groups.every(c=>c.font_id===id&&c.style.word_pop===0.18));
+ await page.locator("#scrub").evaluate(e=>{e.value=32;e.dispatchEvent(new Event("input",{bubbles:true}));});
+ await page.waitForFunction(()=>{const d=document.getElementById("view").getContext("2d").getImageData(0,0,1280,720).data;for(let i=0;i<d.length;i+=4)if(d[i]===255&&d[i+1]===224&&d[i+2]===0)return true;return false;});
+
  await page.evaluate(()=>window.editorTest.flushDraft());
  await page.reload();await page.waitForSelector('body[data-ready="true"]');
  assert.ok((await page.evaluate(()=>window.editorTest.fontIds())).includes(id));
