@@ -34,6 +34,7 @@ enum Commands{
     Generate{project:PathBuf,id:String,spec:PathBuf,#[arg(long,default_value_t=1200000)]duration:i64},
     Relink{project:PathBuf,id:String,media:PathBuf},
     AddClip{project:PathBuf,id:String,asset:String,#[arg(long,default_value_t=0)]start:i64,#[arg(long,default_value_t=0)]source_in:i64,#[arg(long)]duration:i64,#[arg(long,default_value_t=0)]track:i32},
+    CaptionImport{project:PathBuf,transcript:PathBuf,#[arg(long)]options:Option<PathBuf>,#[arg(long)]words_per_caption:Option<usize>,#[arg(long)]font_id:Option<String>},
     Apply{project:PathBuf,edits:PathBuf},
     Render{project:PathBuf,output:PathBuf,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     Preview{project:PathBuf,output:PathBuf,#[arg(long,default_value_t=0)]frame:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
@@ -74,6 +75,19 @@ fn main()->Result<()>{
         Commands::Import{project,id,media}=>{let mut p=Project::load(&project)?;p.apply(&[Edit::AddAsset{id,asset:probe(&media,None)?}])?;p.save(&project)?;},
         Commands::Relink{project,id,media}=>{let mut p=Project::load(&project)?;let kind=p.assets.get(&id).ok_or_else(||anyhow::anyhow!("Unknown asset {id}"))?.kind;let asset=probe(&media,Some(kind))?;p.apply(&[Edit::RelinkAsset{id,asset}])?;p.save(&project)?;},
         Commands::AddClip{project,id,asset,start,source_in,duration,track}=>{let mut p=Project::load(&project)?;p.apply(&[Edit::AddClip{clip:Clip::new(id,asset,start,source_in,duration,track)}])?;p.save(&project)?;},
+        Commands::CaptionImport{project,transcript,options,words_per_caption,font_id}=>{
+            let mut p=Project::load(&project)?;
+            let words:Vec<video_editor::Word>=serde_json::from_slice(&fs::read(transcript)?)?;
+            let mut opts:video_editor::captions::GroupOptions=match options{Some(f)=>serde_json::from_slice(&fs::read(f)?)?,None=>Default::default()};
+            if let Some(n)=words_per_caption{opts.max_words=n;}
+            if let Some(id)=font_id{opts.font_id=Some(id);}
+            let library=video_editor::fonts::Library::portable()?;
+            if opts.font_id.is_none(){opts.font_id=Some(library.default_id()?);}
+            let ops=video_editor::captions::group(&p,&words,&opts)?;
+            for op in &ops{if let Edit::AddCaption{caption}=op{video_editor::text::CaptionRaster::new(caption,&library,p.width,p.height)?;}}
+            p.apply(&ops)?;p.save(&project)?;
+            println!("{}",serde_json::json!({"words":words.len(),"captions":ops.len()}));
+        },
         Commands::Apply{project,edits}=>{let mut p=Project::load(&project)?;let ops:Vec<Edit>=serde_json::from_slice(&fs::read(edits)?)?;p.apply(&ops)?;p.save(&project)?;},
         Commands::Render{project,output,acceleration}=>render::render_with(&Project::load(&project)?,&project,&output,acceleration)?,
         Commands::Preview{project,output,frame,acceleration}=>render::preview_with(&Project::load(&project)?,&project,&output,frame,acceleration)?,
