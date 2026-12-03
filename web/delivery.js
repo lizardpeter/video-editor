@@ -36,3 +36,13 @@ export function deliveryEstimate(q,settings,hasAudio){
 export function hasDeliveryAudio(p,q,settings,audible){
  return !["gif","webp"].includes(settings.format)&&settings.includeAudio&&p.clips.some(c=>c.start<q.end&&c.start+c.duration>q.start&&audible.has(c.track)&&c.gain>0&&(p.assets[c.asset].has_audio||p.assets[c.asset].kind==="audio"));
 }
+
+/** Same framing as fitGeometry, rounded to even internal dimensions for the
+ * project renderer. Fit never exceeds the output; Fill never leaves a gap. */
+export function renderFitGeometry(sourceWidth,sourceHeight,width,height,mode="fit"){
+ const g=fitGeometry(sourceWidth,sourceHeight,width,height,mode);
+ const even=n=>Math.max(2,mode==="fill"?Math.ceil(n/2)*2:Math.floor(n/2)*2);
+ const w=even(g.width),h=even(g.height);
+ if(w>16384||h>16384)throw Error("Fitted composition exceeds geometry limit");
+ return {x:Math.floor((width-w)/2),y:Math.floor((height-h)/2),width:w,height:h};
+}
