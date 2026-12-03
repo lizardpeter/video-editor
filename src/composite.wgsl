@@ -93,7 +93,19 @@ fn main(@builtin(global_invocation_id) id:vec3<u32>){
     if(u<0||v<0||u>=i32(g.width)*32768||v>=i32(g.height)*32768){return;}
     let coverage=mask_coverage(u32(u),u32(v));if(coverage==0u){return;}
     let s=sample_pixel(u32(u),u32(v));let i=id.y*g.canvas_w+id.x;let d=canvas[i];let a=(((s.a*g.opacity+127u)/255u)*coverage+127u)/255u;
+    if(a==0u){return;}
     let rgb=vec3<i32>(s.rgb);
+    let da=d>>24u;
+    if(da!=255u){
+        let sr=vec3<u32>(grade_channel(g.color_r,rgb),grade_channel(g.color_g,rgb),grade_channel(g.color_b,rgb));
+        let dst=unpack_pixel(d).rgb;
+        var blended=vec3<u32>(blend_channel(sr.r,dst.r),blend_channel(sr.g,dst.g),blend_channel(sr.b,dst.b));
+        if(g.blend==8u){blended=vec3<u32>(linear_add(sr.r,dst.r,255u),linear_add(sr.g,dst.g,255u),linear_add(sr.b,dst.b,255u));}
+        let den=a*255u+da*(255u-a);
+        let result=(sr*a*(255u-da)+blended*a*da+dst*da*(255u-a)+vec3<u32>(den/2u))/den;
+        canvas[i]=(((den+127u)/255u)<<24u)|(result.b<<16u)|(result.g<<8u)|result.r;
+        return;
+    }
     let r=mix_channel(grade_channel(g.color_r,rgb),d&255u,a);
     let green=mix_channel(grade_channel(g.color_g,rgb),(d>>8u)&255u,a);
     let b=mix_channel(grade_channel(g.color_b,rgb),(d>>16u)&255u,a);
