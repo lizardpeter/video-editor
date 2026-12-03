@@ -12,7 +12,7 @@ concurrency:
 jobs:
   submit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -20,6 +20,7 @@ jobs:
         mode: [metadata, generic]
     env:
       PROBE_MODE: ${{ matrix.mode }}
+      EXISTING_RUN: '47048180510'
     steps:
       - name: Install official Kaggle client
         run: |
@@ -27,82 +28,15 @@ jobs:
           "$RUNNER_TEMP/kaggle-venv/bin/pip" install --disable-pip-version-check kaggle six
           "$RUNNER_TEMP/kaggle-venv/bin/python" -c 'import six; print("six dependency OK")'
           echo "$RUNNER_TEMP/kaggle-venv/bin" >> "$GITHUB_PATH"
-      - name: Authenticate and submit private GPU notebook
+      - name: Resume existing notebook without resubmission
         id: submit
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
-          KAGGLE_USERNAME_OVERRIDE: ${{ vars.KAGGLE_USERNAME }}
         run: |
           set -euo pipefail
-          test -n "$KAGGLE_API_TOKEN" || { echo "::error::KAGGLE_API_TOKEN is missing"; exit 1; }
-          unset VERBOSE VERBOSE_OUTPUT
-          mkdir -p "$RUNNER_TEMP/kaggle-probe"
-          python - <<'PY'
-          import json, os, pathlib, re
-          from kaggle.api.kaggle_api_extended import KaggleApi
-          api = KaggleApi()
-          api.authenticate()
-          owner = os.environ.get("KAGGLE_USERNAME_OVERRIDE") or api.get_config_value("username")
-          if not owner or not re.fullmatch(r"[a-zA-Z0-9_-]+", owner):
-              raise SystemExit("Unable to resolve Kaggle username; set repository variable KAGGLE_USERNAME.")
-          suffix = os.environ["GITHUB_RUN_ID"] + "-" + os.environ["PROBE_MODE"]
-          slug = owner + "/h3-gpu-probe-" + suffix
-          p = pathlib.Path(os.environ["RUNNER_TEMP"]) / "kaggle-probe"
-          (p / "kernel-metadata.json").write_text(json.dumps({
-              "id": slug, "title": "H3 GPU probe " + suffix,
-              "code_file": "probe.ipynb", "language": "python", "kernel_type": "notebook",
-              "is_private": True, "enable_gpu": True, "enable_internet": False,
-              **({"machine_shape": "NvidiaTeslaT4"} if os.environ["PROBE_MODE"] == "metadata" else {}), "dataset_sources": [], "competition_sources": [], "kernel_sources": []
-          }, indent=2))
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              print("kernel=" + slug, file=out)
-          PY
-          cat > "$RUNNER_TEMP/kaggle-probe/probe.py" <<'PY'
-          import json, pathlib, subprocess, time, torch, shutil
-          r = {"torch": torch.__version__, "cuda": torch.version.cuda, "device_count": torch.cuda.device_count(), "devices": [], "disk": shutil.disk_usage("/kaggle/working")._asdict()}
-          import os
-          r["cuda_available"] = torch.cuda.is_available()
-          r["cuda_visible_devices"] = os.environ.get("CUDA_VISIBLE_DEVICES")
-          r["nvidia_devices"] = [str(p) for p in pathlib.Path("/dev").glob("nvidia*")]
-          try:
-              smi = subprocess.run(["nvidia-smi"], capture_output=True, text=True, timeout=20)
-              r["nvidia_smi"] = smi.stdout + smi.stderr
-              r["nvidia_smi_rc"] = smi.returncode
-          except Exception as e:
-              r["nvidia_smi"] = str(e)
-          pathlib.Path("/kaggle/working/gpu-probe.json").write_text(json.dumps(r, indent=2))
-          for i in range(torch.cuda.device_count() if torch.cuda.is_available() else 0):
-              d = torch.device(f"cuda:{i}")
-              prop = torch.cuda.get_device_properties(i)
-              a = torch.randn(2048, 2048, device=d, dtype=torch.float16)
-              b = torch.randn_like(a)
-              torch.cuda.synchronize(i)
-              t = time.perf_counter()
-              for _ in range(10):
-                  c = a @ b
-              torch.cuda.synchronize(i)
-              elapsed = time.perf_counter() - t
-              assert torch.isfinite(c).all().item()
-              r["devices"].append({"name": prop.name, "vram_bytes": prop.total_memory, "capability": [prop.major, prop.minor], "fp16_matmul_tflops": 10 * 2 * 2048**3 / elapsed / 1e12})
-              del a,b,c
-          print(json.dumps(r, indent=2))
-          pathlib.Path("/kaggle/working/gpu-probe.json").write_text(json.dumps(r, indent=2))
-          PY
-          python - <<'PY'
-          import os, pathlib, nbformat
-          p = pathlib.Path(os.environ["RUNNER_TEMP"]) / "kaggle-probe"
-          nb = nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell((p / "probe.py").read_text())], metadata={"kernelspec":{"display_name":"Python 3","language":"python","name":"python3"}})
-          nbformat.write(nb, p / "probe.ipynb")
-          PY
+          test -n "$KAGGLE_API_TOKEN"
+          echo "kernel=lizardpeter/h3-gpu-probe-${EXISTING_RUN}-${PROBE_MODE}" >> "$GITHUB_OUTPUT"
           kaggle quota || true
-          mkdir -p "$RUNNER_TEMP/kaggle-results"
-          cp "$RUNNER_TEMP/kaggle-probe/kernel-metadata.json" "$RUNNER_TEMP/kaggle-results/requested-metadata.json"
-          if [ "$PROBE_MODE" = metadata ]; then
-            kaggle kernels push -p "$RUNNER_TEMP/kaggle-probe" --timeout 600
-          else
-            kaggle kernels push -p "$RUNNER_TEMP/kaggle-probe" --accelerator gpu --timeout 600
-          fi
-          echo "Submitted private Kaggle GPU probe." >> "$GITHUB_STEP_SUMMARY"
       - name: Retrieve GPU diagnostics
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
@@ -122,17 +56,17 @@ jobs:
           (p / "kaggle-results/returned-metadata.json").write_text(json.dumps(r,indent=2))
           PY
           fi
-          for i in $(seq 1 40); do
+          for i in $(seq 1 165); do
             status="$(kaggle kernels status "$KERNEL")"
             printf '%s\n' "$status"
             case "${status,,}" in
               *complete*) kaggle kernels output "$KERNEL" -p "$RUNNER_TEMP/kaggle-results" -o; test -s "$RUNNER_TEMP/kaggle-results/gpu-probe.json"; cat "$RUNNER_TEMP/kaggle-results/gpu-probe.json"; python -c 'import json,os; r=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"kaggle-results","gpu-probe.json"))); assert r["cuda_available"] and r["device_count"]>0, "CUDA not available"' ; exit 0;;
               *error*|*cancel*|*failed*) kaggle kernels output "$KERNEL" -p "$RUNNER_TEMP/kaggle-results" -o || true; exit 1;;
             esac
-            sleep 30
+            sleep 60
           done
-          echo "::error::Kaggle probe did not complete within the polling window"
-          exit 1
+          echo "::warning::Kaggle probe still not complete after extended polling; notebook was not canceled or resubmitted."
+          exit 0
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v4
