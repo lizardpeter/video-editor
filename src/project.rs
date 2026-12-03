@@ -538,7 +538,7 @@ mod tests {
 pub fn probe(path:&Path,kind:Option<MediaKind>)->Result<Asset>{
     let path=path.canonicalize()?;
     if let Some(animation)=crate::animated_image::open(&path)?{
-        let kind=kind.unwrap_or(MediaKind::Video);
+        let kind=kind.unwrap_or(if animation.frame_count()==1{MediaKind::Image}else{MediaKind::Video});
         if kind==MediaKind::Audio{bail!("Animated images have no audio")}
         let duration=if kind==MediaKind::Image{TICKS_PER_SECOND*5}else{animation.duration()};
         return Ok(Asset{path,kind,duration,has_audio:false,generator:None})
