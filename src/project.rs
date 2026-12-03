@@ -74,12 +74,16 @@ impl Clip {
         Ok(())
     }
 }
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
 pub struct Word {pub text:String,pub start:i64,pub end:i64}
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
 pub struct Caption {pub id:String,pub words:Vec<Word>,#[serde(default,skip_serializing_if="Option::is_none")]pub font_id:Option<String>,#[serde(default)]pub style:CaptionStyle}
-/// Canvas-relative typography; distances except font size are measured in em.
+/// Canonical source-domain caption. The ordinary captions vector contains its
+/// visible timeline projection; keeping source words here makes trims reversible.
 #[derive(Debug,Clone,Serialize,Deserialize)]
+pub struct CaptionLink{pub clip_id:String,pub source:Caption}
+/// Canvas-relative typography; distances except font size are measured in em.
+#[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
 #[serde(default)]
 pub struct CaptionStyle{
     pub size_ratio:f64,pub fill:[u8;3],pub highlight:[u8;3],pub outline:[u8;3],pub outline_em:f64,
@@ -123,6 +127,7 @@ pub struct Project {
     #[serde(default)]pub clips:Vec<Clip>,
     #[serde(default)]pub tracks:BTreeMap<i32,TrackSettings>,
     #[serde(default)]pub captions:Vec<Caption>,
+    #[serde(default,skip_serializing_if="BTreeMap::is_empty")]pub caption_links:BTreeMap<String,CaptionLink>,
 }
 #[derive(Debug,Clone,Copy,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(rename_all="snake_case")]
@@ -176,13 +181,16 @@ pub enum Edit {
     RemoveKeyframe {id:String,property:Property,tick:i64},
     MoveKeyframe {id:String,property:Property,from:i64,to:i64,value:f64},
     AddCaption {caption:Caption},
+    AddLinkedCaption {clip_id:String,caption:Caption},
+    SetLinkedCaptionWords {id:String,words:Vec<Word>},
+    SetAllCaptionStyles {style:CaptionStyle},
     SetCaptionFont {id:String,font_id:String},
     SetCaptionStyle {id:String,style:CaptionStyle},
     SetCaptionWords {id:String,words:Vec<Word>},
     RemoveCaption {id:String},
 }
 impl Project {
-    pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,motion_blur:Default::default(),assets:BTreeMap::new(),clips:vec![],tracks:BTreeMap::new(),captions:vec![]}}
+    pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,motion_blur:Default::default(),assets:BTreeMap::new(),clips:vec![],tracks:BTreeMap::new(),captions:vec![],caption_links:BTreeMap::new()}}
     pub fn validate(&self)->Result<()> {
         if self.version!=1 {bail!("Unsupported project version {}",self.version)}
         if self.width==0 || self.height==0 || self.width%2!=0 || self.height%2!=0 || self.width>16384 || self.height>16384 {bail!("Canvas must have positive even dimensions at most 16384")}
@@ -197,6 +205,18 @@ impl Project {
             if env.offset<0||env.duration<=0||env.offset.checked_add(c.duration).is_none_or(|t|t>env.duration){bail!("Invalid audio envelope {}",c.id)}
             if c.id.is_empty()||!ids.insert(&c.id)||c.start<0||c.source_in<0||c.duration<=0||c.end().filter(|e|*e<=self.duration).is_none()||c.source_in.checked_add(c.duration).filter(|e|a.kind==MediaKind::Image||*e<=a.duration).is_none()||!c.gain.is_finite()||c.gain<0.0||c.gain>64.0||c.fade_in<0||c.fade_out<0||c.fade_in>env.duration||c.fade_out>env.duration||!(0.0..=1.0).contains(&c.anchor_x)||!(0.0..=1.0).contains(&c.anchor_y)||!c.x.valid()||!c.y.valid()||!c.scale_x.valid()||!c.scale_y.valid()||!c.opacity.valid()||!c.rotation.valid()||!c.grade.valid()||!c.mask.valid()||!c.volume.valid()||!c.pan.valid(){bail!("Invalid clip {}",c.id)}
             c.validate_motion_layers()?;
+        }
+        // Stored projections must agree exactly with the canonical source groups.
+        for (id,link) in &self.caption_links{
+            if id!=&link.source.id||id.is_empty()||link.source.words.is_empty()||!link.source.style.valid(){bail!("Invalid linked caption {id}")}
+            if self.clips.iter().any(|c|&c.id==id){bail!("Linked caption ID collides with a clip")}
+            if link.source.font_id.as_ref().is_some_and(|id|id.len()!=64||!id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))){bail!("Invalid linked caption font")}
+            let clip=self.clips.iter().find(|c|c.id==link.clip_id).context("Missing narration clip")?;
+            let asset=self.assets.get(&clip.asset).context("Missing narration asset")?;
+            if asset.kind!=MediaKind::Audio&&!asset.has_audio{bail!("Linked narration has no audio")}
+            let mut end=0;for w in &link.source.words{if w.text.trim().is_empty()||w.start<end||w.end<=w.start||w.end>asset.duration{bail!("Invalid source word timing in {id}")}end=w.end;}
+            let projected=Self::project_caption(link,clip)?;
+            if self.captions.iter().find(|c|&c.id==id)!=projected.as_ref(){bail!("Stale linked caption projection {id}")}
         }
         for c in &self.captions {
             if c.font_id.as_ref().is_some_and(|id|id.len()!=64||!id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))) {bail!("Invalid caption font ID")}
@@ -215,6 +235,35 @@ impl Project {
     }
     fn require_unlocked(&self,track:i32)->Result<()>{if self.track_locked(track){bail!("Track {track} is locked")}Ok(())}
     fn require_clip_unlocked(&self,id:&str)->Result<()>{let c=self.clips.iter().find(|c|c.id==id).ok_or_else(||anyhow!("Unknown clip {id}"))?;self.require_unlocked(c.track)}
+    fn project_caption(link:&CaptionLink,clip:&Clip)->Result<Option<Caption>>{
+        let source_end=clip.source_in.checked_add(clip.duration).context("Narration range overflow")?;
+        let mut out=link.source.clone();out.words.clear();
+        for w in &link.source.words{
+            let start=w.start.max(clip.source_in);let end=w.end.min(source_end);
+            if start>=end{continue}
+            let map=|t:i64|clip.start.checked_add(t-clip.source_in).context("Caption time overflow");
+            out.words.push(Word{text:w.text.clone(),start:map(start)?,end:map(end)?});
+        }
+        Ok((!out.words.is_empty()).then_some(out))
+    }
+    fn sync_captions(&mut self)->Result<()>{
+        self.captions.retain(|c|!self.caption_links.contains_key(&c.id));
+        for link in self.caption_links.values(){
+            let clip=self.clips.iter().find(|c|c.id==link.clip_id).context("Missing linked narration clip")?;
+            if let Some(cap)=Self::project_caption(link,clip)?{self.captions.push(cap);}
+        }
+        Ok(())
+    }
+    fn copy_caption_links(&mut self,id:&str,new_id:&str)->Result<()>{
+        let links:Vec<_>=self.caption_links.values().filter(|l|l.clip_id==id).cloned().collect();
+        for mut link in links{
+            // Length prefix makes concatenation unambiguous; reject any user-ID collision.
+            let key=format!("linked:{}:{}:{}",link.source.id.len(),link.source.id,new_id);
+            if self.caption_links.contains_key(&key)||self.captions.iter().any(|c|c.id==key)||self.clips.iter().any(|c|c.id==key){bail!("Duplicate linked caption {key}")}
+            link.clip_id=new_id.into();link.source.id=key.clone();self.caption_links.insert(key,link);
+        }
+        Ok(())
+    }
     pub fn apply(&mut self,edits:&[Edit])->Result<()> {
         let mut p=self.clone();
         for edit in edits {
@@ -231,9 +280,9 @@ impl Project {
                 Edit::MoveClip{id,start,track}=>{p.require_unlocked(*track)?;let c=p.clip_mut(id)?;c.start=*start;c.track=*track;},
                 Edit::TrimClip{id,source_in,duration}=>{let c=p.clip_mut(id)?;c.source_in=*source_in;c.duration=*duration;c.fade_in=c.fade_in.min(*duration);c.fade_out=c.fade_out.min(*duration);c.fade_window=None;},
                 Edit::TrimWindow{id,start,end}=>{let c=p.clip_mut(id)?;*c=crate::timeline::trim_window(c,*start,*end)?;},
-                Edit::SplitClip{id,new_id,tick}=>p.split_clip(id,new_id,*tick)?,
-                Edit::DuplicateClip{id,new_id,start,track}=>{p.require_unlocked(*track)?;let mut c=p.clip_mut(id)?.clone();c.id=new_id.clone();c.start=*start;c.track=*track;p.clips.push(c);},
-                Edit::RemoveClip{id}=>{p.require_clip_unlocked(id)?;let n=p.clips.len();p.clips.retain(|c|&c.id!=id);if n==p.clips.len(){bail!("Unknown clip {id}")}},
+                Edit::SplitClip{id,new_id,tick}=>{p.split_clip(id,new_id,*tick)?;p.copy_caption_links(id,new_id)?;},
+                Edit::DuplicateClip{id,new_id,start,track}=>{p.require_unlocked(*track)?;let mut c=p.clip_mut(id)?.clone();c.id=new_id.clone();c.start=*start;c.track=*track;p.clips.push(c);p.copy_caption_links(id,new_id)?;},
+                Edit::RemoveClip{id}=>{p.require_clip_unlocked(id)?;let n=p.clips.len();p.clips.retain(|c|&c.id!=id);if n==p.clips.len(){bail!("Unknown clip {id}")};let removed:Vec<_>=p.caption_links.iter().filter(|(_,l)|&l.clip_id==id).map(|(k,_)|k.clone()).collect();for key in removed{p.caption_links.remove(&key);p.captions.retain(|c|c.id!=key);}},
                 Edit::SetDuration{duration}=>p.duration=*duration,
                 Edit::SetCanvas{width,height,fps}=>{p.width=*width;p.height=*height;p.fps=*fps;},
                 Edit::SetMotionBlur{settings}=>p.motion_blur=*settings,
@@ -297,12 +346,19 @@ impl Project {
                     let mut key=curve.keys.remove(index);key.tick=*to;key.value=*value;curve.set_key(key);
                 },
                 Edit::RemoveKeyframe{id,property,tick}=>{if !property.curve(p.clip_mut(id)?).remove_key(*tick){bail!("No keyframe at tick {tick}")}},
-                Edit::AddCaption{caption}=>p.captions.push(caption.clone()),
-                Edit::SetCaptionWords{id,words}=>p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.words=words.clone(),
-                Edit::RemoveCaption{id}=>{let i=p.captions.iter().position(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?;p.captions.remove(i);},
-                Edit::SetCaptionStyle{id,style}=>p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.style=style.clone(),
-                Edit::SetCaptionFont{id,font_id}=>p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.font_id=Some(font_id.clone()),
+                Edit::AddCaption{caption}=>{if p.caption_links.contains_key(&caption.id){bail!("Duplicate caption {}",caption.id)}p.captions.push(caption.clone());},
+                Edit::AddLinkedCaption{clip_id,caption}=>{
+                    if p.caption_links.contains_key(&caption.id)||p.captions.iter().any(|c|c.id==caption.id){bail!("Duplicate caption {}",caption.id)}
+                    p.caption_links.insert(caption.id.clone(),CaptionLink{clip_id:clip_id.clone(),source:caption.clone()});
+                },
+                Edit::SetLinkedCaptionWords{id,words}=>p.caption_links.get_mut(id).context("Unknown linked caption")?.source.words=words.clone(),
+                Edit::SetAllCaptionStyles{style}=>{for c in &mut p.captions{c.style=style.clone();}for link in p.caption_links.values_mut(){link.source.style=style.clone();}},
+                Edit::SetCaptionWords{id,words}=>{if p.caption_links.contains_key(id){bail!("Use set_linked_caption_words with source ticks for linked captions")}p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.words=words.clone();},
+                Edit::RemoveCaption{id}=>{let linked=p.caption_links.remove(id).is_some();let n=p.captions.len();p.captions.retain(|c|&c.id!=id);if !linked&&n==p.captions.len(){bail!("Unknown caption {id}")}},
+                Edit::SetCaptionStyle{id,style}=>{if let Some(l)=p.caption_links.get_mut(id){l.source.style=style.clone();}else{p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.style=style.clone();}},
+                Edit::SetCaptionFont{id,font_id}=>{if let Some(l)=p.caption_links.get_mut(id){l.source.font_id=Some(font_id.clone());}else{p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.font_id=Some(font_id.clone());}},
             }
+            p.sync_captions()?;
         }
         p.validate()?; *self=p; Ok(())
     }
