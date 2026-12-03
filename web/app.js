@@ -87,6 +87,27 @@ async function restoreLocal(){
 function button(text,click){const b=document.createElement("button");b.textContent=text;b.onclick=()=>Promise.resolve().then(click).catch(e=>status(String(e)));return b;}
 function id(prefix){return prefix+"-"+crypto.randomUUID();}
 function updateBackend(){$("backend").textContent=comp.backend+(comp.reason?" · fallback":"");}
+function duckingControls(p){
+  const root=$("ducking-rules");root.replaceChildren();
+  const rules=p.ducking??[];
+  const commit=next=>{try{edit([{op:"set_ducking",rules:next}]);}catch(e){status(String(e));refresh();}};
+  rules.forEach((rule,i)=>{
+    const panel=document.createElement("div");panel.className="field";
+    const title=document.createElement("strong");title.textContent="Ducking rule "+(i+1);panel.append(title);
+    const change=(key,value)=>commit(rules.map((r,j)=>j===i?{...r,[key]:value}:r));
+    for(const [key,label,min,max,step,scale] of [["source_track","Narration track",-2147483648,2147483647,1,1],["target_track","Music track",-2147483648,2147483647,1,1],["reduction_db","Reduction (dB)",0,60,1,1],["attack_ticks","Attack (ms)",0,5000,10,240],["hold_ticks","Hold (ms)",0,5000,10,240],["release_ticks","Release (ms)",0,5000,10,240]]){
+      const field=document.createElement("label");field.className="field";field.textContent=label;const input=document.createElement("input");input.type="number";input.min=min;input.max=max;input.step=step;input.value=rule[key]/scale;
+      input.onchange=()=>change(key,Math.round(Number(input.value)*scale));field.append(input);panel.append(field);
+    }
+    const modeLabel=document.createElement("label");modeLabel.className="field";modeLabel.textContent="Speech timing";
+    const mode=document.createElement("select");mode.append(new Option("Linked words","words"),new Option("Entire narration clips","clips"));mode.value=rule.source;mode.onchange=()=>change("source",mode.value);modeLabel.append(mode);panel.append(modeLabel);
+    panel.append(button("Remove ducking rule",()=>commit(rules.filter((_,j)=>j!==i))));root.append(panel);
+  });
+  $("add-ducking").disabled=rules.length>=32;
+  $("add-ducking").onclick=()=>{const used=new Set(rules.map(r=>r.target_track));const tracks=[...new Set(p.clips.map(c=>c.track))].sort((a,b)=>a-b);let target=tracks.find(t=>!used.has(t));if(target===undefined){target=0;while(used.has(target))target++;}
+    const source=tracks.find(t=>t!==target)??(target===1?0:1);
+    commit([...rules,{source_track:source,target_track:target,source:"words",reduction_db:12,attack_ticks:19200,hold_ticks:48000,release_ticks:72000}]);};
+}
 function refresh(){
   const p=model();frame=Math.min(frame,maxFrame(p));$("scrub").max=maxFrame(p);$("scrub").value=frame;
   $("canvas-width").value=p.width;$("canvas-height").value=p.height;$("fps-num").value=p.fps.num;$("fps-den").value=p.fps.den;
@@ -97,6 +118,7 @@ function refresh(){
   for(const c of p.clips){const asset=p.assets[c.asset];if(asset.kind==="audio"||asset.has_audio)captionSource.append(new Option(asset.path+" · "+(c.start/T).toFixed(2)+"s · "+c.id,c.id));}
   captionSource.value=[...captionSource.options].some(o=>o.value===priorSource)?priorSource:"";
   $("shutter-samples").value=p.motion_blur.samples;$("shutter-angle").value=p.motion_blur.shutter_angle;
+  duckingControls(p);
   updateTransport(p);$("asset-count").textContent=Object.keys(p.assets).length+" assets";
   $("assets").replaceChildren();sourceViewer?.render();
   for(const key of generatedCache.keys()){if(!p.assets[key]?.generator)generatedCache.delete(key);}
