@@ -42,9 +42,11 @@ impl Reveal{
 #[serde(default)]
 pub struct Title{
  pub text:String,pub font_id:String,pub font_px:f64,pub tracking_em:f64,pub line_height:f64,pub padding:u32,pub align:Align,pub vertical:VerticalAlign,
+ /// Opt-in word wrapping; false retains exact layout of existing projects.
+ pub wrap_words:bool,
  pub fill:[u8;4],pub outline:[u8;4],pub outline_px:u32,pub shadow:[u8;4],pub shadow_x:i32,pub shadow_y:i32,pub reveal:Reveal,
 }
-impl Default for Title{fn default()->Self{Self{text:"YOUR TITLE".into(),font_id:String::new(),font_px:88.0,tracking_em:0.0,line_height:1.2,padding:16,align:Align::Center,vertical:VerticalAlign::Center,fill:[255,255,255,255],outline:[0,0,0,255],outline_px:0,shadow:[0,0,0,0],shadow_x:2,shadow_y:4,reveal:Reveal::default()}}}
+impl Default for Title{fn default()->Self{Self{text:"YOUR TITLE".into(),font_id:String::new(),font_px:88.0,tracking_em:0.0,line_height:1.2,padding:16,align:Align::Center,vertical:VerticalAlign::Center,wrap_words:false,fill:[255,255,255,255],outline:[0,0,0,255],outline_px:0,shadow:[0,0,0,0],shadow_x:2,shadow_y:4,reveal:Reveal::default()}}}
 impl Title{
  pub fn validate(&self,width:u32,height:u32)->Result<()>{
    ensure!((1..=4096).contains(&width)&&(1..=4096).contains(&height),"Invalid title dimensions");
@@ -83,6 +85,56 @@ fn paint(dst:&mut Rgba<u8>,color:[u8;4],coverage:u8){
  let a=((u16::from(color[3])*u16::from(coverage)+127)/255) as u8;
  if a!=0{crate::text::over(dst,[color[0],color[1],color[2]],a);}
 }
+// Measure shaped advances and actual glyph extents, including tracking and overhang.
+fn shaped_width(face:&rustybuzz::Face<'_>,font:&fontdue::Font,spec:&Title,line:&str)->Result<f64>{
+ let mut buf=rustybuzz::UnicodeBuffer::new();buf.push_str(line);buf.guess_segment_properties();
+ let shaped=rustybuzz::shape(face,&[],buf);
+ let scale=spec.font_px/face.units_per_em() as f64;
+ let(mut cursor,mut lo,mut hi)=(0.0f64,0.0f64,0.0f64);let mut prev=None;
+ for(g,p)in shaped.glyph_infos().iter().zip(shaped.glyph_positions()){
+   ensure!(g.glyph_id!=0,"Missing glyph at byte {} of wrapped title",g.cluster);
+   if prev.is_some_and(|v|v!=g.cluster){cursor+=spec.tracking_em*spec.font_px;}prev=Some(g.cluster);
+   let m=font.metrics_indexed(u16::try_from(g.glyph_id)?,spec.font_px as f32);
+   if m.width>0&&m.height>0{let x=cursor+f64::from(p.x_offset)*scale+f64::from(m.xmin);lo=lo.min(x);hi=hi.max(x+m.width as f64);}
+   cursor+=f64::from(p.x_advance)*scale;lo=lo.min(cursor);hi=hi.max(cursor);
+ }
+ Ok(hi-lo)
+}
+fn layout_lines<'a>(spec:&'a Title,face:&rustybuzz::Face<'_>,font:&fontdue::Font,available:f64)->Result<Vec<&'a str>>{
+ let mut lines=Vec::new();
+ for paragraph in spec.text.split('\n'){
+   if !spec.wrap_words||shaped_width(face,font,spec,paragraph)?<=available{
+     lines.push(paragraph);continue;
+   }
+   // Only break at ordinary spaces. Keep explicit newlines, internal spacing and
+   // non-breaking spaces intact; overlong words remain an explicit error.
+   let mut start=0;let mut best=None;
+   for (i,ch) in paragraph.char_indices(){
+     if ch!=' '||i<=start{continue}
+     let candidate=paragraph[start..i].trim_end_matches(' ');
+     if candidate.is_empty(){continue}
+     if shaped_width(face,font,spec,candidate)?<=available{best=Some(i);continue}
+     if let Some(end)=best.take(){
+       lines.push(paragraph[start..end].trim_end_matches(' '));
+       start=end;while paragraph.as_bytes().get(start)==Some(&b' '){start+=1;}
+       let candidate=paragraph[start..i].trim_end_matches(' ');
+       if !candidate.is_empty()&&shaped_width(face,font,spec,candidate)?<=available{best=Some(i);}
+       else if !candidate.is_empty(){anyhow::bail!("Title word is too wide; reduce font size or increase canvas width");}
+     }else{anyhow::bail!("Title word is too wide; reduce font size or increase canvas width");}
+     ensure!(lines.len()<32,"Wrapped title exceeds 32 lines");
+   }
+   let tail=paragraph[start..].trim_end_matches(' ');
+   if shaped_width(face,font,spec,tail)?<=available{lines.push(tail);}
+   else if let Some(end)=best{
+     lines.push(paragraph[start..end].trim_end_matches(' '));
+     let remainder=paragraph[end..].trim_matches(' ');
+     ensure!(shaped_width(face,font,spec,remainder)?<=available,"Title word is too wide; reduce font size or increase canvas width");
+     lines.push(remainder);
+   }else{anyhow::bail!("Title word is too wide; reduce font size or increase canvas width");}
+   ensure!(lines.len()<=32,"Wrapped title exceeds 32 lines");
+ }
+ ensure!(lines.len()<=32,"Wrapped title exceeds 32 lines");Ok(lines)
+}
 impl TitleRaster{
  pub fn new(spec:&Title,width:u32,height:u32,bytes:&[u8])->Result<Self>{
    spec.validate(width,height)?;
@@ -92,9 +144,9 @@ impl TitleRaster{
    let px=spec.font_px as f32;let scale=spec.font_px/face.units_per_em() as f64;
    let metrics=font.horizontal_line_metrics(px).context("Font has no horizontal line metrics")?;
    let ascent=f64::from(metrics.ascent);let descent=f64::from(metrics.descent);let line_step=spec.font_px*spec.line_height;
-   let lines:Vec<&str>=spec.text.split('\n').collect();let mut drafts=vec![];let mut bitmaps:BTreeMap<u16,Bitmap>=BTreeMap::new();let mut bytes_used=0usize;let mut clusters=BTreeSet::new();let mut words=BTreeSet::new();
+   let mut drafts=vec![];let mut bitmaps:BTreeMap<u16,Bitmap>=BTreeMap::new();let mut bytes_used=0usize;let mut clusters=BTreeSet::new();let mut words=BTreeSet::new();
    let pad=f64::from(spec.padding);let margin=f64::from(spec.outline_px)+if spec.shadow[3]>0{f64::from(spec.shadow_x.abs().max(spec.shadow_y.abs()))}else{0.0};
-   let safe=pad+margin;let block_height=ascent-descent+(lines.len()-1) as f64*line_step;
+   let safe=pad+margin;let lines=layout_lines(spec,&face,&font,width as f64-2.0*safe)?;let block_height=ascent-descent+(lines.len()-1) as f64*line_step;
    ensure!(block_height.is_finite()&&block_height+2.0*safe<=height as f64,"Title is too tall for its canvas");
    let block_top=match spec.vertical{VerticalAlign::Top=>safe,VerticalAlign::Center=>(height as f64-block_height)*0.5,VerticalAlign::Bottom=>height as f64-safe-block_height};
    let mut next_word=0usize;
@@ -176,6 +228,21 @@ impl TitleRaster{
  #[test]fn reveal_settles_only_after_its_window(){
    let r=Reveal{mode:RevealMode::Word,delay_ticks:100,duration_ticks:200,easing:Easing::Steps{count:4,jump_start:true},..Default::default()};
    assert!(!r.settled_at(299));assert!(r.settled_at(300));assert_eq!(r.progress(101,3,4).0,0.0);assert_eq!(r.progress(300,3,4),(1.0,0.0));assert!(Reveal::default().settled_at(0));
+ }
+ #[test]fn word_wrap_matches_explicit_lines_and_preserves_legacy_layout(){
+   let (bytes,id)=font();let mut spec=Title{text:"MOTION DESIGN".into(),font_id:id,font_px:42.0,..Default::default()};
+   let face=rustybuzz::Face::from_slice(bytes,0).unwrap();
+   let f=fontdue::Font::from_bytes(bytes,fontdue::FontSettings::default()).unwrap();
+   let individual=shaped_width(&face,&f,&spec,"MOTION").unwrap().max(shaped_width(&face,&f,&spec,"DESIGN").unwrap());
+   let width=individual.ceil() as u32+2*spec.padding+2;
+   assert!(TitleRaster::new(&spec,width,240,bytes).is_err());
+   spec.wrap_words=true;
+   assert_eq!(layout_lines(&spec,&face,&f,width as f64-2.0*f64::from(spec.padding)).unwrap(),vec!["MOTION","DESIGN"]);
+   let wrapped=TitleRaster::new(&spec,width,240,bytes).unwrap().render_at(0);
+   spec.wrap_words=false;spec.text="MOTION\nDESIGN".into();
+   let explicit=TitleRaster::new(&spec,width,240,bytes).unwrap().render_at(0);
+   assert_eq!(wrapped,explicit);
+   spec.wrap_words=true;spec.text="MOTION".into();assert!(TitleRaster::new(&spec,64,240,bytes).is_err());
  }
  #[test]fn text_alignment_moves_actual_pixels(){
    let (font,id)=font();let mut spec=Title{text:"TITLE".into(),font_id:id,font_px:48.0,align:Align::Left,..Default::default()};
