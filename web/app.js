@@ -155,6 +155,7 @@ function refresh(){
   field("Audio gain",c.gain,v=>edit([{op:"set_gain",id:c.id,gain:v}]));
   field("Fade in (s)",Math.min(c.fade_in,c.duration)/T,v=>edit([{op:"set_audio_fades",id:c.id,fade_in:Math.round(v*T),fade_out:Math.min(c.fade_out,c.duration)}]));
   field("Fade out (s)",Math.min(c.fade_out,c.duration)/T,v=>edit([{op:"set_audio_fades",id:c.id,fade_in:Math.min(c.fade_in,c.duration),fade_out:Math.round(v*T)}]));
+  if(p.assets[c.asset].kind==="audio"||p.assets[c.asset].has_audio)mountSilence(section($("inspect"),"Optional silence removal",false),c);
   group=section($("inspect"),"Compositing",false);
   field("Anchor X",c.anchor_x,v=>edit([{op:"set_anchor",id:c.id,x:v,y:c.anchor_y}]));
   field("Anchor Y",c.anchor_y,v=>edit([{op:"set_anchor",id:c.id,x:c.anchor_x,y:v}]));
@@ -175,6 +176,35 @@ function refresh(){
   if(workspaceMode==="color"){const detail=[...$("inspect").querySelectorAll("details")].find(d=>d.querySelector("summary")?.textContent==="Color correction");if(detail)detail.open=true;}
 }
 function roundSigned(n){return Math.sign(n)*Math.round(Math.abs(n));}
+function mountSilence(root,clip){
+  const num=(label,value,min,max,step)=>{const l=document.createElement("label");l.className="field";l.textContent=label;const input=document.createElement("input");input.type="number";input.value=value;input.min=min;input.max=max;input.step=step;l.append(input);root.append(l);return input;};
+  const flag=(label,checked)=>{const l=document.createElement("label");l.className="field";l.textContent=label;const input=document.createElement("input");input.type="checkbox";input.checked=checked;l.append(input);root.append(l);return input;};
+  const threshold=num("Silence threshold (dBFS)",-42,-100,-6,1),minimum=num("Minimum silence (ms)",450,50,60000,10),padding=num("Keep padding (ms)",100,0,5000,10);
+  const compact=flag("Close gaps in this clip only",false),protect=flag("Protect linked spoken words",true);
+  const hint=document.createElement("p");hint.className="hint";hint.textContent="Analysis does not change the timeline. Other clips and project duration never move.";root.append(hint);
+  const results=document.createElement("div");let plan=null,version=-1;
+  const apply=button("Apply reviewed silence cuts",()=>{if(!plan||version!==projectGeneration)throw Error("Project changed; analyze again");edit(plan.edits);});
+  apply.disabled=true;
+  const invalidate=()=>{plan=null;apply.disabled=true;results.replaceChildren();};
+  for(const input of [threshold,minimum,padding,compact,protect])input.oninput=invalidate;
+  const analyze=button("Analyze silence",async()=>{
+    invalidate();analyze.disabled=true;const generation=projectGeneration,source=media.get(clip.asset);
+    try{
+      if(!source?.file)throw Error("Relink the clip's source audio first");
+      const options={threshold_db:Number(threshold.value),minimum_ms:Number(minimum.value),padding_ms:Number(padding.value),compact:compact.checked,protect_words:protect.checked};
+      const pcm=await audio.decode(source.file);
+      if(generation!==projectGeneration||media.get(clip.asset)!==source||!root.isConnected)throw Error("Project changed; analyze again");
+      if(JSON.stringify(options)!==JSON.stringify({threshold_db:Number(threshold.value),minimum_ms:Number(minimum.value),padding_ms:Number(padding.value),compact:compact.checked,protect_words:protect.checked}))throw Error("Options changed; analyze again");
+      const first=Math.ceil(clip.source_in/5),last=Math.floor((clip.source_in+clip.duration)/5);
+      if(last*2>pcm.length)throw Error("Decoded audio does not cover the selected clip");
+      plan=JSON.parse(engine.silence_plan(clip.id,JSON.stringify(options),pcm.subarray(first*2,last*2)));version=generation;
+      const summary=document.createElement("p");summary.textContent=plan.ranges.length+" proposed cuts · "+(plan.removed_ticks/T).toFixed(3)+" s removed";results.append(summary);
+      for(const range of plan.ranges){const line=document.createElement("div");line.textContent=(range.start/T).toFixed(3)+"–"+(range.end/T).toFixed(3)+" s";results.append(line);}
+      apply.disabled=!plan.edits.length;status("Silence analysis complete; project unchanged");
+    }finally{analyze.disabled=false;}
+  });
+  root.append(analyze,results,apply);
+}
 function drawCaptionFonts(){
   const p=model(),links=p.caption_links??{};
   const caps=[...p.captions,...Object.entries(links).filter(([id])=>!p.captions.some(c=>c.id===id)).map(([,l])=>l.source)];
