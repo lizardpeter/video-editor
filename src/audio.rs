@@ -85,6 +85,7 @@ where F:FnMut(&Span)->Result<Vec<f32>>{
     let mut duck=std::collections::BTreeMap::new();
     let first=i64::try_from(i128::from(start)*5).context("Audio block time overflow")?;
     for rule in &p.ducking{
+        if !rule.enabled{continue}
         if !spans.iter().any(|s|s.track==rule.target_track){continue}
         let envelope=DuckEnvelope::new(p,rule);
         if envelope.intervals.is_empty(){continue}
@@ -120,7 +121,7 @@ mod tests{
         use crate::{DuckSource,DuckingRule,Caption,Word};
         let mut p=Project::new(160,90,Rate{num:30,den:1},200);
         let asset=|path:&str|Asset{path:path.into(),kind:MediaKind::Audio,duration:200,has_audio:true,generator:None};
-        let rule=DuckingRule{source_track:1,target_track:0,source:DuckSource::Words,reduction_db:20.0,attack_ticks:20,hold_ticks:10,release_ticks:20};
+        let rule=DuckingRule{enabled:true,source_track:1,target_track:0,source:DuckSource::Words,reduction_db:20.0,attack_ticks:20,hold_ticks:10,release_ticks:20};
         p.apply(&[Edit::AddAsset{id:"music".into(),asset:asset("music.wav")},Edit::AddAsset{id:"voice".into(),asset:asset("voice.wav")},
           Edit::AddClip{clip:Clip::new("m".into(),"music".into(),0,0,200,0)},Edit::AddClip{clip:Clip::new("v".into(),"voice".into(),50,0,100,1)},
           Edit::AddLinkedCaption{clip_id:"v".into(),caption:Caption{id:"w".into(),font_id:None,style:Default::default(),words:vec![Word{text:"Hi".into(),start:0,end:20}]}},
@@ -132,6 +133,9 @@ mod tests{
         assert!((full[20]-0.15).abs()<1e-6);
         assert!((full[32]-0.15).abs()<1e-6);
         assert!((full[40]-0.6).abs()<1e-6);
+        p.apply(&[Edit::SetDucking{rules:vec![DuckingRule{enabled:false,..rule.clone()}]}]).unwrap();
+        let bypass=mix(&p,0,40,read).unwrap();assert!((bypass[20]-0.6).abs()<1e-6);
+        p.apply(&[Edit::SetDucking{rules:vec![rule.clone()]}]).unwrap();
         let mut split=mix(&p,0,13,read).unwrap();split.extend(mix(&p,13,27,read).unwrap());assert_eq!(full,split);
         p.apply(&[Edit::MoveClip{id:"v".into(),start:100,track:1}]).unwrap();
         let moved=mix(&p,0,40,read).unwrap();assert_eq!(moved[20],0.5);assert!((moved[40]-0.15).abs()<1e-6);
