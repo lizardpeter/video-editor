@@ -31,8 +31,11 @@ impl Session{
         Ok(Self{project:p.clone(),_cache:cache,files})
     }
     pub fn block(&mut self,start:u64,frames:usize)->Result<Vec<f32>>{
+        Ok(self.block_unclamped(start,frames)?.into_iter().map(|v|v.clamp(-1.0,1.0) as f32).collect())
+    }
+    pub fn block_unclamped(&mut self,start:u64,frames:usize)->Result<Vec<f64>>{
         let files=&mut self.files;
-        audio::mix(&self.project,start,frames,|s:&Span|{
+        audio::mix_unclamped(&self.project,start,frames,|s:&Span|{
             let f=files.get_mut(&s.asset).context("Missing decoded audio asset")?;
             f.seek(SeekFrom::Start(s.source_sample.checked_mul(8).context("PCM offset overflow")?))?;
             let n=s.frames.checked_mul(8).context("PCM range overflow")?;
