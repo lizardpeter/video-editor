@@ -59,3 +59,17 @@ fn settings(name:&str)->LayerSettings{LayerSettings{name:name.into(),..Default::
  assert_eq!(before,serde_json::to_string(&p).unwrap());
  let q:Project=serde_json::from_str(&before).unwrap();q.validate().unwrap();assert_eq!(q.clips[0].x.sample(120000),25.0);
 }
+
+#[test]fn saved_motion_stacks_retain_timing_and_scale(){
+ let mut p=project(MediaKind::Image);let catalog=Catalog::bundled().unwrap();
+ let ops=catalog.stack_edits(&p,"c","studio.title-sequence","first",0,480000).unwrap();p.apply(&ops).unwrap();
+ let mut settings=p.clips[0].motion_layers()[1].settings.clone();settings.weight=0.45;
+ let id=p.clips[0].motion_layers()[1].id.clone();p.apply(&[Edit::SetMotionLayer{id:"c".into(),layer_id:id,settings}]).unwrap();
+ let captured=Catalog::capture_stack(&p,"c","custom.saved","Captured").unwrap();
+ let mut q=project(MediaKind::Image);let ops=captured.stack_edits(&q,"c","custom.saved","second",0,480000).unwrap();q.apply(&ops).unwrap();
+ for prop in Property::ALL{for tick in (0..=480000).step_by(1200){assert!((prop.get(&p.clips[0]).sample(tick)-prop.get(&q.clips[0]).sample(tick)).abs()<1e-8,"{prop:?} at {tick}");}}
+ let mut small=project(MediaKind::Image);small.width=960;small.height=540;let ops=captured.stack_edits(&small,"c","custom.saved","scaled",0,240000).unwrap();small.apply(&ops).unwrap();
+ for prop in [Property::X,Property::Y]{for tick in (0..=240000).step_by(600){assert!((prop.get(&p.clips[0]).sample(tick*2)*0.5-prop.get(&small.clips[0]).sample(tick)).abs()<1e-7);}}
+ let before=serde_json::to_string(&q).unwrap();assert!(captured.stack_edits(&q,"c","custom.saved","second",0,480000).is_err());assert_eq!(before,serde_json::to_string(&q).unwrap());
+ for id in catalog.stacks.keys(){let mut t=project(MediaKind::Image);let ops=catalog.stack_edits(&t,"c",id,"demo",0,480000).unwrap();t.apply(&ops).unwrap();}
+}

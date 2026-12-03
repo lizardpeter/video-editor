@@ -79,7 +79,7 @@ impl Catalog{
     fn validate_tracks(&self,tracks:&[Track],id:&str)->Result<()>{
             ensure!(!tracks.is_empty()&&tracks.len()<=Property::ALL.len(),"Invalid track count for {id}");
             let mut seen=vec![];
-            for t in &tracks{
+            for t in tracks{
                 ensure!(!seen.contains(&t.property),"Duplicate property in {id}");seen.push(t.property);
                 if matches!(t.mode,ValueMode::CanvasFraction|ValueMode::CanvasAbsolute){ensure!(matches!(t.property,Property::X|Property::Y),"Canvas fraction is for position");}
                 ensure!((2..=1024).contains(&t.keys.len()),"Invalid key count");

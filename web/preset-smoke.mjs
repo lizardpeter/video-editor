@@ -36,5 +36,10 @@ try{
  assert.equal(await page.getByLabel("Incoming influence (%)").inputValue(),"85");
  const result=await page.evaluate(async()=>{const {sample_easing_speed}=await import("./pkg/video_editor.js");const e=window.editorTest.presets().easings["studio.fast-settle"].easing;return Array.from(sample_easing_speed(JSON.stringify(e),256));});
  assert.equal(result.length,256);assert.ok(Math.abs(result.reduce((a,b)=>a+b,0)/256-1)<1e-8);
- console.log("Shared preset catalog, normalized recipes, custom capture and browser UI passed");
+ const stack=await page.evaluate(async()=>{const w=window.editorTest;const {BrowserProject,sample_curve,merge_presets}=await import("./pkg/video_editor.js");const catalog=w.presets();const make=()=>{const p=BrowserProject.empty(1280,720,30,2);p.apply(JSON.stringify([{op:"add_asset",id:"a",asset:{path:"a.png",kind:"image",duration:480000,has_audio:false}},{op:"add_clip",clip:{id:"c",asset:"a",start:0,source_in:0,duration:480000,track:0}}]));return p;};const p=make();p.apply(p.stack_edits(JSON.stringify(catalog),"c","studio.title-sequence","a",0,480000));const pack=p.capture_stack("c","custom.stack","Custom stack");const q=make();q.apply(q.stack_edits(merge_presets(JSON.stringify(catalog),pack),"c","custom.stack","b",0,480000));const a=JSON.parse(p.json()).clips[0],b=JSON.parse(q.json()).clips[0];return {count:JSON.parse(p.motion_layers("c")).length,first:sample_curve(JSON.stringify(a.y),1000),second:sample_curve(JSON.stringify(b.y),1000)};});
+ assert.equal(stack.count,4);assert.ok(Math.abs(stack.first-stack.second)<1e-8);
+ await page.getByRole("button",{name:"Fit stack to clip",exact:true}).click();
+ await page.getByRole("button",{name:"Apply motion stack",exact:true}).click();
+ await page.waitForFunction(()=>document.querySelectorAll(".motion-layer-card").length===5);
+ console.log("Shared preset catalog, normalized recipes, ordered stack capture and browser UI passed");
 }finally{await browser.close();}

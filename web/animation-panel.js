@@ -5,13 +5,13 @@ import {mountValueGraph} from "./value-graph.js";
 const T=240000;
 function node(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;}
 function option(value,text){const o=node("option",text);o.value=value;return o;}
-function field(parent,label,input){const l=node("label",label);l.className="field";l.append(input);parent.append(l);}
+function field(parent,label,input){const l=node("label",label);l.className="field";input.setAttribute("aria-label",label);l.append(input);parent.append(l);}
 function number(value,min,max,step){const i=node("input");i.type="number";i.value=value;i.min=min;i.max=max;i.step=step;return i;}
 function button(parent,label,action){const b=node("button",label);b.onclick=action;parent.append(b);return b;}
 export class AnimationPanel{
  constructor({catalog,engine,edit,status,saveCatalog,download}){
    this.properties=JSON.parse(animation_properties());this.catalog=catalog;this.engine=engine;this.edit=edit;this.status=status;this.saveCatalog=saveCatalog;this.download=download;
-   this.property="x";this.easing="studio.fast-settle";this.graphMode="speed";this.temporal={type:"temporal_bezier",outgoing_influence:.12,incoming_influence:.85,outgoing_velocity:0,incoming_velocity:0};this.spring={type:"damped_spring",damping_ratio:.72,cycles:2};this.custom={type:"cubic_bezier",x1:.2,y1:.0,x2:.3,y2:1};this.preset="pop-in";this.placement="start";this.duration=null;this.replace=false;this.applyMode="layer";this.layerWeight=1;this.holdBefore=false;this.holdAfter=false;this.name="My animation";this.id="custom.my-animation";
+   this.property="x";this.easing="studio.fast-settle";this.graphMode="speed";this.temporal={type:"temporal_bezier",outgoing_influence:.12,incoming_influence:.85,outgoing_velocity:0,incoming_velocity:0};this.spring={type:"damped_spring",damping_ratio:.72,cycles:2};this.custom={type:"cubic_bezier",x1:.2,y1:.0,x2:.3,y2:1};this.stack="studio.title-sequence";this.stackDuration=null;this.preset="pop-in";this.placement="start";this.duration=null;this.replace=false;this.applyMode="layer";this.layerWeight=1;this.holdBefore=false;this.holdAfter=false;this.name="My animation";this.id="custom.my-animation";
  }
  merge(pack){const next=JSON.parse(merge_presets(JSON.stringify(this.catalog),typeof pack==="string"?pack:JSON.stringify(pack)));this.catalog=next;this.saveCatalog(next);}
  mount(parent,p,clip,getTick){
@@ -39,6 +39,19 @@ export class AnimationPanel{
       this.edit(JSON.parse(ops));this.status(applyMode.value==="layer"?"Independent motion layer added":"Base animation applied");};
    button(section,"Apply animation",run(apply));
    const hint=node("p","Layers keep base keys intact. Relative moves add, scales multiply, absolute tracks override at their selected weight. Layers normally affect only their time window.");hint.className="hint";section.append(hint);
+   const stacks=Object.entries(this.catalog.stacks??{});
+   if(stacks.length){
+      section.append(node("h2","Motion stack presets"));
+      const sp=node("select");for(const [id,s] of stacks)sp.append(option(id,s.category+" · "+s.name));
+      sp.value=this.stack;if(!sp.value)sp.selectedIndex=0;this.stack=sp.value;field(section,"Motion stack",sp);
+      const duration=number(this.stackDuration??Math.min(this.catalog.stacks[sp.value].duration_ms,clip.duration/240),1,600000,10);field(section,"Stack length (ms)",duration);
+      const summary=node("p");summary.className="hint";section.append(summary);
+      const describe=()=>{summary.textContent=this.catalog.stacks[sp.value].layers.map(l=>l.settings.name).join(" → ");};describe();
+      sp.onchange=()=>{this.stack=sp.value;this.stackDuration=Math.min(this.catalog.stacks[sp.value].duration_ms,clip.duration/240);duration.value=this.stackDuration;describe();};
+      duration.onchange=()=>this.stackDuration=Number(duration.value);
+      button(section,"Fit stack to clip",()=>{duration.value=clip.duration/240;this.stackDuration=Number(duration.value);});
+      button(section,"Apply motion stack",run(()=>{const length=Math.round(Number(duration.value)*240);const offset=place.value==="end"?clip.duration-length:place.value==="playhead"?getTick():0;const ops=this.engine().stack_edits(JSON.stringify(this.catalog),clip.id,sp.value,"stack-"+crypto.randomUUID(),offset,length);this.edit(JSON.parse(ops));this.status("Motion stack applied as editable layers");}));
+   }
    mountMotionLayers(section,{clip,engine:this.engine,edit:this.edit,status:this.status,properties:this.properties,catalog:this.catalog,getTick});
    section.append(node("h2","Curve editor"));
    const property=node("select");for(const prop of this.properties)property.append(option(prop.id,prop.name));property.value=this.property;field(section,"Property",property);
@@ -104,6 +117,7 @@ export class AnimationPanel{
    const savePack=(pack)=>{this.merge(pack);this.download(new Blob([JSON.stringify(pack,null,2)],{type:"application/json"}),id.value+".json");this.status("Preset saved locally and exported");};
    button(section,"Save easing as preset",run(()=>{savePack({version:1,easings:{[id.value]:{name:name.value,easing:currentEasing()}},animations:{}});}));
    button(section,"Save clip animation as preset",run(()=>{const pack=JSON.parse(this.engine().capture_preset(clip.id,id.value,name.value));savePack(pack);}));
+   button(section,"Save motion stack as preset",run(()=>{const pack=JSON.parse(this.engine().capture_stack(clip.id,id.value,name.value));savePack(pack);}));
    const file=node("input");file.type="file";file.accept=".json,application/json";field(section,"Import preset pack",file);file.onchange=async()=>{try{for(const f of file.files){if(f.size>2*1024*1024)throw Error("Preset pack too large");this.merge(await f.text());}this.status("Preset pack added");}catch(e){this.status(String(e));}finally{file.value="";}};
    setValue();draw();
  }

@@ -34,6 +34,12 @@ impl BrowserProject{
         let settings:crate::animation::LayerSettings=serde_json::from_str(settings)?;
         Ok(serde_json::to_string(&catalog.layer_edits(&self.project,clip,id,layer,tick_value(offset)?,tick_value(length)?,settings)?)?)
     })())}
+    pub fn capture_stack(&self,clip:&str,id:&str,name:&str)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string_pretty(&crate::presets::Catalog::capture_stack(&self.project,clip,id,name)?)?))())}
+    pub fn stack_edits(&self,catalog:&str,clip:&str,id:&str,prefix:&str,offset:f64,length:f64)->std::result::Result<String,JsValue>{js((||{
+        if !offset.is_finite()||!length.is_finite()||offset.fract()!=0.0||length.fract()!=0.0||offset.abs()>9007199254740991.0||length.abs()>9007199254740991.0{bail!("Invalid stack timing")}
+        let catalog:crate::presets::Catalog=serde_json::from_str(catalog)?;
+        Ok(serde_json::to_string(&catalog.stack_edits(&self.project,clip,id,prefix,offset as i64,length as i64)?)?)
+    })())}
     pub fn motion_layers(&self,clip:&str)->std::result::Result<String,JsValue>{js((||{
         let c=self.project.clips.iter().find(|c|c.id==clip).context("Unknown clip")?;
         Ok(serde_json::to_string(&c.motion_layers())?)
