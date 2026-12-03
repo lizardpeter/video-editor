@@ -172,11 +172,11 @@ pub enum DuckSource{#[default]Words,Clips}
 #[derive(Debug,Clone,PartialEq,Serialize,Deserialize)]
 #[serde(default)]
 pub struct DuckingRule{
-    pub source_track:i32,pub target_track:i32,pub source:DuckSource,
+    pub enabled:bool,pub source_track:i32,pub target_track:i32,pub source:DuckSource,
     pub reduction_db:f64,pub attack_ticks:i64,pub hold_ticks:i64,pub release_ticks:i64,
 }
 impl Default for DuckingRule{
-    fn default()->Self{Self{source_track:1,target_track:0,source:DuckSource::Words,reduction_db:12.0,attack_ticks:19200,hold_ticks:48000,release_ticks:72000}}
+    fn default()->Self{Self{enabled:true,source_track:1,target_track:0,source:DuckSource::Words,reduction_db:12.0,attack_ticks:19200,hold_ticks:48000,release_ticks:72000}}
 }
 impl DuckingRule{
     pub fn valid(&self)->bool{
