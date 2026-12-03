@@ -55,7 +55,7 @@ pub fn cpu(w:u32,h:u32,layers:&[Layer<'_>])->Result<RgbaImage>{
                 let coverage=l.raster.coverage(u,v,l.width,l.height);
                 if coverage==0{continue}
                 let p=crate::raster::sample(l.image,u,v,l.width,l.height,l.raster.sampling_code);let a=(((u32::from(p[3])*u32::from(l.opacity)+127)/255)*coverage+127)/255;let d=&mut row[x as usize*4..x as usize*4+4];let rgb=l.color.apply([p[0],p[1],p[2]]);
-                for k in 0..3{d[k]=((l.blend.channel(u32::from(rgb[k]),u32::from(d[k]))*a+u32::from(d[k])*(255-a)+127)/255) as u8;}
+                for k in 0..3{d[k]=l.blend.composite(u32::from(rgb[k]),u32::from(d[k]),a) as u8;}
             }
         };
         #[cfg(not(target_arch="wasm32"))]
@@ -186,7 +186,7 @@ mod gpu{
         let gpu=Graphics::new(true).expect("CI Vulkan adapter");
         let a=RgbaImage::from_pixel(3,2,Rgba([255,30,10,128]));
         let b=RgbaImage::from_fn(4,3,|x,y|Rgba([x as u8*60,y as u8*80,70,190]));
-        let layers=[Layer{image:&a,x:-2,y:1,width:6,height:4,opacity:173,cos_q:11585,sin_q:11585,color:crate::color::Matrix([1024,0,0,4096,0,512,512,-512,0,0,2048,0]),blend:crate::color::BlendMode::Screen,raster:crate::raster::Raster{offset_x_q8:64,offset_y_q8:-32,mask:[1,0,0,0,32768,32768,2048,0],..Default::default()}},Layer{image:&b,x:3,y:-1,width:5,height:6,opacity:255,cos_q:ROT_Q,sin_q:0,color:Default::default(),blend:crate::color::BlendMode::Overlay,raster:Default::default()}];
+        let layers=[Layer{image:&a,x:-2,y:1,width:6,height:4,opacity:173,cos_q:11585,sin_q:11585,color:crate::color::Matrix([1024,0,0,4096,0,512,512,-512,0,0,2048,0]),blend:crate::color::BlendMode::Screen,raster:crate::raster::Raster{offset_x_q8:64,offset_y_q8:-32,mask:[1,0,0,0,32768,32768,2048,0],..Default::default()}},Layer{image:&b,x:3,y:-1,width:5,height:6,opacity:255,cos_q:ROT_Q,sin_q:0,color:Default::default(),blend:crate::color::BlendMode::Overlay,raster:Default::default()},Layer{image:&a,x:0,y:0,width:8,height:6,opacity:93,cos_q:ROT_Q,sin_q:0,color:Default::default(),blend:crate::color::BlendMode::LinearAdd,raster:Default::default()}];
         assert_eq!(gpu.compose(19,11,&layers).unwrap(),cpu(19,11,&layers).unwrap());
     }
 }
