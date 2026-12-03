@@ -65,7 +65,7 @@ impl Editor {
     }
     fn save(&mut self){if std::fs::read(&self.path).ok()!=self.disk{self.status="External edit detected; reload before saving".into();return}match self.p.save(&self.path){Ok(())=>{self.disk=std::fs::read(&self.path).ok();self.status="Saved".into()},Err(e)=>self.status=e.to_string()}}
     fn unique(&self,prefix:&str)->String{(1..).map(|i|format!("{prefix}-{i}")).find(|id|!self.p.assets.contains_key(id)&&!self.p.clips.iter().any(|c|&c.id==id)).unwrap()}
-    fn launch(&mut self,ctx:&egui::Context,preview:bool){
+    fn launch(&mut self,ctx:&egui::Context,preview:bool,marked:bool){
         if self.pending.is_some(){return}let (tx,rx)=mpsc::channel();self.pending=Some(rx);
         let acceleration=self.acceleration;let p=self.p.clone();let path=self.path.clone();let frame=self.frame;let output=PathBuf::from(&self.output);let ctx=ctx.clone();
         self.status=if preview{"Previewing"}else{"Exporting"}.into();
@@ -75,7 +75,7 @@ impl Editor {
             if self.preview_tx.send(PreviewRequest{project:p,path,mode:acceleration,frame,reply:tx,ctx}).is_err(){self.pending=None;self.status="Preview worker unavailable".into();self.stop_playback();}
             return;
         }
-        thread::spawn(move||{let job=if preview{Job::Preview(frame,(||->anyhow::Result<egui::ColorImage>{let tmp=tempfile::tempdir()?;let png=tmp.path().join("preview.png");render::preview_with(&p,&path,&png,frame,acceleration)?;let img=image::open(png)?.to_rgba8();Ok(egui::ColorImage::from_rgba_unmultiplied([img.width() as usize,img.height() as usize],img.as_raw()))})().map_err(|e|format!("{e:#}")))}else{Job::Export(render::render_with(&p,&path,&output,acceleration).map_err(|e|format!("{e:#}")))};let _=tx.send(job);ctx.request_repaint();});
+        thread::spawn(move||{let job=if preview{Job::Preview(frame,(||->anyhow::Result<egui::ColorImage>{let tmp=tempfile::tempdir()?;let png=tmp.path().join("preview.png");render::preview_with(&p,&path,&png,frame,acceleration)?;let img=image::open(png)?.to_rgba8();Ok(egui::ColorImage::from_rgba_unmultiplied([img.width() as usize,img.height() as usize],img.as_raw()))})().map_err(|e|format!("{e:#}")))}else{Job::Export((if marked{render::render_marked(&p,&path,&output,acceleration)}else{render::render_with(&p,&path,&output,acceleration)}).map_err(|e|format!("{e:#}")))};let _=tx.send(job);ctx.request_repaint();});
     }
 }
 impl eframe::App for Editor {
@@ -114,7 +114,8 @@ impl eframe::App for Editor {
             ui.heading("Video Editor");ui.add_enabled_ui(idle,|ui|{egui::ComboBox::from_id_salt("acceleration").selected_text(format!("{:?}",self.acceleration)).show_ui(ui,|ui|{ui.selectable_value(&mut self.acceleration,Acceleration::Auto,"Auto");ui.selectable_value(&mut self.acceleration,Acceleration::Gpu,"GPU");ui.selectable_value(&mut self.acceleration,Acceleration::Cpu,"CPU");});});if ui.button("Save").clicked(){self.save()}
             if ui.add_enabled(idle&&!self.undo.is_empty(),egui::Button::new("Undo")).clicked(){if let Some(p)=self.undo.pop(){self.invalidate_audio();self.redo.push(std::mem::replace(&mut self.p,p));self.texture=None;self.requested=None;self.displayed=None;}}
             if ui.add_enabled(idle&&!self.redo.is_empty(),egui::Button::new("Redo")).clicked(){if let Some(p)=self.redo.pop(){self.invalidate_audio();self.undo.push(std::mem::replace(&mut self.p,p));self.texture=None;}}
-            ui.text_edit_singleline(&mut self.output);if ui.add_enabled(idle,egui::Button::new("Export MP4")).clicked(){self.stop_playback();self.launch(ctx,false)}
+            ui.text_edit_singleline(&mut self.output);if ui.add_enabled(idle,egui::Button::new("Export MP4")).clicked(){self.stop_playback();self.launch(ctx,false,false)}
+            if ui.add_enabled(idle&&self.p.timeline_range.is_some()&&cfg!(feature="native-media"),egui::Button::new("Export marked MP4")).clicked(){self.stop_playback();self.launch(ctx,false,true)}
         });});
         egui::TopBottomPanel::bottom("timeline").resizable(true).default_height(180.0).show(ctx,|ui|{
             ui.horizontal(|ui|{ui.heading("Timeline");ui.checkbox(&mut self.timeline_snap,"Snap");ui.label("Zoom");ui.add(egui::Slider::new(&mut self.timeline_zoom,1.0..=8.0).show_value(false));if ui.button("Fit").clicked(){self.timeline_zoom=1.0;}ui.label("Drag body or edges · Shift disables snap");if let Some(track)=self.selected.as_ref().and_then(|id|self.p.clips.iter().find(|c|&c.id==id)).map(|c|c.track){let mut s=self.p.track(track);let old=s.clone();ui.separator();ui.label(format!("Track {track}"));ui.checkbox(&mut s.visible,"V");ui.checkbox(&mut s.muted,"M");ui.checkbox(&mut s.solo,"S");ui.checkbox(&mut s.locked,"L");if s!=old&&idle{self.edit(&[Edit::SetTrack{track,settings:s}]);}}});let max=((i128::from(self.p.duration)*i128::from(self.p.fps.num)-1)/(i128::from(TICKS_PER_SECOND)*i128::from(self.p.fps.den))).min(i128::from(u64::MAX)) as u64;self.frame=self.frame.min(max);
@@ -180,7 +181,7 @@ impl eframe::App for Editor {
                         if ui.button("Clear").clicked(){self.edit(&[Edit::SetTimelineRange{range:None}]);}
                     });
                 });
-                ui.label("Saved project markers; desktop export currently renders the entire project.");
+                ui.label("Saved project markers; use Export marked MP4 to render only this range.");
             });
             ui.collapsing("Narration ducking",|ui|{
                 let mut rules=self.p.ducking.clone();let mut remove=None;
@@ -498,7 +499,7 @@ impl eframe::App for Editor {
         });
         egui::CentralPanel::default().show(ctx,|ui|{ui.horizontal(|ui|{ui.heading("Program");ui.label(format!("{} × {} · {:.3} fps",self.p.width,self.p.height,self.p.fps.num as f64/self.p.fps.den as f64));if ui.button(if self.is_playing(){"Pause / cancel"}else{"Play"}).clicked(){if self.is_playing(){self.stop_playback();}else{if self.frame>=max{self.frame=0;}self.start_playback();}}if ui.add_enabled(cfg!(feature="native-media"),egui::Checkbox::new(&mut self.audio_enabled,"Audio")).changed(){self.stop_playback();}if ui.add_enabled(idle,egui::Button::new("Refresh")).clicked(){self.requested=None;} });ui.horizontal(|ui|{ui.monospace(desktop_ui::timecode(self.frame,self.p.fps));if ui.button("|<").clicked(){self.stop_playback();self.frame=0;}if ui.button("<").clicked(){self.stop_playback();self.frame=self.frame.saturating_sub(1);}if ui.button(">").clicked(){self.stop_playback();self.frame=self.frame.saturating_add(1).min(max);}if ui.button(">|").clicked(){self.stop_playback();self.frame=max;}ui.monospace(desktop_ui::timecode(max,self.p.fps));});if let Some(t)=&self.texture{let avail=ui.available_size();let sz=t.size_vec2();let k=(avail.x/sz.x).min(avail.y/sz.y).max(0.01);ui.image((t.id(),sz*k));}else{ui.centered_and_justified(|ui|{ui.label("Loading preview…");});}});
         if previous_mode!=self.acceleration{self.stop_playback();self.requested=None;self.displayed=None;self.texture=None;}
-        if self.timeline_drag.is_none()&&self.pending.is_none()&&self.requested!=Some(self.frame){self.launch(ctx,true);}
+        if self.timeline_drag.is_none()&&self.pending.is_none()&&self.requested!=Some(self.frame){self.launch(ctx,true,false);}
     }
 }
 fn main()->eframe::Result<()> {
