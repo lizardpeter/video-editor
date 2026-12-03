@@ -224,6 +224,7 @@ impl DuckingRule{
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct Project {
     pub version:u32,pub width:u32,pub height:u32,pub fps:Rate,pub duration:i64,
+    #[serde(default,skip_serializing_if="is_false")]pub transparent:bool,
     #[serde(default)]pub motion_blur:crate::temporal::MotionBlur,
     #[serde(default)]pub assets:BTreeMap<String,Asset>,
     #[serde(default)]pub clips:Vec<Clip>,
@@ -262,6 +263,7 @@ pub enum Edit {
     SplitClip {id:String,new_id:String,tick:i64},
     DuplicateClip {id:String,new_id:String,start:i64,track:i32},
     SetDuration {duration:i64},
+    SetTransparent {transparent:bool},
     SetCanvas {width:u32,height:u32,fps:Rate},
     SetMotionBlur {settings:crate::temporal::MotionBlur},
     SetTrack {track:i32,settings:TrackSettings},
@@ -296,12 +298,13 @@ pub enum Edit {
     RemoveCaption {id:String},
 }
 impl Project {
-    pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,motion_blur:Default::default(),assets:BTreeMap::new(),clips:vec![],tracks:BTreeMap::new(),ducking:vec![],captions:vec![],caption_links:BTreeMap::new()}}
+    pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,transparent:false,motion_blur:Default::default(),assets:BTreeMap::new(),clips:vec![],tracks:BTreeMap::new(),ducking:vec![],captions:vec![],caption_links:BTreeMap::new()}}
     pub fn validate(&self)->Result<()> {
         if self.version!=1 {bail!("Unsupported project version {}",self.version)}
         if self.width==0 || self.height==0 || self.width%2!=0 || self.height%2!=0 || self.width>16384 || self.height>16384 {bail!("Canvas must have positive even dimensions at most 16384")}
         if self.fps.num==0 || self.fps.den==0 || self.fps.num as f64/self.fps.den as f64>240.0 || self.duration<=0 {bail!("Invalid frame rate or duration")}
         self.motion_blur.validate(self.width,self.height)?;
+        if self.transparent&&self.motion_blur.enabled(){bail!("Transparent canvas motion blur is not yet supported")}
         if self.ducking.len()>32||self.ducking.iter().any(|r|!r.valid()){bail!("Invalid audio ducking rules")}
         let targets:BTreeSet<_>=self.ducking.iter().map(|r|r.target_track).collect();
         if targets.len()!=self.ducking.len(){bail!("Only one ducking rule per target track")}
@@ -399,6 +402,7 @@ impl Project {
                 Edit::DuplicateClip{id,new_id,start,track}=>{p.require_unlocked(*track)?;let mut c=p.clip_mut(id)?.clone();c.id=new_id.clone();c.start=*start;c.track=*track;p.clips.push(c);p.copy_caption_links(id,new_id)?;},
                 Edit::RemoveClip{id}=>{p.require_clip_unlocked(id)?;let n=p.clips.len();p.clips.retain(|c|&c.id!=id);if n==p.clips.len(){bail!("Unknown clip {id}")};let removed:Vec<_>=p.caption_links.iter().filter(|(_,l)|&l.clip_id==id).map(|(k,_)|k.clone()).collect();for key in removed{p.caption_links.remove(&key);p.captions.retain(|c|c.id!=key);}},
                 Edit::SetDuration{duration}=>p.duration=*duration,
+                Edit::SetTransparent{transparent}=>p.transparent=*transparent,
                 Edit::SetCanvas{width,height,fps}=>{p.width=*width;p.height=*height;p.fps=*fps;},
                 Edit::SetMotionBlur{settings}=>p.motion_blur=*settings,
                 Edit::SetDucking{rules}=>p.ducking=rules.clone(),
@@ -540,3 +544,5 @@ pub fn probe(path:&Path,kind:Option<MediaKind>)->Result<Asset>{
     let duration=if kind==MediaKind::Image{TICKS_PER_SECOND*5}else{i64::try_from(i128::from(info.duration_us.context("Missing duration")?)*i128::from(TICKS_PER_SECOND)/1_000_000)?};
     Ok(Asset{path,kind,duration,has_audio:info.audio,generator:None})
 }
+
+fn is_false(v:&bool)->bool{!*v}
