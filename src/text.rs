@@ -35,7 +35,7 @@ pub(crate) fn dilate_disk(alpha:&[u8],w:usize,h:usize,r:usize)->Vec<u8>{
 }
 fn blur_sigma(px:f32,em:f64)->u32{(f64::from(px)*em).round().clamp(0.0,32.0) as u32}
 fn stroke_radius(px:f32,em:f64)->usize{if em==0.0{0}else{(f64::from(px)*em).round().clamp(1.0,96.0) as usize}}
-fn width_for_line(x:f32,px:f32)->f32{(x-px*0.3).max(0.0)}
+fn width_for_line(x:f32,word_spacing:f32)->f32{(x-word_spacing).max(0.0)}
 pub(crate) fn over(dst:&mut Rgba<u8>,rgb:[u8;3],a:u8){
     let a=a as f32/255.0;let b=dst[3] as f32/255.0;let out=a+b*(1.0-a);
     if out==0.0{return}
@@ -71,13 +71,18 @@ impl CaptionRaster {
         let scale=px/face.units_per_em() as f32;let radius=stroke_radius(px,cap.style.outline_em);
         let mut glyphs=vec![];let mut x=0.0_f32;let mut y=0.0_f32;let mut width=0.0_f32;let mut lines=vec![];let mut line_start=0usize;let mut glyph_bytes=0usize;
         let max_width=canvas_w as f32*0.86;
+        let tracking=px*cap.style.tracking_em as f32;let word_spacing=px*cap.style.word_spacing_em as f32;
         for (word,w) in cap.words.iter().enumerate(){
             let mut buf=rustybuzz::UnicodeBuffer::new();buf.push_str(&w.text);buf.guess_segment_properties();
             let shaped=rustybuzz::shape(&face,&[],buf);
-            let advance=shaped.glyph_positions().iter().map(|p|p.x_advance as f32*scale).sum::<f32>().abs();
+            let clusters=shaped.glyph_infos().windows(2).filter(|g|g[0].cluster!=g[1].cluster).count();
+            let advance=(shaped.glyph_positions().iter().map(|p|p.x_advance as f32*scale).sum::<f32>()+tracking*clusters as f32).abs();
             if advance>max_width{return Ok(None)}
-            if x>0.0&&x+advance>max_width{lines.push((line_start,glyphs.len(),width_for_line(x,px)));line_start=glyphs.len();x=0.0;y+=px*1.35;if cap.style.max_lines>0&&lines.len()>=cap.style.max_lines as usize{return Ok(None)}}
+            if x>0.0&&x+advance>max_width{lines.push((line_start,glyphs.len(),width_for_line(x,word_spacing)));line_start=glyphs.len();x=0.0;y+=px*1.35;if cap.style.max_lines>0&&lines.len()>=cap.style.max_lines as usize{return Ok(None)}}
+            let mut prev_cluster=None;
             for (g,p) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()){
+                if prev_cluster.is_some_and(|c|c!=g.cluster){x+=tracking;}
+                prev_cluster=Some(g.cluster);
                 if g.glyph_id==0{bail!("Missing glyph in caption word {}",w.text)}
                 let (m,alpha)=font.rasterize_indexed(u16::try_from(g.glyph_id)?,px);
                 let stroke_bytes=if radius>0&&m.width>0&&m.height>0{(m.width+2*radius)*(m.height+2*radius)}else{0};
@@ -86,9 +91,9 @@ impl CaptionRaster {
                 glyphs.push(Glyph{word,x:(px*0.4+x+p.x_offset as f32*scale).round() as i32+m.xmin,y:(px*1.1+y-p.y_offset as f32*scale).round() as i32-m.ymin-m.height as i32,w:m.width,h:m.height,alpha,stroke});
                 x+=p.x_advance as f32*scale;
             }
-            width=width.max(x);x+=px*0.3;
+            width=width.max(x);x+=word_spacing;
         }
-        lines.push((line_start,glyphs.len(),width_for_line(x,px)));
+        lines.push((line_start,glyphs.len(),width_for_line(x,word_spacing)));
         if cap.style.center_lines{for (start,end,line_width) in lines{let shift=((width-line_width)*0.5).round() as i32;for g in &mut glyphs[start..end]{g.x+=shift;}}}
         // Compute actual word bounds for a stable, centered pop transform.
         let mut bounds=vec![(i32::MAX,i32::MAX,i32::MIN,i32::MIN);cap.words.len()];
