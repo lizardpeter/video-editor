@@ -39,3 +39,6 @@ pub mod captions;
 pub mod silence;
 
 pub mod diagnostics;
+
+#[cfg(not(target_arch="wasm32"))]
+pub mod media_report;
