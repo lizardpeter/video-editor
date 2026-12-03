@@ -150,7 +150,7 @@ int ve_decoder_next(VEDecoder *d,VEFrame *out){
             int stride=w*4;
             uint8_t *data=av_malloc((size_t)stride*h+AV_INPUT_BUFFER_PADDING_SIZE);
             if(!data)return AVERROR(ENOMEM);
-            d->sws=sws_getCachedContext(d->sws,w,h,f->format,w,h,AV_PIX_FMT_RGBA,SWS_BILINEAR,NULL,NULL,NULL);
+            d->sws=sws_getCachedContext(d->sws,w,h,f->format,w,h,AV_PIX_FMT_RGBA,SWS_BILINEAR|SWS_ACCURATE_RND|SWS_FULL_CHR_H_INT,NULL,NULL,NULL);
             if(!d->sws){av_free(data);return AVERROR(ENOMEM);}
             /* RGBA is always full range. Apply decoded YUV matrix/range
              * on each frame, since metadata can change without a size change.
