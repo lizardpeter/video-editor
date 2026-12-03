@@ -202,3 +202,36 @@ pub fn audit_frames(p:&Project,path:&Path,start:u64,end:u64,step:u64,mode:Accele
     }
     Ok(serde_json::json!({"report_version":crate::diagnostics::REPORT_VERSION,"start_frame":start,"end_frame_exclusive":end,"step":step,"backend":session.backend(),"frames":reports}))
 }
+
+
+/// Compact visual review sheet. Cell order and exact timestamps are reported
+/// separately so a consumer can locate frames without guessing from an image.
+pub fn review_sheet(p:&Project,path:&Path,out:&Path,start:u64,end:u64,step:u64,columns:u32,tile_width:u32,mode:Acceleration)->Result<serde_json::Value>{
+    anyhow::ensure!(step>0&&start<end&&p.fps.frame_tick(end-1)?<p.duration,"Invalid review frame range");
+    let count=(end-start).div_ceil(step);
+    anyhow::ensure!(count<=100&&(1..=10).contains(&columns)&&(64..=1920).contains(&tile_width),"Review sheet exceeds tile limits");
+    anyhow::ensure!(!out.exists(),"Review sheet output already exists");
+    let columns=columns.min(count as u32);
+    let rows=(count as u32).div_ceil(columns);
+    let tile_height=((u64::from(tile_width)*u64::from(p.height)+u64::from(p.width)/2)/u64::from(p.width)).max(1);
+    anyhow::ensure!(tile_height<=1920,"Review tile too tall; select a smaller width");
+    let tile_height=tile_height as u32;
+    let width=columns*tile_width;let height=rows*tile_height;
+    anyhow::ensure!(width<=16384&&height<=16384&&u64::from(width)*u64::from(height)<=16*1024*1024,"Review sheet exceeds pixel limit");
+    let mut sheet=RgbaImage::from_pixel(width,height,image::Rgba([16,16,16,255]));
+    let mut session=Session::new(p,path,mode)?;
+    let mut cells=vec![];
+    for i in 0..count{
+        let frame=start+i*step;let tick=p.fps.frame_tick(frame)?;
+        let full=session.frame(frame)?;
+        let thumb=image::imageops::resize(&full,tile_width,tile_height,image::imageops::FilterType::Triangle);
+        let col=i as u32%columns;let row=i as u32/columns;
+        let x=col*tile_width;let y=row*tile_height;
+        image::imageops::replace(&mut sheet,&thumb,i64::from(x),i64::from(y));
+        cells.push(serde_json::json!({"frame":frame,"tick":tick,"row":row,"column":col,"x":x,"y":y,"width":tile_width,"height":tile_height,"full_resolution_rgba_sha256":crate::diagnostics::fingerprint(full.as_raw())}));
+    }
+    let mut file=tempfile::NamedTempFile::new_in(project_root(out))?;
+    sheet.write_to(&mut file,image::ImageFormat::Png)?;
+    file.persist_noclobber(out).map_err(|e|e.error)?;
+    Ok(serde_json::json!({"report_version":crate::diagnostics::REPORT_VERSION,"width":width,"height":height,"columns":columns,"rows":rows,"backend":session.backend(),"cells":cells}))
+}
