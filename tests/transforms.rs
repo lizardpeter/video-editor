@@ -3,7 +3,7 @@ use image::{Rgba,RgbaImage};
 #[test]fn transform_and_opacity(){
     let mut p=Project::new(160,90,Rate{num:30,den:1},240000);
     p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"image.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false,generator:None}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)}]).unwrap();
-    let opacity=Curve{default:1.0,keys:vec![Keyframe{tick:0,value:0.0,easing:Easing::Linear},Keyframe{tick:240000,value:1.0,easing:Easing::Linear}]};
+    let opacity=Curve{layers:vec![],default:1.0,keys:vec![Keyframe{tick:0,value:0.0,easing:Easing::Linear},Keyframe{tick:240000,value:1.0,easing:Easing::Linear}]};
     p.apply(&[Edit::SetTransform{id:"c".into(),scale_x:Curve::constant(2.0),scale_y:Curve::constant(0.5),opacity}]).unwrap();
     assert_eq!(p.clips[0].opacity.sample(120000),0.5);
     let img=RgbaImage::from_pixel(1,1,Rgba([200,0,0,128]));
@@ -20,7 +20,7 @@ use image::{Rgba,RgbaImage};
     let result=cpu(2,2,&[Layer{image:&img,x:0,y:0,width:2,height:2,opacity:255,cos_q,sin_q,color:Default::default(),blend:Default::default(),raster:Default::default()}]).unwrap();
     assert_eq!(result.pixels().map(|p|p[0]).collect::<Vec<_>>(),vec![3,1,4,2]);
     let mut p=Project::new(2,2,Rate{num:30,den:1},240000);
-    p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"image.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false,generator:None}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)},Edit::SetRotation{id:"c".into(),rotation:Curve{default:0.0,keys:vec![Keyframe{tick:0,value:0.0,easing:Easing::Linear},Keyframe{tick:240000,value:180.0,easing:Easing::Linear}]}}]).unwrap();
+    p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"image.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false,generator:None}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)},Edit::SetRotation{id:"c".into(),rotation:Curve{layers:vec![],default:0.0,keys:vec![Keyframe{tick:0,value:0.0,easing:Easing::Linear},Keyframe{tick:240000,value:180.0,easing:Easing::Linear}]}}]).unwrap();
     let g=video_editor::frame_plan::samples(&p,15).unwrap()[0].geometry(2,2,2,2).unwrap().unwrap();
     assert_eq!((g.cos_q,g.sin_q),(0,16384));
 }
@@ -41,7 +41,7 @@ use image::{Rgba,RgbaImage};
 #[test]fn animated_grade_uses_shared_frame_clock(){
     use video_editor::{Property,color::Matrix};
     let mut p=Project::new(160,90,Rate{num:30,den:1},240000);
-    p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"a.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false,generator:None}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)},Edit::SetCurve{id:"c".into(),property:Property::Saturation,curve:Curve{default:1.0,keys:vec![Keyframe{tick:0,value:1.0,easing:Easing::Linear},Keyframe{tick:120000,value:0.0,easing:Easing::Linear}]}}]).unwrap();
+    p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"a.png".into(),kind:MediaKind::Image,duration:240000,has_audio:false,generator:None}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)},Edit::SetCurve{id:"c".into(),property:Property::Saturation,curve:Curve{layers:vec![],default:1.0,keys:vec![Keyframe{tick:0,value:1.0,easing:Easing::Linear},Keyframe{tick:120000,value:0.0,easing:Easing::Linear}]}}]).unwrap();
     assert_eq!(video_editor::frame_plan::samples(&p,0).unwrap()[0].color,Matrix::default());
     let color=video_editor::frame_plan::samples(&p,15).unwrap()[0].color;
     let img=RgbaImage::from_pixel(1,1,Rgba([255,0,0,128]));

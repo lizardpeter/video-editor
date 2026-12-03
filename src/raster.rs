@@ -31,7 +31,7 @@ pub struct Mask{
 impl Default for Mask{fn default()->Self{Self{kind:MaskKind::Rectangle,invert:false,left:zero(),top:zero(),right:one(),bottom:one(),feather:zero()}}}
 impl Mask{
     pub fn valid(&self)->bool{[&self.left,&self.top,&self.right,&self.bottom,&self.feather].iter().all(|c|c.valid())}
-    pub fn neutral(&self)->bool{self.kind==MaskKind::Rectangle&&!self.invert&&[(&self.left,0.0),(&self.top,0.0),(&self.right,1.0),(&self.bottom,1.0),(&self.feather,0.0)].iter().all(|(c,v)|c.default==*v&&c.keys.is_empty())}
+    pub fn neutral(&self)->bool{self.kind==MaskKind::Rectangle&&!self.invert&&[(&self.left,0.0),(&self.top,0.0),(&self.right,1.0),(&self.bottom,1.0),(&self.feather,0.0)].iter().all(|(c,v)|c.default==*v&&!c.animated())}
     pub fn sample(&self,tick:i64)->[u32;8]{
         let q=|c:&Curve,default:f64|{let v=c.sample(tick);((if v.is_finite(){v}else{default}).clamp(0.0,1.0)*32768.0).round() as u32};
         [self.kind as u32,u32::from(self.invert),q(&self.left,0.0),q(&self.top,0.0),q(&self.right,1.0),q(&self.bottom,1.0),q(&self.feather,0.0),0]

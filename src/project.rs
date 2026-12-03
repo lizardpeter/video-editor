@@ -1,7 +1,7 @@
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap,BTreeSet}, fs, io::Write, path::{Path,PathBuf}};
-use crate::animation::{Curve,Keyframe};
+use crate::animation::{Curve,Keyframe,CurveLayer,LayerSettings,LayerMode};
 
 /// Exact timeline clock: supports 48 kHz audio and common integer/NTSC frame rates.
 pub const TICKS_PER_SECOND:i64=240_000;
@@ -55,6 +55,24 @@ impl Clip {
     pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,volume:unit_curve(),pan:zero(),fade_in:0,fade_out:0,fade_window:None,anchor_x:0.5,anchor_y:0.5,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero(),grade:Default::default(),blend:Default::default(),sampling:Default::default(),mask:Default::default()}}
     pub fn envelope(&self)->FadeWindow{self.fade_window.unwrap_or(FadeWindow{offset:0,duration:self.duration})}
     pub fn end(&self)->Option<i64>{self.start.checked_add(self.duration)}
+    /// Stable group order (first occurrence by property, then layer stack).
+    pub fn motion_layers(&self)->Vec<MotionLayerSummary>{
+        let mut groups:Vec<MotionLayerSummary>=vec![];
+        for property in Property::ALL{for l in &property.get(self).layers{
+            if let Some(g)=groups.iter_mut().find(|g|g.id==l.id){g.properties.push(property);}
+            else if !l.keys.is_empty(){let (start,end)=l.bounds();groups.push(MotionLayerSummary{id:l.id.clone(),settings:l.settings.clone(),start,end,properties:vec![property]});}
+        }}groups
+    }
+    fn validate_motion_layers(&self)->Result<()>{
+        let mut seen:BTreeMap<&str,(&LayerSettings,(i64,i64))>=BTreeMap::new();
+        for property in Property::ALL{for l in &property.get(self).layers{
+            if !l.valid(){bail!("Invalid motion layer {}",l.id)}
+            let entry=(&l.settings,l.bounds());
+            if let Some(prior)=seen.insert(&l.id,entry){if prior!=entry{bail!("Inconsistent motion layer group {}",l.id)}}
+        }}
+        if seen.len()>64{bail!("Too many animation layers")}
+        Ok(())
+    }
 }
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct Word {pub text:String,pub start:i64,pub end:i64}
@@ -109,6 +127,10 @@ impl Property{
     pub fn curve(self,clip:&mut Clip)->&mut Curve{match self{Self::X=>&mut clip.x,Self::Y=>&mut clip.y,Self::ScaleX=>&mut clip.scale_x,Self::ScaleY=>&mut clip.scale_y,Self::Opacity=>&mut clip.opacity,Self::Rotation=>&mut clip.rotation,Self::Exposure=>&mut clip.grade.exposure,Self::Brightness=>&mut clip.grade.brightness,Self::Contrast=>&mut clip.grade.contrast,Self::Saturation=>&mut clip.grade.saturation,Self::Warmth=>&mut clip.grade.warmth,Self::Tint=>&mut clip.grade.tint,Self::MaskLeft=>&mut clip.mask.left,Self::MaskTop=>&mut clip.mask.top,Self::MaskRight=>&mut clip.mask.right,Self::MaskBottom=>&mut clip.mask.bottom,Self::MaskFeather=>&mut clip.mask.feather,Self::Volume=>&mut clip.volume,Self::Pan=>&mut clip.pan}}
 }
 #[derive(Debug,Clone,Serialize,Deserialize)]
+pub struct MotionLayerTrack{pub property:Property,pub mode:LayerMode,pub keys:Vec<Keyframe>}
+#[derive(Debug,Clone,Serialize,Deserialize)]
+pub struct MotionLayerSummary{pub id:String,pub settings:LayerSettings,pub start:i64,pub end:i64,pub properties:Vec<Property>}
+#[derive(Debug,Clone,Serialize,Deserialize)]
 #[serde(tag="op",rename_all="snake_case")]
 pub enum Edit {
     AddAsset {id:String,asset:Asset},
@@ -135,6 +157,10 @@ pub enum Edit {
     SetRotation {id:String,rotation:Curve},
     SetTransform {id:String,scale_x:Curve,scale_y:Curve,opacity:Curve},
     SetCurve {id:String,property:Property,curve:Curve},
+    AddMotionLayer{id:String,layer_id:String,settings:LayerSettings,tracks:Vec<MotionLayerTrack>},
+    SetMotionLayer{id:String,layer_id:String,settings:LayerSettings},
+    RetimeMotionLayer{id:String,layer_id:String,start:i64,end:i64},
+    RemoveMotionLayer{id:String,layer_id:String},
     SetKeyframe {id:String,property:Property,key:Keyframe},
     RemoveKeyframe {id:String,property:Property,tick:i64},
     MoveKeyframe {id:String,property:Property,from:i64,to:i64,value:f64},
@@ -157,6 +183,7 @@ impl Project {
             let env=c.envelope();
             if env.offset<0||env.duration<=0||env.offset.checked_add(c.duration).is_none_or(|t|t>env.duration){bail!("Invalid audio envelope {}",c.id)}
             if c.id.is_empty()||!ids.insert(&c.id)||c.start<0||c.source_in<0||c.duration<=0||c.end().filter(|e|*e<=self.duration).is_none()||c.source_in.checked_add(c.duration).filter(|e|a.kind==MediaKind::Image||*e<=a.duration).is_none()||!c.gain.is_finite()||c.gain<0.0||c.gain>64.0||c.fade_in<0||c.fade_out<0||c.fade_in>env.duration||c.fade_out>env.duration||!(0.0..=1.0).contains(&c.anchor_x)||!(0.0..=1.0).contains(&c.anchor_y)||!c.x.valid()||!c.y.valid()||!c.scale_x.valid()||!c.scale_y.valid()||!c.opacity.valid()||!c.rotation.valid()||!c.grade.valid()||!c.mask.valid()||!c.volume.valid()||!c.pan.valid(){bail!("Invalid clip {}",c.id)}
+            c.validate_motion_layers()?;
         }
         for c in &self.captions {
             if c.font_id.as_ref().is_some_and(|id|id.len()!=64||!id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))) {bail!("Invalid caption font ID")}
@@ -208,6 +235,33 @@ impl Project {
                 Edit::SetRotation{id,rotation}=>p.clip_mut(id)?.rotation=rotation.clone(),
                 Edit::SetTransform{id,scale_x,scale_y,opacity}=>{let c=p.clip_mut(id)?;c.scale_x=scale_x.clone();c.scale_y=scale_y.clone();c.opacity=opacity.clone();},
                 Edit::SetCurve{id,property,curve}=>*property.curve(p.clip_mut(id)?)=curve.clone(),
+                Edit::AddMotionLayer{id,layer_id,settings,tracks}=>{
+                    let c=p.clip_mut(id)?;
+                    if !CurveLayer::valid_id(layer_id)||!settings.valid()||tracks.is_empty()||tracks.len()>Property::ALL.len()||c.motion_layers().iter().any(|g|&g.id==layer_id){bail!("Invalid or duplicate motion layer {layer_id}")}
+                    let duration=c.duration;let mut properties=vec![];
+                    for track in tracks{
+                        if properties.contains(&track.property){bail!("Duplicate motion layer property")}
+                        properties.push(track.property);
+                        let layer=CurveLayer{id:layer_id.clone(),settings:settings.clone(),mode:track.mode,keys:track.keys.clone()};
+                        if !layer.valid(){bail!("Invalid motion layer keys")}
+                        let (start,end)=layer.bounds();if start<0||end>duration{bail!("Motion layer outside clip")}
+                        track.property.curve(c).layers.push(layer);
+                    }
+                },
+                Edit::SetMotionLayer{id,layer_id,settings}=>{
+                    let c=p.clip_mut(id)?;if !settings.valid(){bail!("Invalid motion layer settings")}
+                    let mut found=false;for property in Property::ALL{for l in &mut property.curve(c).layers{if &l.id==layer_id{l.settings=settings.clone();found=true;}}}
+                    if !found{bail!("Unknown motion layer {layer_id}")}
+                },
+                Edit::RetimeMotionLayer{id,layer_id,start,end}=>{
+                    let c=p.clip_mut(id)?;if *start<0||*end<=*start||*end>c.duration{bail!("Invalid motion layer window")}
+                    let mut found=false;for property in Property::ALL{for l in &mut property.curve(c).layers{if &l.id==layer_id{l.retime(*start,*end)?;found=true;}}}
+                    if !found{bail!("Unknown motion layer {layer_id}")}
+                },
+                Edit::RemoveMotionLayer{id,layer_id}=>{
+                    let c=p.clip_mut(id)?;let mut found=false;for property in Property::ALL{let layers=&mut property.curve(c).layers;let n=layers.len();layers.retain(|l|&l.id!=layer_id);found|=n!=layers.len();}
+                    if !found{bail!("Unknown motion layer {layer_id}")}
+                },
                 Edit::SetKeyframe{id,property,key}=>{if key.tick<0{bail!("New keyframes require nonnegative clip-local time")};property.curve(p.clip_mut(id)?).set_key(key.clone())},
                 Edit::MoveKeyframe{id,property,from,to,value}=>{
                     let c=p.clip_mut(id)?;if *to<0||*to>c.duration||!value.is_finite(){bail!("Invalid keyframe destination")}

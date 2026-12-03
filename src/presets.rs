@@ -2,7 +2,7 @@
 use anyhow::{bail,ensure,Context,Result};
 use serde::{Serialize,Deserialize};
 use std::collections::BTreeMap;
-use crate::{Project,Edit,Property,animation::{Easing,Curve,Keyframe}};
+use crate::{Project,Edit,Property,project::MotionLayerTrack,animation::{Easing,Curve,Keyframe,LayerMode,LayerSettings}};
 include!(concat!(env!("OUT_DIR"),"/bundled_presets.rs"));
 #[derive(Debug,Clone,Serialize,Deserialize)]
 #[serde(untagged)]
@@ -93,6 +93,7 @@ impl Catalog{
         let mut tracks=vec![];
         for property in Property::ALL{
             let curve=property.get(c);
+            ensure!(curve.layers.is_empty(),"Exact keyframe preset capture does not flatten motion layers; capture the base before layering or reuse the layer recipe");
             if curve.keys.is_empty(){continue}
             ensure!(curve.keys[0].tick>=0&&curve.keys.last().unwrap().tick<=c.duration,"Clip has inherited keys outside its bounds; move or replace them before exact preset capture");
             let (mode,divisor)=match property{Property::X=>(ValueMode::CanvasAbsolute,p.width as f64),Property::Y=>(ValueMode::CanvasAbsolute,p.height as f64),_=>(ValueMode::Absolute,1.0)};
@@ -117,7 +118,7 @@ impl Catalog{
         for t in &preset.tracks{
             let original=t.property.get(c);
             ensure!(replace||original.keys.is_empty(),"Existing keyframes on {:?}; explicit replacement required",t.property);
-            let baseline=original.sample(offset);
+            let baseline=original.base_sample(offset);
             let mut keys=Vec::new();
             for k in &t.keys{
                 let tick=offset+(k.at*length as f64).round() as i64;
@@ -132,8 +133,35 @@ impl Catalog{
                 ensure!(value.is_finite(),"Preset value overflow");
                 keys.push(Keyframe{tick,value,easing:self.resolve(&k.easing)?});
             }
-            edits.push(Edit::SetCurve{id:clip_id.into(),property:t.property,curve:Curve{default:baseline,keys}});
+            edits.push(Edit::SetCurve{id:clip_id.into(),property:t.property,curve:Curve{default:baseline,keys,layers:original.layers.clone()}});
         }
         Ok(edits)
     }
+    /// Compile a normalized preset to an independent non-destructive layer group.
+    pub fn layer_edits(&self,p:&Project,clip_id:&str,id:&str,layer_id:&str,offset:i64,length:i64,settings:LayerSettings)->Result<Vec<Edit>>{
+        self.validate()?;
+        let c=p.clips.iter().find(|c|c.id==clip_id).context("Unknown clip")?;
+        let preset=self.animations.get(id).context("Unknown animation preset")?;
+        ensure!(offset>=0&&length>0&&offset.checked_add(length).is_some_and(|e|e<=c.duration),"Preset window outside clip");
+        ensure!(settings.valid(),"Invalid layer settings");
+        let mut tracks=vec![];
+        for t in &preset.tracks{
+            let (mode,scale)=match t.mode{
+                ValueMode::Absolute=>(LayerMode::Override,1.0),ValueMode::Add=>(LayerMode::Add,1.0),ValueMode::Multiply=>(LayerMode::Multiply,1.0),
+                ValueMode::CanvasFraction=>(LayerMode::Add,if t.property==Property::X{p.width as f64}else{p.height as f64}),
+                ValueMode::CanvasAbsolute=>(LayerMode::Override,if t.property==Property::X{p.width as f64}else{p.height as f64}),
+            };
+            let mut keys=vec![];
+            for k in &t.keys{
+                let tick=offset+(k.at*length as f64).round() as i64;
+                if keys.last().is_some_and(|prev:&Keyframe|prev.tick>=tick){bail!("Preset window too short for its keys")}
+                keys.push(Keyframe{tick,value:k.value*scale,easing:self.resolve(&k.easing)?});
+            }
+            tracks.push(MotionLayerTrack{property:t.property,mode,keys});
+        }
+        let edit=Edit::AddMotionLayer{id:clip_id.into(),layer_id:layer_id.into(),settings,tracks};
+        let mut trial=p.clone();trial.apply(std::slice::from_ref(&edit))?;
+        Ok(vec![edit])
+    }
+
 }

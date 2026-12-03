@@ -26,7 +26,7 @@ impl Generator{
   ensure!((1..=4096).contains(&self.checker_size),"Invalid checker size");
   ensure!([&self.angle,&self.radius,&self.ring_width,&self.gradient_shift].iter().all(|c|c.valid()),"Invalid generator curves");Ok(())
  }
- pub fn animated(&self)->bool{[&self.angle,&self.radius,&self.ring_width,&self.gradient_shift].iter().any(|c|!c.keys.is_empty())}
+ pub fn animated(&self)->bool{[&self.angle,&self.radius,&self.ring_width,&self.gradient_shift].iter().any(|c|c.animated())}
  pub fn render(&self,tick:i64)->Result<RgbaImage>{
   self.validate()?;ensure!(tick>=0,"Invalid generator time");
   let w=f64::from(self.width);let h=f64::from(self.height);let half=w.min(h)*0.5;
@@ -70,7 +70,7 @@ impl Generator{
   let mut g=Generator{width:32,height:32,shape:Shape::Ellipse,color_a:[255,0,0,255],..Default::default()};let img=g.render(0).unwrap();assert_eq!(img.get_pixel(0,0).0,[0;4]);assert_eq!(img.get_pixel(16,16).0,[255,0,0,255]);
   g.shape=Shape::Ring;assert_eq!(g.render(0).unwrap().get_pixel(16,16)[3],0);
   g.shape=Shape::Rectangle;g.fill=FillKind::LinearGradient;g.color_b=[0,0,255,0];let img=g.render(0).unwrap();assert_eq!(img.get_pixel(16,16)[0],255);assert_eq!(img.get_pixel(16,16)[2],0);assert!(img.get_pixel(0,16)[3]>img.get_pixel(31,16)[3]);
-  g.color_b=[0,0,255,255];g.angle=Curve{default:0.0,keys:vec![Keyframe{tick:0,value:0.0,easing:Easing::Linear},Keyframe{tick:240000,value:180.0,easing:Easing::Linear}]};
+  g.color_b=[0,0,255,255];g.angle=Curve{layers:vec![],default:0.0,keys:vec![Keyframe{tick:0,value:0.0,easing:Easing::Linear},Keyframe{tick:240000,value:180.0,easing:Easing::Linear}]};
   assert!(g.animated());let first=g.render(0).unwrap();let last=g.render(240000).unwrap();assert!(first.get_pixel(0,16)[0]>last.get_pixel(0,16)[0]);assert_eq!(first,g.render(0).unwrap());
  }
 }

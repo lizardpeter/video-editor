@@ -17,7 +17,7 @@ pub struct Grade{
 impl Default for Grade{fn default()->Self{Self{exposure:zero(),brightness:zero(),contrast:one(),saturation:one(),warmth:zero(),tint:zero()}}}
 impl Grade{
     pub fn valid(&self)->bool{[&self.exposure,&self.brightness,&self.contrast,&self.saturation,&self.warmth,&self.tint].iter().all(|c|c.valid())}
-    pub fn neutral(&self)->bool{self.exposure.default==0.0&&self.exposure.keys.is_empty()&&self.brightness.default==0.0&&self.brightness.keys.is_empty()&&self.contrast.default==1.0&&self.contrast.keys.is_empty()&&self.saturation.default==1.0&&self.saturation.keys.is_empty()&&self.warmth.default==0.0&&self.warmth.keys.is_empty()&&self.tint.default==0.0&&self.tint.keys.is_empty()}
+    pub fn neutral(&self)->bool{self.exposure.default==0.0&&!self.exposure.animated()&&self.brightness.default==0.0&&!self.brightness.animated()&&self.contrast.default==1.0&&!self.contrast.animated()&&self.saturation.default==1.0&&!self.saturation.animated()&&self.warmth.default==0.0&&!self.warmth.animated()&&self.tint.default==0.0&&!self.tint.animated()}
     pub fn matrix(&self,tick:i64)->Matrix{
         let finite=|v:f64,default:f64,min:f64,max:f64|if v.is_finite(){v.clamp(min,max)}else{default};
         let exposure=finite(self.exposure.sample(tick),0.0,-4.0,4.0).exp2();

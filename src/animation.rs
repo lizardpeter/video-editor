@@ -116,34 +116,79 @@ impl Easing {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Keyframe { pub tick: i64, pub value: f64, #[serde(default)] pub easing: Easing }
+#[derive(Debug,Clone,Copy,Serialize,Deserialize,PartialEq,Eq)]
+#[serde(rename_all="snake_case")]
+pub enum LayerMode{Add,Multiply,Override}
+#[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
+#[serde(default)]
+pub struct LayerSettings{
+    pub name:String,pub enabled:bool,pub weight:f64,pub hold_before:bool,pub hold_after:bool,
+}
+impl Default for LayerSettings{fn default()->Self{Self{name:"Animation".into(),enabled:true,weight:1.0,hold_before:false,hold_after:false}}}
+impl LayerSettings{pub fn valid(&self)->bool{!self.name.is_empty()&&self.name.len()<=160&&!self.name.chars().any(char::is_control)&&(0.0..=1.0).contains(&self.weight)}}
+#[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
+pub struct CurveLayer{pub id:String,pub settings:LayerSettings,pub mode:LayerMode,pub keys:Vec<Keyframe>}
+impl CurveLayer{
+    pub fn valid_id(id:&str)->bool{!id.is_empty()&&id.len()<=128&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"-_.".contains(&b))}
+    pub fn valid(&self)->bool{Self::valid_id(&self.id)&&self.settings.valid()&&(2..=1024).contains(&self.keys.len())&&self.keys.windows(2).all(|w|w[0].tick<w[1].tick)&&self.keys.iter().all(|k|k.value.is_finite()&&k.value.abs()<=1_000_000.0&&k.easing.valid())}
+    pub fn bounds(&self)->(i64,i64){(self.keys[0].tick,self.keys[self.keys.len()-1].tick)}
+    pub fn sample(&self,tick:i64)->Option<f64>{
+        if !self.settings.enabled||self.settings.weight==0.0||self.keys.is_empty(){return None}
+        let (start,end)=self.bounds();
+        if (tick<start&&!self.settings.hold_before)||(tick>end&&!self.settings.hold_after){return None}
+        Some(sample_keys(&self.keys,0.0,tick))
+    }
+    pub fn retime(&mut self,start:i64,end:i64)->anyhow::Result<()>{
+        let (a,b)=self.bounds();let old_len=i128::from(b)-i128::from(a);let len=i128::from(end)-i128::from(start);
+        anyhow::ensure!(old_len>0&&len>0,"Invalid animation layer duration");
+        let mut next=self.keys.clone();
+        for k in &mut next{
+            let n=(i128::from(k.tick)-i128::from(a)).checked_mul(len).ok_or_else(||anyhow::anyhow!("Animation layer time overflow"))?;
+            k.tick=i64::try_from(i128::from(start)+(n+old_len/2)/old_len)?;
+        }
+        anyhow::ensure!(next.windows(2).all(|w|w[0].tick<w[1].tick),"Animation layer is too short for its keys");
+        self.keys=next;Ok(())
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct Curve { pub default: f64, #[serde(default)] pub keys: Vec<Keyframe> }
+pub struct Curve { pub default: f64, #[serde(default)] pub keys: Vec<Keyframe>, #[serde(default,skip_serializing_if="Vec::is_empty")]pub layers:Vec<CurveLayer> }
+fn sample_keys(keys:&[Keyframe],default:f64,tick:i64)->f64{
+    let i=keys.partition_point(|k|k.tick<=tick);
+    match (i,keys.len()){
+        (_,0)=>default,(0,_)=>keys[0].value,(i,n) if i==n=>keys[n-1].value,
+        (i,_)=>{let (a,b)=(&keys[i-1],&keys[i]);let t=(i128::from(tick)-i128::from(a.tick)) as f64/(i128::from(b.tick)-i128::from(a.tick)) as f64;a.value+(b.value-a.value)*a.easing.sample(t)}
+    }
+}
 impl Curve {
-    pub fn constant(value:f64)->Self {Self{default:value,keys:vec![]}}
-    pub fn valid(&self)->bool { self.default.is_finite() && self.keys.iter().all(|k| k.value.is_finite() && k.easing.valid()) && self.keys.windows(2).all(|w|w[0].tick<w[1].tick) }
+    pub fn constant(value:f64)->Self {Self{default:value,keys:vec![],layers:vec![]}}
+    pub fn valid(&self)->bool { self.default.is_finite() && self.keys.iter().all(|k| k.value.is_finite() && k.easing.valid()) && self.keys.windows(2).all(|w|w[0].tick<w[1].tick) && self.layers.len()<=32 && {let mut ids=std::collections::BTreeSet::new();self.layers.iter().all(|l|l.valid()&&ids.insert(&l.id))} }
+    pub fn animated(&self)->bool{!self.keys.is_empty()||!self.layers.is_empty()}
+    pub fn base_sample(&self,tick:i64)->f64{sample_keys(&self.keys,self.default,tick)}
     pub fn set_key(&mut self,key:Keyframe){match self.keys.binary_search_by_key(&key.tick,|k|k.tick){Ok(i)=>self.keys[i]=key,Err(i)=>self.keys.insert(i,key)}}
     /// Move the time origin without resampling a curve or changing its interpolation.
     pub fn shifted(&self,delta:i64)->anyhow::Result<Self>{
         let mut c=self.clone();
-        for k in &mut c.keys{k.tick=k.tick.checked_add(delta).ok_or_else(||anyhow::anyhow!("Keyframe time overflow"))?;}
+        for k in c.keys.iter_mut().chain(c.layers.iter_mut().flat_map(|layer|layer.keys.iter_mut())){k.tick=k.tick.checked_add(delta).ok_or_else(||anyhow::anyhow!("Keyframe time overflow"))?;}
         Ok(c)
     }
     pub fn remove_key(&mut self,tick:i64)->bool{if let Ok(i)=self.keys.binary_search_by_key(&tick,|k|k.tick){self.keys.remove(i);true}else{false}}
-    pub fn sample(&self, tick:i64)->f64 {
-        let i=self.keys.partition_point(|k| k.tick<=tick);
-        match (i,self.keys.len()) {
-            (_,0)=>self.default,
-            (0,_)=>self.keys[0].value,
-            (i,n) if i==n=>self.keys[n-1].value,
-            (i,_)=>{let (a,b)=(&self.keys[i-1],&self.keys[i]); let t=(i128::from(tick)-i128::from(a.tick)) as f64/(i128::from(b.tick)-i128::from(a.tick)) as f64; a.value+(b.value-a.value)*a.easing.sample(t)}
+    pub fn sample(&self,tick:i64)->f64{
+        let mut value=self.base_sample(tick);
+        for l in &self.layers{
+            let Some(v)=l.sample(tick) else{continue};
+            let w=l.settings.weight;
+            let next=match l.mode{LayerMode::Add=>value+v*w,LayerMode::Multiply=>value*(1.0+(v-1.0)*w),LayerMode::Override=>value*(1.0-w)+v*w};
+            // A malformed/extreme composition must not introduce NaN into rendering.
+            if next.is_finite(){value=next;}
         }
+        value
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test] fn keyframe_boundaries_and_seek() {
-        let c=Curve{default:0.0,keys:vec![Keyframe{tick:0,value:2.0,easing:Easing::Linear},Keyframe{tick:100,value:4.0,easing:Easing::Hold}]};
+        let c=Curve{layers:vec![],default:0.0,keys:vec![Keyframe{tick:0,value:2.0,easing:Easing::Linear},Keyframe{tick:100,value:4.0,easing:Easing::Hold}]};
         assert!(c.valid()); assert_eq!(c.sample(50),3.0); assert_eq!(c.sample(100),4.0); assert_eq!(c.sample(-1),2.0); assert_eq!(c.sample(50),3.0);
     }
     #[test] fn css_steps(){assert_eq!(Easing::Steps{count:4,jump_start:false}.sample(0.4),0.25);assert_eq!(Easing::Steps{count:4,jump_start:true}.sample(0.0),0.25);assert_eq!(Easing::Steps{count:4,jump_start:true}.sample(1.0),1.0);assert!((Easing::EaseInOut.sample(0.5)-0.5).abs()<0.00001);}

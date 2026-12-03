@@ -1,0 +1,41 @@
+use video_editor::{Project,Rate,Clip,Asset,MediaKind,Edit,Property,animation::{Curve,Keyframe,Easing,LayerSettings},presets::Catalog};
+fn project(kind:MediaKind)->Project{
+ let mut p=Project::new(1920,1080,Rate{num:30,den:1},480000);
+ p.apply(&[Edit::AddAsset{id:"a".into(),asset:Asset{path:"a".into(),kind,duration:480000,has_audio:kind==MediaKind::Audio,generator:None}},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,480000,0)}]).unwrap();p
+}
+fn settings(name:&str)->LayerSettings{LayerSettings{name:name.into(),..Default::default()}}
+#[test]fn layers_compose_without_destroying_keys_and_survive_split(){
+ let mut p=project(MediaKind::Image);let catalog=Catalog::bundled().unwrap();
+ let base=Curve{default:0.0,keys:vec![Keyframe{tick:0,value:10.0,easing:Easing::Linear},Keyframe{tick:480000,value:40.0,easing:Easing::Linear}],layers:vec![]};
+ p.apply(&[Edit::SetCurve{id:"c".into(),property:Property::X,curve:base.clone()}]).unwrap();
+ for (id,layer,at,len) in [("studio.title-sweep","entrance",0,120000),("motion.cinematic-drift","camera",0,480000),("studio.graphic-out","exit",360000,120000)]{
+  let ops=catalog.layer_edits(&p,"c",id,layer,at,len,settings(layer)).unwrap();p.apply(&ops).unwrap();
+ }
+ assert_eq!(p.clips[0].x.keys,base.keys);assert_eq!(p.clips[0].motion_layers().len(),3);
+ let old=p.clips[0].clone();let text=serde_json::to_string(&p).unwrap();let loaded:Project=serde_json::from_str(&text).unwrap();loaded.validate().unwrap();
+ for t in (0..480000).step_by(977){assert!((loaded.clips[0].x.sample(t)-old.x.sample(t)).abs()<1e-9);}
+ p.apply(&[Edit::SplitClip{id:"c".into(),new_id:"right".into(),tick:145231}]).unwrap();
+ for prop in Property::ALL{for t in (0..480000).step_by(719){let (c,local)=if t<145231{(&p.clips[0],t)}else{(&p.clips[1],t-145231)};assert!((prop.get(c).sample(local)-prop.get(&old).sample(t)).abs()<1e-8,"{prop:?} {t}");}}
+}
+#[test]fn layer_controls_are_atomic_and_weighted(){
+ let mut p=project(MediaKind::Image);let c=Catalog::bundled().unwrap();
+ let ops=c.layer_edits(&p,"c","studio.title-sweep","entrance",0,120000,settings("Entrance")).unwrap();p.apply(&ops).unwrap();
+ let full=p.clips[0].x.sample(0);assert!(full>0.0);
+ let mut s=settings("Entrance");s.weight=0.5;
+ p.apply(&[Edit::SetMotionLayer{id:"c".into(),layer_id:"entrance".into(),settings:s.clone()}]).unwrap();
+ assert!((p.clips[0].x.sample(0)-full*0.5).abs()<1e-9);
+ p.apply(&[Edit::RetimeMotionLayer{id:"c".into(),layer_id:"entrance".into(),start:120000,end:360000}]).unwrap();
+ assert_eq!(p.clips[0].x.sample(0),0.0);assert!((p.clips[0].x.sample(120000)-full*0.5).abs()<1e-9);
+ let saved=serde_json::to_string(&p).unwrap();
+ assert!(p.apply(&[Edit::RetimeMotionLayer{id:"c".into(),layer_id:"entrance".into(),start:0,end:1}]).is_err());assert_eq!(serde_json::to_string(&p).unwrap(),saved);
+ s.enabled=false;p.apply(&[Edit::SetMotionLayer{id:"c".into(),layer_id:"entrance".into(),settings:s}]).unwrap();assert_eq!(p.clips[0].x.sample(120000),0.0);
+ p.apply(&[Edit::RemoveMotionLayer{id:"c".into(),layer_id:"entrance".into()}]).unwrap();assert!(p.clips[0].motion_layers().is_empty());
+}
+#[test]fn layer_volume_is_sample_clock_accurate(){
+ let mut p=project(MediaKind::Audio);let c=Catalog::bundled().unwrap();
+ let ops=c.layer_edits(&p,"c","motion.audio-duck","duck",0,480000,settings("Duck")).unwrap();p.apply(&ops).unwrap();
+ let read=|s:&video_editor::audio::Span|Ok(vec![0.5;s.frames as usize*2]);
+ let full=video_editor::audio::mix(&p,23000,4096,read).unwrap();
+ let mut pieces=video_editor::audio::mix(&p,23000,1000,read).unwrap();pieces.extend(video_editor::audio::mix(&p,24000,3096,read).unwrap());
+ assert_eq!(full,pieces);assert!(full.iter().all(|v|(*v-0.125).abs()<1e-6));
+}

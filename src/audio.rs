@@ -77,7 +77,7 @@ mod tests{
         use crate::{Property,animation::{Curve,Keyframe,Easing}};
         let mut p=Project::new(160,90,Rate{num:30,den:1},100);
         let asset=Asset{path:"audio.wav".into(),kind:MediaKind::Audio,duration:100,has_audio:true,generator:None};
-        let curve=|a,b|Curve{default:a,keys:vec![Keyframe{tick:0,value:a,easing:Easing::Linear},Keyframe{tick:40,value:b,easing:Easing::Linear}]};
+        let curve=|a,b|Curve{layers:vec![],default:a,keys:vec![Keyframe{tick:0,value:a,easing:Easing::Linear},Keyframe{tick:40,value:b,easing:Easing::Linear}]};
         p.apply(&[Edit::AddAsset{id:"a".into(),asset},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,100,0)},Edit::SetCurve{id:"c".into(),property:Property::Volume,curve:curve(0.0,1.0)},Edit::SetCurve{id:"c".into(),property:Property::Pan,curve:curve(-1.0,1.0)}]).unwrap();
         let read=|s:&Span|Ok(vec![0.5;s.frames as usize*2]);let full=mix(&p,0,20,read).unwrap();
         assert_eq!(&full[0..2],&[0.0,0.0]);assert_eq!(&full[8..10],&[0.25,0.25]);assert_eq!(&full[16..18],&[0.0,0.5]);assert_eq!(&full[38..40],&[0.0,0.5]);
