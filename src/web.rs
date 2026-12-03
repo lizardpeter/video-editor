@@ -50,6 +50,17 @@ impl BrowserProject{
     pub fn plan(&self,frame:u32)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&frame_plan::samples(&self.project,u64::from(frame))?)?))())}
     pub fn geometry(&self,frame:u32,clip:&str,width:u32,height:u32)->std::result::Result<String,JsValue>{js((||{let sample=frame_plan::samples(&self.project,u64::from(frame))?.into_iter().find(|s|s.clip==clip).context("Clip is not active")?;Ok(serde_json::to_string(&sample.geometry(self.project.width,self.project.height,width,height)?)?)})())}
     pub fn audible_tracks(&self)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&self.project.clips.iter().map(|c|c.track).filter(|&t|self.project.track_audible(t)).collect::<std::collections::BTreeSet<_>>())?))())}
+    pub fn silence_plan(&self,clip:&str,options:&str,pcm:&[f32])->std::result::Result<String,JsValue>{js((||{
+        let opts:crate::silence::Options=serde_json::from_str(options)?;
+        let (first,last)=crate::silence::source_range(&self.project,clip)?;
+        let expected=usize::try_from(last-first)?.checked_mul(2).context("Silence analysis size overflow")?;
+        if pcm.len()!=expected{bail!("Decoded audio does not cover the selected clip")}
+        let plan=crate::silence::analyze(&self.project,clip,&opts,|at,n|{
+            let offset=usize::try_from(at-first)?.checked_mul(2).context("PCM offset overflow")?;
+            Ok(pcm.get(offset..offset+n*2).context("Missing PCM")?.to_vec())
+        })?;
+        Ok(serde_json::to_string(&plan)?)
+    })())}
     pub fn audio_plan(&self,start:u32,frames:u32)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::audio::plan(&self.project,u64::from(start),u64::from(frames))?)?))())}
     pub fn mix_audio(&self,start:u32,frames:u32,pcm:&[f32],lengths:&[u32])->std::result::Result<Vec<f32>,JsValue>{js((||{
         let mut offset=0usize;let mut index=0usize;
