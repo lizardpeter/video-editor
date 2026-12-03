@@ -12,9 +12,11 @@ export function deliveryPlan(p,{size="project",width=p.width,height=p.height,rat
  if(frames<1||frames>1000000)throw Error("Invalid output frame count");
  return {width,height,fpsNum,fpsDen,start,end,frames,audioStart:Math.ceil(start/5),audioEnd:Math.ceil(end/5)};
 }
-export function fitGeometry(sourceWidth,sourceHeight,width,height){
- const ratio=Math.min(width/sourceWidth,height/sourceHeight);
+export function fitGeometry(sourceWidth,sourceHeight,width,height,mode="fit"){
+ if(![sourceWidth,sourceHeight,width,height].every(n=>Number.isSafeInteger(n)&&n>0)||!["fit","fill"].includes(mode))throw Error("Invalid output fitting");
+ const ratio=(mode==="fill"?Math.max:Math.min)(width/sourceWidth,height/sourceHeight);
  const w=Math.max(1,Math.round(sourceWidth*ratio)),h=Math.max(1,Math.round(sourceHeight*ratio));
+ if(w>16384||h>16384)throw Error("Output fitting exceeds compositor geometry limit");
  return {x:Math.floor((width-w)/2),y:Math.floor((height-h)/2),width:w,height:h};
 }
 
