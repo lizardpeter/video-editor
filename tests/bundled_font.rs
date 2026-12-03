@@ -50,3 +50,29 @@ fn bundled_futura_identity_import_shape_and_raster(){
     assert!(green(&a)>0);assert!(green(&b)>green(&a));assert_eq!(b,raster.render_at(24000));
     assert!(b.pixels().any(|p|p.0==[225,225,255,255]));
 }
+
+#[test]fn creator_presets_fit_and_highlight_a_single_word(){
+    let bytes=BUNDLED_FONTS.iter().find(|(name,_)|name.ends_with("Futura Condensed Extra Bold.otf")).unwrap().1;
+    let mut cap=Caption{id:"pill".into(),font_id:None,style:video_editor::CaptionPreset::HighlightPill.style(),words:vec![
+        Word{text:"THIS".into(),start:0,end:60000},Word{text:"WORKS".into(),start:60000,end:120000},Word{text:"BEAUTIFULLY".into(),start:120000,end:180000}
+    ]};
+    cap.style.size_ratio=0.15;cap.style.max_lines=1;
+    let raster=CaptionRaster::from_bytes(&cap,bytes,360,640).unwrap();
+    assert!(raster.width<=360&&raster.height<150);
+    let a=raster.render_at(0);let b=raster.render_at(12000);let c=raster.render_at(60000);
+    let yellow=|img:&image::RgbaImage|img.pixels().filter(|p|p.0==[255,224,0,255]).count();
+    assert!(yellow(&a)>0&&yellow(&c)>0&&yellow(&b)>yellow(&a));
+    assert!(a.pixels().any(|p|p.0==[18,20,24,255]));
+    assert_ne!(a,c);assert_eq!(a,raster.render_at(0));assert_eq!(a.dimensions(),c.dimensions());
+    assert_eq!(yellow(&raster.render(None)),0);
+    cap.style.auto_fit=false;assert!(CaptionRaster::from_bytes(&cap,bytes,360,640).is_err());
+}
+#[test]fn pulse_envelopes_are_bounded_and_settle(){
+    use video_editor::CaptionPop;
+    for mode in CaptionPop::ALL{
+        assert_eq!(mode.sample(0.0),0.0);assert_eq!(mode.sample(1.0),0.0);
+        for i in 0..=100{assert!((-0.18..=1.0).contains(&mode.sample(i as f64/100.0)));}
+    }
+    assert!(CaptionPop::Punch.sample(0.22)>CaptionPop::Sine.sample(0.22));
+    assert_ne!(CaptionPop::Spring.sample(0.4),CaptionPop::Sine.sample(0.4));
+}
