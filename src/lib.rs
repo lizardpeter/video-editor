@@ -48,3 +48,6 @@ pub mod animated_image;
 pub mod webp_animation;
 
 pub mod master_audio;
+
+#[cfg(feature="native-media")]
+pub mod loudness_plan;
