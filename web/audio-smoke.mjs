@@ -63,6 +63,18 @@ try{
  });
  assert.equal(trackFx.same,true);assert.equal(trackFx.muted,true);
  assert.ok(trackFx.peak<=Math.pow(10,-24/20)+1e-7&&trackFx.peak>0.04,JSON.stringify(trackFx));
+ // A real decoded 440 Hz tone: a high-pass filter removes the low component;
+ // a gate above the source level further attenuates the track.
+ const cleanup=await page.evaluate(async()=>{
+   const e=window.editorTest;
+   const baseline=await e.mixAudio();
+   e.apply([{op:"set_track_audio",track:0,settings:{filters:{highpass_hz:4000},gate:{enabled:true,threshold_db:-10,range_db:60},deesser:{enabled:true}}}]);
+   const full=await e.mixAudio(),part=await e.mixAudio({audioStart:35001,audioEnd:46003});
+   const measure=x=>{let sum=0;for(let i=60000;i<68000;i++)sum+=x[i]*x[i];return Math.sqrt(sum/8000);};
+   const answer={baseline:measure(baseline),processed:measure(full),same:part.every((v,i)=>v===full[70002+i])};
+   e.apply([{op:"set_track_audio",track:0,settings:{}}]);return answer;
+ });
+ assert.ok(cleanup.baseline>0.01&&cleanup.processed<cleanup.baseline*0.02,JSON.stringify(cleanup));assert.equal(cleanup.same,true);
  const pause=Buffer.from(buffer);pause.fill(0,44+12000*4,44+36000*4);
  await page.locator("#import").setInputFiles({name:"pause.wav",mimeType:"audio/wav",buffer:pause});
  await page.locator("#assets .asset").filter({hasText:"pause.wav"}).getByRole("button",{name:"Insert",exact:true}).click();
