@@ -1,5 +1,5 @@
 // Read-only local media decoding; shared Rust sample clock/mixing via WASM.
-import {MasterAudioProcessor} from "./pkg/video_editor.js";
+import {BrowserAudioMixer} from "./pkg/video_editor.js";
 const RATE=48000,BLOCK=4096,MAX_BYTES=128*1024*1024;
 export class BrowserAudio {
   constructor(){this.cache=new WeakMap();this.context=null;this.source=null;this.generation=0;}
@@ -23,7 +23,9 @@ export class BrowserAudio {
     const first=range?.audioStart??0,last=range?.audioEnd??Math.ceil(project.duration/5),total=last-first;
     if(!Number.isSafeInteger(first)||!Number.isSafeInteger(last)||first<0||last>Math.ceil(project.duration/5)||last<=first||last>0xffffffff)throw Error("Invalid audio export range");
     if(!Number.isSafeInteger(total)||total<1||total*8>MAX_BYTES)throw Error("Browser mix exceeds 128 MiB PCM limit; use native export");
-    const effects=project.master_audio,active=!!(effects?.eq?.some(b=>b.gain_db!==0)||effects?.compressor?.enabled||effects?.limiter?.enabled),mixStart=active?0:first;
+    const mixer=new BrowserAudioMixer(engine.json());
+    try{
+    const mixStart=mixer.effects_active()?0:first;
     const sources=new Map();let sourceBytes=0;const audible=new Set(JSON.parse(engine.audible_tracks()));
     for(const clip of project.clips){
       const asset=project.assets[clip.asset];
@@ -36,8 +38,7 @@ export class BrowserAudio {
       const decoded=await this.decode(file);signal?.throwIfAborted();sourceBytes+=decoded.byteLength;if(sourceBytes>MAX_BYTES)throw Error("Combined decoded audio exceeds browser memory budget; use native export");sources.set(clip.asset,decoded);
     }
     const out=new Float32Array(total*2);
-    const processor=active?new MasterAudioProcessor(JSON.stringify(effects)):null;
-    try{for(let at=mixStart;at<last;){
+    for(let at=mixStart;at<last;){
       signal?.throwIfAborted();
       const frames=Math.min(BLOCK,last-at),spans=JSON.parse(engine.audio_plan(at,frames));
       const pieces=spans.map(s=>{
@@ -47,11 +48,12 @@ export class BrowserAudio {
       });
       const lengths=Uint32Array.from(pieces,p=>p.length),samples=lengths.reduce((a,b)=>a+b,0);if(samples*4>MAX_BYTES)throw Error("Overlapping audio exceeds browser block memory budget");const input=new Float32Array(samples);let pos=0;
       for(const piece of pieces){input.set(piece,pos);pos+=piece.length;}
-      const block=processor?processor.process(engine.mix_audio_raw(at,frames,input,lengths),headroom):headroom?engine.mix_audio_float(at,frames,input,lengths):engine.mix_audio(at,frames,input,lengths);
+      const block=mixer.block(at,frames,input,lengths,headroom);
       const left=Math.max(at,first);if(left<at+frames)out.set(block.subarray((left-at)*2),(left-first)*2);
       if((at-mixStart)%(BLOCK*16)===0){progress(at-mixStart,last-mixStart);await new Promise(r=>setTimeout(r,0));}at+=frames;
-    }}finally{processor?.free();}
+    }
     progress(total,total);return out;
+    }finally{mixer.free();}
   }
   async resume(){
     if(!this.context||this.context.state==="closed")this.context=new AudioContext();
