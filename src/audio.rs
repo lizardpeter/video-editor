@@ -180,6 +180,21 @@ impl TimelineMixer{
 mod tests{
     use super::*;
     use crate::{Asset,Clip,Edit,Rate};
+    #[test]fn clip_effects_are_independent_and_stop_at_outpoint(){
+        use crate::master_audio::{Settings,Limiter,Filters};
+        let mut p=Project::new(160,90,Rate{num:30,den:1},50000);
+        let asset=Asset{path:"a.wav".into(),kind:MediaKind::Audio,duration:50000,has_audio:true,generator:None};
+        let settings=Settings{filters:Filters{highpass_hz:80.0,lowpass_hz:0.0},limiter:Limiter{enabled:true,ceiling_db:-12.0,..Default::default()},..Default::default()};
+        p.apply(&[Edit::AddAsset{id:"a".into(),asset},Edit::AddClip{clip:Clip::new("processed".into(),"a".into(),0,0,15000,0)},Edit::AddClip{clip:Clip::new("dry".into(),"a".into(),15000,15000,15000,0)},Edit::SetClipAudio{id:"processed".into(),settings:settings.clone()}]).unwrap();
+        let read=|s:&Span|Ok(vec![0.75;s.frames as usize*2]);
+        let render=|block:usize|{let mut m=TimelineMixer::new(&p).unwrap();let mut out=vec![];let mut at=0;while at<10000{let n=block.min(10000-at);out.extend(m.block(&p,at as u64,n,read).unwrap());at+=n;}out};
+        let full=render(4096);assert_eq!(full,render(137));
+        assert!(full[..6000].iter().all(|v|v.abs()<=10.0_f64.powf(-12.0/20.0)+1e-10));
+        assert!(full[6000..12000].iter().all(|&v|v==0.75));assert!(full[12000..].iter().all(|&v|v==0.0));
+        p.apply(&[Edit::SetTrack{track:0,settings:crate::TrackSettings{locked:true,..Default::default()}}]).unwrap();
+        assert!(p.apply(&[Edit::SetClipAudio{id:"processed".into(),settings:Default::default()}]).is_err());
+        assert_eq!(p.clips[0].audio_effects,settings);
+    }
     #[test]fn track_effects_isolate_tracks_and_preserve_history(){
         use crate::master_audio::{Settings,Limiter,EqBand};
         let mut p=Project::new(160,90,Rate{num:30,den:1},240000);
