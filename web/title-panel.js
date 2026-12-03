@@ -33,6 +33,9 @@ export function mountTitle(parent,{generator,getFonts,getDefault,getFontBytes,ge
    const alpha=node("input");alpha.type="range";alpha.min=0;alpha.max=255;alpha.value=t[key][3];alpha.oninput=()=>t[key][3]=Number(alpha.value);field(label+" opacity",alpha);
  }
  color("fill","Title fill");color("outline","Outline");num(t,"outline_px","Outline (px)",0,8);color("shadow","Shadow");num(t,"shadow_x","Shadow X",-64,64);num(t,"shadow_y","Shadow Y",-64,64);
+ num(t,"shadow_blur","Shadow softness (px)",0,32);
+ color("glow","Outer glow");num(t,"glow_blur","Glow softness (px)",0,32);num(t,"glow_strength","Glow strength (%)",0,400);
+ root.append(node("small","Softness approximates Gaussian sigma in source pixels. Leave enough title canvas padding for the halo."));
  choice(t.reveal,"mode","Text reveal",[["none","None"],["typewriter","Typewriter"],["character","Stagger characters"],["word","Stagger words"],["line","Stagger lines"]]);
  num(t.reveal,"delay_ticks","Reveal delay (s)",0,600,.01,T);num(t.reveal,"duration_ticks","Reveal duration (s)",1/T,600,.01,T);num(t.reveal,"stagger","Stagger",0,.95,.01);num(t.reveal,"offset_y","Slide distance (px)",-512,512,1);
  choice(t.reveal,"order","Stagger order",[["forward","Forward"],["reverse","Reverse"],["center_out","Center out"],["outside_in","Outside in"]]);
