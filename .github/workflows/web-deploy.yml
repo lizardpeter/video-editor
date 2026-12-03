@@ -30,6 +30,7 @@ jobs:
           server=$!
           trap 'kill "$server" || true' EXIT
           cd web
+          node delivery-test.mjs
           node gpu-smoke.mjs
           node export-smoke.mjs
           node ffmpeg-smoke.mjs
