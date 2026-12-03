@@ -4,6 +4,8 @@ mkdir -p dist/web
 cp web/*.js web/index.html web/style.css dist/web/
 cp -a web/pkg dist/web/
 cp -a web/ffmpeg-runtime dist/web/
+cp web/mp4-mux.js.LEGAL.txt dist/web/ 2>/dev/null || true
+cp web/node_modules/mediabunny/LICENSE dist/web/mediabunny-LICENSE
 # wasm-pack creates an ignore file; not needed in deployed assets.
 rm -f dist/web/pkg/.gitignore
 touch dist/web/.nojekyll
