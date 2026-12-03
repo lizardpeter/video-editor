@@ -37,6 +37,9 @@ export class SourceViewer{
     const c=document.createElement("canvas");c.dataset.sourceUrl="";c.width=w;c.height=h;c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(bytes.subarray(8)),w,h),0,0);this.element=c;this.container.append(c);
   }catch(e){this.container.textContent=String(e);}}
   else if(!src){this.container.textContent="Relink this source to preview it.";}
+  else if(src.animation){
+    const el=document.createElement("img");el.dataset.sourceUrl=src.url;el.src=src.thumb;this.element=el;this.container.append(el);const hint=document.createElement("p");hint.textContent="Animated image · first-frame poster. Set source in/out numerically; timeline preview uses exact frame timing.";this.container.append(hint);
+  }
   else{
     const el=document.createElement(a.kind==="image"?"img":a.kind==="audio"?"audio":"video");this.url=URL.createObjectURL(src.file);el.dataset.sourceUrl=src.url;el.src=this.url;
     if(a.kind!=="image"){el.controls=true;el.preload="metadata";el.playsInline=true;}
