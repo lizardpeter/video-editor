@@ -83,6 +83,16 @@ impl BrowserProject{
         if offset!=pcm.len()||index!=lengths.len(){bail!("Extra PCM input")}
         Ok(result)
     })())}
+    pub fn mix_audio_raw(&self,start:u32,frames:u32,pcm:&[f32],lengths:&[u32])->std::result::Result<Vec<f64>,JsValue>{js((||{
+        let mut offset=0usize;let mut index=0usize;
+        let result=crate::audio::mix_unclamped(&self.project,u64::from(start),frames as usize,|_|{
+            let len=*lengths.get(index).context("Missing PCM length")? as usize;
+            let end=offset.checked_add(len).context("PCM size overflow")?;
+            let samples=pcm.get(offset..end).context("Missing PCM samples")?.to_vec();index+=1;offset=end;Ok(samples)
+        })?;
+        if offset!=pcm.len()||index!=lengths.len(){bail!("Extra PCM input")}
+        Ok(result)
+    })())}
     pub fn generated_rgba(&self,asset:&str,tick:f64)->std::result::Result<Vec<u8>,JsValue>{js((||{
         if !tick.is_finite()||tick<0.0||tick>9007199254740991.0||tick.fract()!=0.0{bail!("Invalid generator time")}
         let g=self.project.assets.get(asset).and_then(|a|a.generator.as_ref()).context("Unknown generated asset")?;
@@ -260,4 +270,17 @@ impl WebpAnimationWriter{
  pub fn new(w:u32,h:u32,num:u32,den:u32)->std::result::Result<WebpAnimationWriter,JsValue>{js((||{crate::webp_animation::frame_ms(0,num,den)?;Ok(Self{inner:Some(crate::webp_animation::Writer::new(w,h)?),num,den,frame:0})})())}
  pub fn add(&mut self,rgba:&[u8])->std::result::Result<(),JsValue>{js((||{let ms=crate::webp_animation::frame_ms(self.frame,self.num,self.den)?;self.inner.as_mut().context("WebP writer finished")?.add(rgba,ms)?;self.frame+=1;Ok(())})())}
  pub fn finish(&mut self)->std::result::Result<Vec<u8>,JsValue>{js((||self.inner.take().context("WebP writer finished")?.finish())())}
+}
+
+
+#[wasm_bindgen]
+pub struct MasterAudioProcessor{inner:crate::master_audio::Processor}
+#[wasm_bindgen]
+impl MasterAudioProcessor{
+ #[wasm_bindgen(constructor)]
+ pub fn new(settings:&str)->std::result::Result<MasterAudioProcessor,JsValue>{js((||{let settings:crate::master_audio::Settings=serde_json::from_str(settings)?;Ok(Self{inner:crate::master_audio::Processor::new(&settings)?})})())}
+ pub fn process(&mut self,pcm:&[f64],headroom:bool)->std::result::Result<Vec<f32>,JsValue>{js((||{
+ let mut samples=pcm.to_vec();self.inner.process(&mut samples)?;
+ let limit=if headroom{f32::MAX as f64}else{1.0};Ok(samples.into_iter().map(|v|v.clamp(-limit,limit) as f32).collect())
+ })())}
 }
