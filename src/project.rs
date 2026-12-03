@@ -219,6 +219,7 @@ pub enum Edit {
     SetGenerator {id:String,generator:crate::generator::Generator},
     RelinkAsset {id:String,asset:Asset},
     AddClip {clip:Clip},
+    AssertClipWindow {id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32},
     MoveClip {id:String,start:i64,track:i32},
     TrimClip {id:String,source_in:i64,duration:i64},
     TrimWindow {id:String,start:i64,end:i64},
@@ -352,6 +353,10 @@ impl Project {
                     *original=asset.clone();
                 },
                 Edit::AddClip{clip}=>{p.require_unlocked(clip.track)?;p.clips.push(clip.clone());},
+                Edit::AssertClipWindow{id,asset,start,source_in,duration,track}=>{
+                    let c=p.clips.iter().find(|c|&c.id==id).context("Analysis clip no longer exists")?;
+                    if &c.asset!=asset||c.start!=*start||c.source_in!=*source_in||c.duration!=*duration||c.track!=*track{bail!("Clip changed since analysis; regenerate the plan")}
+                },
                 Edit::MoveClip{id,start,track}=>{p.require_unlocked(*track)?;let c=p.clip_mut(id)?;c.start=*start;c.track=*track;},
                 Edit::TrimClip{id,source_in,duration}=>{let c=p.clip_mut(id)?;c.source_in=*source_in;c.duration=*duration;c.fade_in=c.fade_in.min(*duration);c.fade_out=c.fade_out.min(*duration);c.fade_window=None;},
                 Edit::TrimWindow{id,start,end}=>{let c=p.clip_mut(id)?;*c=crate::timeline::trim_window(c,*start,*end)?;},
