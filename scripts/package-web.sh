@@ -1,17 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
-mkdir -p dist/web
-cp web/*.js web/index.html web/style.css dist/web/
-cp -a web/pkg dist/web/
-cp -a web/ffmpeg-runtime dist/web/
-cp web/mp4-mux.js.LEGAL.txt dist/web/ 2>/dev/null || true
-cp web/node_modules/mediabunny/LICENSE dist/web/mediabunny-LICENSE
-# wasm-pack creates an ignore file; not needed in deployed assets.
-rm -f dist/web/pkg/.gitignore
-touch dist/web/.nojekyll
-cp -a fonts dist/web/font-notices
-# The actual fonts are already embedded in WASM; keep notices only.
-find dist/web/font-notices -type f \( -iname '*.otf' -o -iname '*.ttf' \) -delete
-printf '{"commit":"%s"}\n' "${GITHUB_SHA:-local}" > dist/web/build.json
-(cd dist/web; zip -q -r ../video-editor-web.zip .)
+# Each deployment gets a distinct URL for its complete module graph, including
+# WASM, dynamic imports and FFmpeg. Never mix new HTML with cached old JS.
+build="${GITHUB_SHA:-$(git rev-parse HEAD)}"
+[[ "$build" =~ ^[a-fA-F0-9]{40}$ ]] || { echo "Invalid build ID"; exit 1; }
+mkdir -p dist
+rm -rf dist/web
+root="dist/web"
+assets="assets/$build"
+mkdir -p "$root/$assets"
+cp web/*.js web/style.css "$root/$assets/"
+cp -a web/pkg web/ffmpeg-runtime "$root/$assets/"
+cp web/mp4-mux.js.LEGAL.txt "$root/$assets/" 2>/dev/null || true
+cp web/node_modules/mediabunny/LICENSE "$root/$assets/mediabunny-LICENSE"
+rm -f "$root/$assets/pkg/.gitignore"
+# Retain the same document URL/origin so IndexedDB projects survive upgrades.
+sed -e "s|href=\"style.css\"|href=\"$assets/style.css\"|" \
+    -e "s|src=\"app.js\"|src=\"$assets/app.js\"|" \
+    -e "s|<title>Video Editor</title>|<title>Video Editor</title><meta name=\"editor-build\" content=\"$build\">|" \
+    web/index.html > "$root/index.html"
+touch "$root/.nojekyll"
+cp -a fonts "$root/font-notices"
+find "$root/font-notices" -type f \( -iname '*.otf' -o -iname '*.ttf' \) -delete
+printf '{"commit":"%s"}\n' "$build" > "$root/build.json"
+rm -f dist/video-editor-web.zip dist/video-editor-web.zip.sha256
+(cd "$root"; zip -q -r ../video-editor-web.zip .)
 (cd dist; sha256sum video-editor-web.zip > video-editor-web.zip.sha256)
