@@ -284,3 +284,26 @@ impl MasterAudioProcessor{
  let limit=if headroom{f32::MAX as f64}else{1.0};Ok(samples.into_iter().map(|v|v.clamp(-limit,limit) as f32).collect())
  })())}
 }
+
+
+#[wasm_bindgen]
+pub struct BrowserAudioMixer{project:Project,mixer:crate::audio::TimelineMixer}
+#[wasm_bindgen]
+impl BrowserAudioMixer{
+ #[wasm_bindgen(constructor)]
+ pub fn new(project_json:&str)->std::result::Result<BrowserAudioMixer,JsValue>{js((||{
+    let project:Project=serde_json::from_str(project_json)?;project.validate()?;
+    let mixer=crate::audio::TimelineMixer::new(&project)?;Ok(Self{project,mixer})
+ })())}
+ pub fn effects_active(&self)->bool{crate::audio::effects_active(&self.project)}
+ pub fn block(&mut self,start:u32,frames:u32,pcm:&[f32],lengths:&[u32],headroom:bool)->std::result::Result<Vec<f32>,JsValue>{js((||{
+    let mut offset=0usize;let mut index=0usize;
+    let result=self.mixer.block(&self.project,u64::from(start),frames as usize,|_|{
+      let len=*lengths.get(index).context("Missing PCM length")? as usize;
+      let end=offset.checked_add(len).context("PCM size overflow")?;
+      let data=pcm.get(offset..end).context("Missing PCM samples")?.to_vec();index+=1;offset=end;Ok(data)
+    })?;
+    if offset!=pcm.len()||index!=lengths.len(){bail!("Extra PCM input")}
+    let limit=if headroom{f32::MAX as f64}else{1.0};Ok(result.into_iter().map(|v|v.clamp(-limit,limit) as f32).collect())
+ })())}
+}
