@@ -394,6 +394,8 @@ impl eframe::App for Editor {
                             });});
                         }
                     });
+                    changed|=ui.add(egui::Slider::new(&mut style.tracking_em,-0.1..=0.5).text("Letter spacing (em)")).changed();
+                    changed|=ui.add(egui::Slider::new(&mut style.word_spacing_em,0.0..=1.0).text("Word spacing (em)")).changed();
                     changed|=ui.checkbox(&mut style.auto_fit,"Auto fit").changed();
                     changed|=ui.checkbox(&mut style.center_lines,"Center each line").changed();
                     changed|=ui.add(egui::Slider::new(&mut style.max_lines,0..=8).text("Maximum lines (0 = unlimited)")).changed();
