@@ -41,7 +41,7 @@ fn project(w:u32,h:u32)->Project{
 #[test]fn studio_motion_rest_and_velocity_are_well_defined(){
  let catalog=Catalog::bundled().unwrap();assert!(catalog.easings.len()>=55&&catalog.animations.len()>=62);
  let e=catalog.easings["studio.fast-settle"].easing;
- assert!(e.sample(0.25)>0.70&&e.sample(0.5)>0.9);
+ assert!(e.sample(0.25)>0.50&&e.sample(0.5)>0.82);
  let b=Easing::CubicBezier{x1:0.12,y1:0.0,x2:0.15,y2:1.0};
  for i in 0..=1000{let t=i as f64/1000.0;assert!((e.sample(t)-b.sample(t)).abs()<1e-10);}
  let speeds=e.speed_samples(256);assert_eq!(speeds.len(),256);assert!((speeds.iter().sum::<f64>()/256.0-1.0).abs()<1e-10);

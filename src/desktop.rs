@@ -27,12 +27,12 @@ fn preview_worker()->mpsc::Sender<PreviewRequest>{
         }
     });tx
 }
-struct Editor {scope_mode:video_editor::scopes::Scope,scope_texture:Option<egui::TextureHandle>,last_image:Option<egui::ColorImage>,media_tab:u8,inspector_tab:u8,media_search:String,timeline_zoom:f32,timeline_snap:bool,timeline_drag:Option<(String,video_editor::timeline::DragKind,Pos2)>,generator:video_editor::generator::Generator,presets:video_editor::presets::Catalog,preset_id:String,preset_ms:u32,preset_place:u8,preset_replace:bool,curve_property:video_editor::Property,curve_ease:String,custom_bezier:[f64;4],fonts:Vec<video_editor::fonts::FontInfo>,font_scan:std::time::Instant,#[cfg(feature="native-media")]preview_tx:mpsc::Sender<PreviewRequest>,playing:Option<(std::time::Instant,u64)>,#[cfg(feature="native-media")]audio_prepare:Option<video_editor::playback::Preparation>,#[cfg(feature="native-media")]audio_playback:Option<video_editor::playback::Playback>,#[cfg(feature="native-media")]audio_cache:Option<video_editor::playback::Prepared>,audio_enabled:bool,displayed:Option<u64>,requested:Option<u64>,acceleration:Acceleration,p:Project,path:PathBuf,selected:Option<String>,frame:u64,media:String,output:String,status:String,undo:Vec<Project>,redo:Vec<Project>,texture:Option<egui::TextureHandle>,pending:Option<Receiver<Job>>,disk:Option<Vec<u8>>}
+struct Editor {scope_mode:video_editor::scopes::Scope,scope_texture:Option<egui::TextureHandle>,last_image:Option<egui::ColorImage>,media_tab:u8,inspector_tab:u8,media_search:String,timeline_zoom:f32,timeline_snap:bool,timeline_drag:Option<(String,video_editor::timeline::DragKind,Pos2)>,generator:video_editor::generator::Generator,presets:video_editor::presets::Catalog,preset_id:String,preset_ms:u32,preset_place:u8,preset_replace:bool,curve_property:video_editor::Property,curve_ease:String,custom_bezier:[f64;4],custom_temporal:[f64;4],custom_spring:[f64;2],speed_graph:bool,fonts:Vec<video_editor::fonts::FontInfo>,font_scan:std::time::Instant,#[cfg(feature="native-media")]preview_tx:mpsc::Sender<PreviewRequest>,playing:Option<(std::time::Instant,u64)>,#[cfg(feature="native-media")]audio_prepare:Option<video_editor::playback::Preparation>,#[cfg(feature="native-media")]audio_playback:Option<video_editor::playback::Playback>,#[cfg(feature="native-media")]audio_cache:Option<video_editor::playback::Prepared>,audio_enabled:bool,displayed:Option<u64>,requested:Option<u64>,acceleration:Acceleration,p:Project,path:PathBuf,selected:Option<String>,frame:u64,media:String,output:String,status:String,undo:Vec<Project>,redo:Vec<Project>,texture:Option<egui::TextureHandle>,pending:Option<Receiver<Job>>,disk:Option<Vec<u8>>}
 impl Editor {
     fn new(path:PathBuf)->anyhow::Result<Self>{
         let disk=if path.exists(){Some(std::fs::read(&path)?)}else{None};
         let p=if disk.is_some(){Project::load(&path)?}else{Project::new(1920,1080,Rate{num:30,den:1},10*TICKS_PER_SECOND)};
-        Ok(Self{scope_mode:Default::default(),scope_texture:None,last_image:None,media_tab:0,inspector_tab:0,media_search:String::new(),timeline_zoom:1.0,timeline_snap:true,timeline_drag:None,generator:Default::default(),presets:video_editor::presets::Catalog::portable()?,preset_id:"pop-in".into(),preset_ms:600,preset_place:0,preset_replace:false,curve_property:video_editor::Property::X,curve_ease:"silk".into(),custom_bezier:[0.2,0.0,0.3,1.0],fonts:video_editor::fonts::Library::portable()?.list()?,font_scan:std::time::Instant::now(),#[cfg(feature="native-media")]preview_tx:preview_worker(),playing:None,#[cfg(feature="native-media")]audio_prepare:None,#[cfg(feature="native-media")]audio_playback:None,#[cfg(feature="native-media")]audio_cache:None,audio_enabled:cfg!(feature="native-media"),displayed:None,requested:None,acceleration:Acceleration::Auto,p,path,selected:None,frame:0,media:String::new(),output:"output.mp4".into(),status:"Ready".into(),undo:vec![],redo:vec![],texture:None,pending:None,disk})
+        Ok(Self{scope_mode:Default::default(),scope_texture:None,last_image:None,media_tab:0,inspector_tab:0,media_search:String::new(),timeline_zoom:1.0,timeline_snap:true,timeline_drag:None,generator:Default::default(),presets:video_editor::presets::Catalog::portable()?,preset_id:"pop-in".into(),preset_ms:600,preset_place:0,preset_replace:false,curve_property:video_editor::Property::X,curve_ease:"studio.fast-settle".into(),custom_bezier:[0.2,0.0,0.3,1.0],custom_temporal:[0.12,0.85,0.0,0.0],custom_spring:[0.72,2.0],speed_graph:true,fonts:video_editor::fonts::Library::portable()?.list()?,font_scan:std::time::Instant::now(),#[cfg(feature="native-media")]preview_tx:preview_worker(),playing:None,#[cfg(feature="native-media")]audio_prepare:None,#[cfg(feature="native-media")]audio_playback:None,#[cfg(feature="native-media")]audio_cache:None,audio_enabled:cfg!(feature="native-media"),displayed:None,requested:None,acceleration:Acceleration::Auto,p,path,selected:None,frame:0,media:String::new(),output:"output.mp4".into(),status:"Ready".into(),undo:vec![],redo:vec![],texture:None,pending:None,disk})
     }
     fn edit(&mut self,ops:&[Edit]){self.invalidate_audio();let before=self.p.clone();match self.p.apply(ops){Ok(())=>{self.undo.push(before);self.redo.clear();self.texture=None;self.requested=None;self.displayed=None;self.status="Edited".into()},Err(e)=>self.status=e.to_string()}}
     fn is_playing(&self)->bool{
@@ -229,15 +229,35 @@ impl eframe::App for Editor {
                 ui.separator();ui.heading("Curve editor");
                 use video_editor::{Property,animation::{Easing,Keyframe}};
                 egui::ComboBox::from_id_salt("curve-property").selected_text(format!("{:?}",self.curve_property)).show_ui(ui,|ui|{for p in Property::ALL{ui.selectable_value(&mut self.curve_property,p,format!("{p:?}"));}});
-                egui::ComboBox::from_id_salt("curve-easing").selected_text(self.presets.easings.get(&self.curve_ease).map(|e|e.name.as_str()).unwrap_or("Custom Bézier")).show_ui(ui,|ui|{for(id,e)in &self.presets.easings{ui.selectable_value(&mut self.curve_ease,id.clone(),&e.name);}ui.selectable_value(&mut self.curve_ease,"custom".into(),"Custom Bézier");});
+                egui::ComboBox::from_id_salt("curve-easing").selected_text(self.presets.easings.get(&self.curve_ease).map(|e|e.name.as_str()).unwrap_or("Custom Bézier")).show_ui(ui,|ui|{for(id,e)in &self.presets.easings{ui.selectable_value(&mut self.curve_ease,id.clone(),&e.name);}ui.selectable_value(&mut self.curve_ease,"custom".into(),"Custom Bézier");ui.selectable_value(&mut self.curve_ease,"temporal".into(),"Custom temporal handles");ui.selectable_value(&mut self.curve_ease,"physical".into(),"Custom physical spring");});
                 if self.curve_ease=="custom"{for(i,name)in ["X1","Y1","X2","Y2"].iter().enumerate(){ui.add(egui::Slider::new(&mut self.custom_bezier[i],if i%2==0{0.0..=1.0}else{-2.0..=3.0}).text(*name));}}
                 let [x1,y1,x2,y2]=self.custom_bezier;
-                let easing=self.presets.easings.get(&self.curve_ease).map(|e|e.easing).unwrap_or(Easing::CubicBezier{x1,y1,x2,y2});
-                let samples:Vec<_>=(0..=100).map(|i|easing.sample(i as f64/100.0)).collect();
-                let low=samples.iter().fold(-0.15_f64,|a,&b|a.min(b));let high=samples.iter().fold(1.15_f64,|a,&b|a.max(b));
+                if self.curve_ease=="temporal"{
+                    for (i,name) in ["Outgoing influence %","Incoming influence %"].iter().enumerate(){let mut pct=self.custom_temporal[i]*100.0;if ui.add(egui::Slider::new(&mut pct,0.1..=100.0).text(*name)).changed(){self.custom_temporal[i]=pct/100.0;}}
+                    ui.add(egui::DragValue::new(&mut self.custom_temporal[2]).range(-16.0..=16.0).speed(0.05).prefix("Outgoing velocity "));
+                    ui.add(egui::DragValue::new(&mut self.custom_temporal[3]).range(-16.0..=16.0).speed(0.05).prefix("Incoming velocity "));
+                }
+                if self.curve_ease=="physical"{
+                    ui.add(egui::Slider::new(&mut self.custom_spring[0],0.05..=2.0).text("Damping ratio"));
+                    ui.add(egui::Slider::new(&mut self.custom_spring[1],0.25..=8.0).text("Natural cycles"));
+                }
+                let [a,b,v0,v1]=self.custom_temporal;let [z,cycles]=self.custom_spring;
+                let easing=match self.curve_ease.as_str(){"temporal"=>Easing::TemporalBezier{outgoing_influence:a,incoming_influence:b,outgoing_velocity:v0,incoming_velocity:v1},"physical"=>Easing::DampedSpring{damping_ratio:z,cycles},_=>self.presets.easings.get(&self.curve_ease).map(|e|e.easing).unwrap_or(Easing::CubicBezier{x1,y1,x2,y2})};
+                if ui.button("Edit selected curve parameters").clicked(){match easing{
+                    Easing::TemporalBezier{outgoing_influence,incoming_influence,outgoing_velocity,incoming_velocity}=>{self.custom_temporal=[outgoing_influence,incoming_influence,outgoing_velocity,incoming_velocity];self.curve_ease="temporal".into();}
+                    Easing::DampedSpring{damping_ratio,cycles}=>{self.custom_spring=[damping_ratio,cycles];self.curve_ease="physical".into();}
+                    Easing::CubicBezier{x1,y1,x2,y2}=>{self.custom_bezier=[x1,y1,x2,y2];self.curve_ease="custom".into();}
+                    _=>self.status="Choose a custom temporal, physical spring or Bézier curve".into(),
+                }}
+                ui.checkbox(&mut self.speed_graph,"Speed graph (normalized velocity)");
+                let speed=easing.speed_samples(100);
+                let peak=speed.iter().enumerate().max_by(|a,b|a.1.total_cmp(b.1)).map(|(i,v)|(i,*v)).unwrap_or((0,0.0));
+                ui.label(format!("Peak {:.2}× at {}% · {:.0}% halfway",peak.1,peak.0,100.0*easing.sample(0.5)));
+                let samples:Vec<_>=if self.speed_graph{speed}else{(0..=100).map(|i|easing.sample(i as f64/100.0)).collect()};
+                let low=samples.iter().fold(if self.speed_graph{-0.1_f64}else{-0.15_f64},|a,&b|a.min(b));let high=samples.iter().fold(1.15_f64,|a,&b|a.max(b))*if self.speed_graph{1.1}else{1.0};
                 let (r,_)=ui.allocate_exact_size(egui::vec2(ui.available_width().max(50.0),95.0),egui::Sense::hover());
                 let paint=ui.painter();paint.rect_filled(r,4.0,Color32::from_gray(25));
-                let points=samples.iter().enumerate().map(|(i,&v)|egui::pos2(r.left()+r.width()*i as f32/100.0,r.bottom()-r.height()*((v-low)/(high-low)) as f32)).collect();
+                let points=samples.iter().enumerate().map(|(i,&v)|egui::pos2(r.left()+r.width()*i as f32/(samples.len()-1).max(1) as f32,r.bottom()-r.height()*((v-low)/(high-low)) as f32)).collect();
                 paint.add(egui::Shape::line(points,egui::Stroke::new(2.0,Color32::from_rgb(110,180,255))));
                 ui.label("Property over time");if let Some(op)=desktop_ui::value_graph(ui,&c,self.curve_property,local){self.edit(&[op]);}
                 let mut value=self.curve_property.get(&c).sample(local);

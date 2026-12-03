@@ -1,5 +1,5 @@
 // Shared WASM evaluator; UI never approximates easing with JavaScript.
-import {sample_curve,sample_easing,merge_presets,animation_properties} from "./pkg/video_editor.js";
+import {sample_curve,sample_easing,sample_easing_speed,merge_presets,animation_properties} from "./pkg/video_editor.js";
 import {mountValueGraph} from "./value-graph.js";
 // Property IDs and ranges come directly from the Rust registry.
 const T=240000;
@@ -11,7 +11,7 @@ function button(parent,label,action){const b=node("button",label);b.onclick=acti
 export class AnimationPanel{
  constructor({catalog,engine,edit,status,saveCatalog,download}){
    this.properties=JSON.parse(animation_properties());this.catalog=catalog;this.engine=engine;this.edit=edit;this.status=status;this.saveCatalog=saveCatalog;this.download=download;
-   this.property="x";this.easing="silk";this.custom={type:"cubic_bezier",x1:.2,y1:.0,x2:.3,y2:1};this.preset="pop-in";this.placement="start";this.duration=null;this.replace=false;this.name="My animation";this.id="custom.my-animation";
+   this.property="x";this.easing="studio.fast-settle";this.graphMode="speed";this.temporal={type:"temporal_bezier",outgoing_influence:.12,incoming_influence:.85,outgoing_velocity:0,incoming_velocity:0};this.spring={type:"damped_spring",damping_ratio:.72,cycles:2};this.custom={type:"cubic_bezier",x1:.2,y1:.0,x2:.3,y2:1};this.preset="pop-in";this.placement="start";this.duration=null;this.replace=false;this.name="My animation";this.id="custom.my-animation";
  }
  merge(pack){const next=JSON.parse(merge_presets(JSON.stringify(this.catalog),typeof pack==="string"?pack:JSON.stringify(pack)));this.catalog=next;this.saveCatalog(next);}
  mount(parent,p,clip,getTick){
@@ -32,37 +32,59 @@ export class AnimationPanel{
    section.append(node("h2","Curve editor"));
    const property=node("select");for(const prop of this.properties)property.append(option(prop.id,prop.name));property.value=this.property;field(section,"Property",property);
    const value=number(0,-1000000,1000000,.01);field(section,"Key value",value);
-   const ease=node("select");for(const [id,e] of Object.entries(this.catalog.easings))ease.append(option(id,e.name));ease.append(option("custom","Custom cubic Bézier"));ease.value=this.easing;if(!ease.value)ease.value="silk";field(section,"Outgoing easing",ease);
-   const handles=node("div");section.append(handles);
+   const ease=node("select");for(const [id,e] of Object.entries(this.catalog.easings))ease.append(option(id,e.name));ease.append(option("custom","Custom cubic Bézier"),option("temporal","Custom temporal handles"),option("physical","Custom physical spring"));ease.value=this.easing;if(!ease.value)ease.value="silk";field(section,"Outgoing easing",ease);
+   const handles=node("div"),temporal=node("div"),physical=node("div");section.append(handles,temporal,physical);
+   const graphMode=node("select");graphMode.append(option("value","Value / progress"),option("speed","Speed / normalized velocity"));graphMode.value=this.graphMode;field(section,"Graph",graphMode);
    const curveCanvas=node("canvas");curveCanvas.width=360;curveCanvas.height=180;curveCanvas.className="curve-graph";section.append(curveCanvas);
-   let currentEasing=()=>ease.value==="custom"?this.custom:this.catalog.easings[ease.value].easing;
+   let currentEasing=()=>ease.value==="custom"?this.custom:ease.value==="temporal"?this.temporal:ease.value==="physical"?this.spring:this.catalog.easings[ease.value].easing;
+   const temporalInputs=[];
+   for(const [key,label,min,max,scale] of [["outgoing_influence","Outgoing influence (%)",.1,100,100],["incoming_influence","Incoming influence (%)",.1,100,100],["outgoing_velocity","Outgoing velocity", -16,16,1],["incoming_velocity","Incoming velocity",-16,16,1]]){
+     const i=number(this.temporal[key]*scale,min,max,.1);field(temporal,label,i);temporalInputs.push([key,i,scale]);i.oninput=()=>{if(!Number.isFinite(i.valueAsNumber))return;this.temporal={...this.temporal,[key]:Math.max(min,Math.min(max,i.valueAsNumber))/scale};draw();};
+   }
+   const springInputs=[];
+   for(const [key,label,min,max] of [["damping_ratio","Damping ratio",.05,2],["cycles","Natural cycles",.25,8]]){
+     const i=number(this.spring[key],min,max,.01);field(physical,label,i);springInputs.push([key,i]);i.oninput=()=>{if(!Number.isFinite(i.valueAsNumber))return;this.spring={...this.spring,[key]:Math.max(min,Math.min(max,i.valueAsNumber))};draw();};
+   }
+   const metrics=node("p");metrics.className="hint";section.append(metrics);
    const handleFields=[];
    for(const [name,min,max] of [["x1",0,1],["y1",-2,3],["x2",0,1],["y2",-2,3]]){
       const i=number(this.custom[name],min,max,.01);field(handles,name,i);handleFields.push([name,i]);
       i.oninput=()=>{this.custom={...this.custom,[name]:Math.max(min,Math.min(max,Number(i.value)))};draw();};
    }
    const draw=()=>{
-      handles.hidden=ease.value!=="custom";
+      handles.hidden=ease.value!=="custom";temporal.hidden=ease.value!=="temporal";physical.hidden=ease.value!=="physical";
       const ctx=curveCanvas.getContext("2d"),w=curveCanvas.width,h=curveCanvas.height;
-      const samples=Array.from(sample_easing(JSON.stringify(currentEasing()),129));
-      const low=Math.min(-.15,...samples,ease.value==="custom"?this.custom.y1:0,ease.value==="custom"?this.custom.y2:0);
-      const high=Math.max(1.15,...samples,ease.value==="custom"?this.custom.y1:1,ease.value==="custom"?this.custom.y2:1);
+      const encoded=JSON.stringify(currentEasing()),speed=Array.from(sample_easing_speed(encoded,128)),values=Array.from(sample_easing(encoded,129)),isSpeed=this.graphMode==="speed";
+      const samples=isSpeed?speed:values;
+      const low=isSpeed?Math.min(0,...speed)-.1:Math.min(-.15,...samples,ease.value==="custom"?this.custom.y1:0,ease.value==="custom"?this.custom.y2:0);
+      const high=isSpeed?Math.max(1,...speed)*1.1:Math.max(1.15,...samples,ease.value==="custom"?this.custom.y1:1,ease.value==="custom"?this.custom.y2:1);
+      const peak=speed.reduce((i,v,j)=>v>speed[i]?j:i,0);
+      metrics.textContent="Peak "+speed[peak].toFixed(2)+"× average at "+Math.round((peak+.5)/speed.length*100)+"% · "+Math.round(values[64]*100)+"% complete halfway";
       const X=x=>18+x*(w-36),Y=y=>h-16-(y-low)/(high-low)*(h-32);
       ctx.fillStyle="#181b20";ctx.fillRect(0,0,w,h);ctx.strokeStyle="#3c4653";ctx.lineWidth=1;
       for(let i=0;i<=4;i++){ctx.beginPath();ctx.moveTo(X(i/4),0);ctx.lineTo(X(i/4),h);ctx.stroke();}
-      for(const v of [0,.5,1]){ctx.beginPath();ctx.moveTo(0,Y(v));ctx.lineTo(w,Y(v));ctx.stroke();}
+      for(const v of isSpeed?[0,high/2,high*.9]:[0,.5,1]){ctx.beginPath();ctx.moveTo(0,Y(v));ctx.lineTo(w,Y(v));ctx.stroke();}
       ctx.strokeStyle="#78b8ff";ctx.lineWidth=2.5;ctx.beginPath();samples.forEach((s,i)=>i?ctx.lineTo(X(i/(samples.length-1)),Y(s)):ctx.moveTo(X(0),Y(s)));ctx.stroke();
-      if(ease.value==="custom"){ctx.strokeStyle="#f5b85c";for(const [x,y,hx,hy] of [[0,0,this.custom.x1,this.custom.y1],[1,1,this.custom.x2,this.custom.y2]]){ctx.beginPath();ctx.moveTo(X(x),Y(y));ctx.lineTo(X(hx),Y(hy));ctx.stroke();ctx.fillStyle="#f5b85c";ctx.beginPath();ctx.arc(X(hx),Y(hy),5,0,Math.PI*2);ctx.fill();}}
+      if(ease.value==="custom"&&!isSpeed){ctx.strokeStyle="#f5b85c";for(const [x,y,hx,hy] of [[0,0,this.custom.x1,this.custom.y1],[1,1,this.custom.x2,this.custom.y2]]){ctx.beginPath();ctx.moveTo(X(x),Y(y));ctx.lineTo(X(hx),Y(hy));ctx.stroke();ctx.fillStyle="#f5b85c";ctx.beginPath();ctx.arc(X(hx),Y(hy),5,0,Math.PI*2);ctx.fill();}}
       return {X,Y,low,high};
    };
    let drag=null,dragScale=null;
-   curveCanvas.onpointerdown=e=>{if(ease.value!=="custom")return;const box=curveCanvas.getBoundingClientRect(),x=(e.clientX-box.left)*curveCanvas.width/box.width,y=(e.clientY-box.top)*curveCanvas.height/box.height;const g=draw();const distances=[1,2].map(i=>Math.hypot(g.X(this.custom["x"+i])-x,g.Y(this.custom["y"+i])-y));const i=distances[0]<distances[1]?1:2;if(distances[i-1]>25)return;drag=i;dragScale=g;curveCanvas.setPointerCapture(e.pointerId);};
+   curveCanvas.onpointerdown=e=>{if(ease.value!=="custom"||this.graphMode==="speed")return;const box=curveCanvas.getBoundingClientRect(),x=(e.clientX-box.left)*curveCanvas.width/box.width,y=(e.clientY-box.top)*curveCanvas.height/box.height;const g=draw();const distances=[1,2].map(i=>Math.hypot(g.X(this.custom["x"+i])-x,g.Y(this.custom["y"+i])-y));const i=distances[0]<distances[1]?1:2;if(distances[i-1]>25)return;drag=i;dragScale=g;curveCanvas.setPointerCapture(e.pointerId);};
    curveCanvas.onpointermove=e=>{if(!drag)return;const box=curveCanvas.getBoundingClientRect(),x=(e.clientX-box.left)*curveCanvas.width/box.width,y=(e.clientY-box.top)*curveCanvas.height/box.height;const g=dragScale;this.custom={...this.custom,["x"+drag]:Math.max(0,Math.min(1,(x-18)/(curveCanvas.width-36))),["y"+drag]:Math.max(-2,Math.min(3,g.low+(curveCanvas.height-16-y)/(curveCanvas.height-32)*(g.high-g.low)))};for(const [name,input] of handleFields)input.value=this.custom[name].toFixed(3);draw();};
    curveCanvas.onpointerup=curveCanvas.onpointercancel=()=>{drag=null;dragScale=null;};
    const setValue=()=>{const meta=this.properties.find(p=>p.id===property.value);value.min=meta.min;value.max=meta.max;value.value=Number(sample_curve(JSON.stringify(meta.path.length?meta.path.reduce((o,k)=>o[k],clip):clip[property.value]),getTick()).toFixed(5));};
    const refreshGraph=mountValueGraph(section,{clip,meta:()=>this.properties.find(p=>p.id===property.value),getTick,edit:this.edit,status:this.status});
    property.onchange=()=>{this.property=property.value;setValue();refreshGraph();};
-   ease.onchange=()=>{this.easing=ease.value;draw();};
+   graphMode.onchange=()=>{this.graphMode=graphMode.value;draw();};
+   ease.onchange=()=>{this.easing=ease.value;if(ease.value==="custom"){this.graphMode="value";graphMode.value="value";}draw();};
+   button(section,"Edit selected curve parameters",run(()=>{
+      const e=currentEasing();
+      if(e.type==="temporal_bezier"){this.temporal={...e};this.easing=ease.value="temporal";for(const [k,i,scale] of temporalInputs)i.value=e[k]*scale;}
+      else if(e.type==="damped_spring"){this.spring={...e};this.easing=ease.value="physical";for(const [k,i] of springInputs)i.value=e[k];}
+      else if(e.type==="cubic_bezier"){this.custom={...e};this.easing=ease.value="custom";for(const [k,i] of handleFields)i.value=e[k];this.graphMode=graphMode.value="value";}
+      else throw Error("This named curve has no editable handles; choose custom temporal, spring or Bézier.");
+      draw();
+   }));
    button(section,"Set key at playhead",run(()=>{this.edit([{op:"set_keyframe",id:clip.id,property:property.value,key:{tick:getTick(),value:Number(value.value),easing:currentEasing()}}]);}));
    button(section,"Remove key at playhead",run(()=>this.edit([{op:"remove_keyframe",id:clip.id,property:property.value,tick:getTick()}])));
    section.append(node("h2","Create reusable presets"));
