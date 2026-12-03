@@ -85,3 +85,18 @@ i=json.load(open('caption-output-info.json'))
 assert i['video'] and i['audio'] and i['width']==160 and i['height']==90
 PY
 sha256sum -c input.sha256
+
+# TTS Render v1 manifest uses sample indices in the original audio domain.
+cp project.json tts-project.json
+cat > word-timing.json <<'JSON'
+{"schema_version":1,"alignment_method":"qwen3-forced-aligner-0.6b-q8","sample_rate":44100,"duration_samples":44100,"transcript_coverage_matches":true,"words":[{"text":"ONE","start_sample":0,"end_sample":11025},{"text":"TWO","start_sample":11025,"end_sample":22050},{"text":"THREE","start_sample":22050,"end_sample":33075},{"text":"FOUR","start_sample":33075,"end_sample":44100}]}
+JSON
+"$bin" caption-import tts-project.json word-timing.json --clip clip --words-per-caption 2 --font-id 7b2a2ee8f09aa0b57ad689dac5a64efc4a04fc367684fce1600986d138619ef6
+python3 - <<'PY'
+import json
+a=json.load(open('tts-project.json'))['captions']
+b=json.load(open('caption-project.json'))['captions']
+assert a==b, 'TTS sample-clock and timeline-clock imports must produce identical captions'
+PY
+"$bin" preview tts-project.json tts-preview.png --frame 15 --acceleration cpu
+cmp caption-preview.png tts-preview.png
