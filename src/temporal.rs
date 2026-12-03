@@ -19,14 +19,22 @@ impl MotionBlur{
 /// Centered shutter. Sample at the center of equally-sized time bins, clamp at
 /// project boundaries, and retain duplicates so edge weights stay correct.
 pub fn frame_ticks(p:&Project,frame:u64)->Result<Vec<i64>>{
- let tick=p.fps.frame_tick(frame)?;ensure!(tick>=0&&tick<p.duration,"Frame outside project");
+ export_ticks(p,frame,p.fps,0,p.duration)
+}
+/// Independent delivery rate and in/out range. No timeline edits are made.
+pub fn export_ticks(p:&Project,frame:u64,rate:crate::Rate,start:i64,end:i64)->Result<Vec<i64>>{
+ ensure!(rate.num>0&&rate.den>0&&f64::from(rate.num)/f64::from(rate.den)<=240.0,"Invalid output rate");
+ ensure!(start>=0&&start<end&&end<=p.duration,"Invalid delivery range");
+ let relative=rate.frame_tick(frame)?;
+ let tick=start.checked_add(relative).context("Frame time overflow")?;
+ ensure!(tick>=start&&tick<end,"Frame outside delivery range");
  let settings=p.motion_blur;settings.validate(p.width,p.height)?;
  if !settings.enabled(){return Ok(vec![tick])}
- let next=p.fps.frame_tick(frame.checked_add(1).context("Frame overflow")?)?;
- let span=i128::from(next-tick);let n=i128::from(settings.samples);let angle=i128::from(settings.shutter_angle);
+ let next=rate.frame_tick(frame.checked_add(1).context("Frame overflow")?)?;
+ let span=i128::from(next-relative);let n=i128::from(settings.samples);let angle=i128::from(settings.shutter_angle);
  Ok((0..n).map(|i|{
   let offset=(2*i+1-n)*span*angle/(2*n*360);
-  (i128::from(tick)+offset).clamp(0,i128::from(p.duration-1)) as i64
+  (i128::from(tick)+offset).clamp(i128::from(start),i128::from(end-1)) as i64
  }).collect())
 }
 /// All completed compositor frames are opaque RGBA8. Average complete frames in
@@ -60,6 +68,14 @@ impl Accumulator{
   assert_eq!(frame_ticks(&p,0).unwrap(),vec![0,0,500,1500]);assert_eq!(frame_ticks(&p,1).unwrap(),vec![6500,7500,8500,9500]);
   p.fps=Rate{num:30000,den:1001};assert_eq!(frame_ticks(&p,1).unwrap(),vec![6507,7508,8508,9509]);
   assert!(frame_ticks(&p,100).is_err());p.motion_blur.samples=17;assert!(p.validate().is_err());
+ }
+ #[test]fn delivery_rate_and_range_are_independent(){
+  let mut p=Project::new(64,64,Rate{num:30,den:1},240000);
+  assert_eq!(export_ticks(&p,1,Rate{num:60,den:1},120000,180000).unwrap(),vec![124000]);
+  p.motion_blur=MotionBlur{samples:4,shutter_angle:180};
+  assert_eq!(export_ticks(&p,0,Rate{num:60,den:1},120000,180000).unwrap(),vec![120000,120000,120250,120750]);
+  assert!(export_ticks(&p,15,Rate{num:60,den:1},120000,180000).is_err());
+  assert_eq!(p.fps.num,30);assert_eq!(p.duration,240000);
  }
  #[test]fn rounded_accumulation(){
   let mut a=Accumulator::new(1,1,4).unwrap();for v in [0,0,16,48]{a.add(&[v,0,0,255]).unwrap();}
