@@ -12,6 +12,7 @@ try{
  assert.equal(await page.locator('meta[name=editor-build]').getAttribute("content"),build);
  assert.equal(await page.locator('script[type=module]').getAttribute("src"),"assets/"+build+"/app.js");
  await page.locator("#page-deliver").click();
+ assert.equal(await page.locator("#out-format").inputValue(),"mp4");assert.equal(await page.locator("#out-codec").inputValue(),"h264");
  await page.locator("#out-backend").selectOption("webcodecs");
  assert.equal(await page.locator("#out-format option[value=mp4]").isDisabled(),false);
  await page.locator("#out-format").selectOption("mp4");
