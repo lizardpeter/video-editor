@@ -103,7 +103,9 @@ impl BrowserProject{
     pub fn caption_rgba(&mut self,index:u32,frame:u32,font:&[u8])->std::result::Result<Vec<u8>,JsValue>{
         let tick=js(self.project.fps.frame_tick(u64::from(frame)))?;self.caption_at(index,tick as f64,font)
     }
-    pub fn caption_at(&mut self,index:u32,tick:f64,font:&[u8])->std::result::Result<Vec<u8>,JsValue>{js((||{
+    pub fn caption_at(&mut self,index:u32,tick:f64,font:&[u8])->std::result::Result<Vec<u8>,JsValue>{self.caption_layer(index,tick,font,false)}
+    pub fn caption_spill_at(&mut self,index:u32,tick:f64,font:&[u8])->std::result::Result<Vec<u8>,JsValue>{self.caption_layer(index,tick,font,true)}
+    fn caption_layer(&mut self,index:u32,tick:f64,font:&[u8],spill:bool)->std::result::Result<Vec<u8>,JsValue>{js((||{
         let cap=self.project.captions.get(index as usize).context("Caption index")?;
         let tick=tick_value(tick)?;
         if tick<cap.words[0].start||tick>=cap.words.last().unwrap().end{return Ok(vec![])}
@@ -116,9 +118,10 @@ impl BrowserProject{
         }else{
             (index,hash,CaptionRaster::from_bytes(cap,font,self.project.width,self.project.height)?)
         };
-        let img=entry.2.render_at(tick);
+        let img=if spill{entry.2.light_spill_at(tick)}else{Some(entry.2.render_at(tick))};
         while self.caption_cache.len()>=2{self.caption_cache.pop_front();}
         self.caption_cache.push_back(entry);
+        let Some(img)=img else{return Ok(vec![])};
         let mut out=Vec::with_capacity(8+img.as_raw().len());out.extend(img.width().to_le_bytes());out.extend(img.height().to_le_bytes());out.extend(img.into_raw());Ok(out)
     })())}
 }
