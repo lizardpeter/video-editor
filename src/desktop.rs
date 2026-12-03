@@ -165,6 +165,33 @@ impl eframe::App for Editor {
                 if changed{w=w.max(2)&!1;h=h.max(2)&!1;self.edit(&[Edit::SetCanvas{width:w,height:h,fps}]);}
                 let mut duration=seconds(self.p.duration);if ui.add_enabled(idle,egui::DragValue::new(&mut duration).range(0.01..=86400.0).speed(0.1).suffix(" s")).changed(){self.edit(&[Edit::SetDuration{duration:(duration*TICKS_PER_SECOND as f64).round() as i64}]);}
             });
+            ui.collapsing("Narration ducking",|ui|{
+                let mut rules=self.p.ducking.clone();let mut remove=None;
+                ui.add_enabled_ui(idle,|ui|{
+                    for (i,rule) in rules.iter_mut().enumerate(){
+                        ui.push_id(("ducking",i),|ui|{
+                            ui.label(format!("Rule {}",i+1));
+                            ui.add(egui::DragValue::new(&mut rule.source_track).prefix("Narration track "));
+                            ui.add(egui::DragValue::new(&mut rule.target_track).prefix("Music track "));
+                            ui.horizontal(|ui|{ui.selectable_value(&mut rule.source,video_editor::DuckSource::Words,"Linked words");ui.selectable_value(&mut rule.source,video_editor::DuckSource::Clips,"Whole clips");});
+                            ui.add(egui::Slider::new(&mut rule.reduction_db,0.0..=60.0).text("Reduction dB"));
+                            for (name,ticks) in [("Attack",&mut rule.attack_ticks),("Hold",&mut rule.hold_ticks),("Release",&mut rule.release_ticks)]{
+                                let mut ms=*ticks as f64/240.0;
+                                if ui.add(egui::DragValue::new(&mut ms).range(0.0..=5000.0).prefix(name).suffix(" ms")).changed(){*ticks=(ms*240.0).round() as i64;}
+                            }
+                            if ui.button("Remove rule").clicked(){remove=Some(i);}
+                            ui.separator();
+                        });
+                    }
+                    if ui.add_enabled(rules.len()<32,egui::Button::new("Add ducking rule")).clicked(){
+                        let target=(0..32).find(|t|!rules.iter().any(|r|r.target_track==*t)).unwrap_or(32);
+                        rules.push(video_editor::DuckingRule{target_track:target,source_track:if target==1{0}else{1},..Default::default()});
+                    }
+                });
+                if let Some(i)=remove{rules.remove(i);}
+                if rules!=self.p.ducking{self.edit(&[Edit::SetDucking{rules}]);}
+                ui.label("Linked word timings follow narration edits. Whole clip mode ducks during the entire clip.");
+            });
             ui.collapsing("Render quality",|ui|{
                 let mut settings=self.p.motion_blur;
                 ui.add_enabled_ui(idle,|ui|{ui.add(egui::Slider::new(&mut settings.samples,1..=16).text("Shutter samples"));ui.add(egui::Slider::new(&mut settings.shutter_angle,0..=360).text("Shutter angle"));});
