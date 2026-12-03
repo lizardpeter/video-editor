@@ -23,12 +23,17 @@ function releaseCore(ff,names){
 
 export const formats={
  mp4:{extension:"mp4",type:"video/mp4",video:["-c:v","libx264","-pix_fmt","yuv420p"],audio:"aac"},
- webm:{extension:"webm",type:"video/webm",video:["-c:v","libvpx-vp9","-pix_fmt","yuv420p"],audio:"libopus"},
- mov:{extension:"mov",type:"video/quicktime",video:["-c:v","prores_ks","-profile:v","3","-pix_fmt","yuv422p10le"],audio:"pcm_s16le"}
+ webm:{extension:"webm",type:"video/webm",video:["-c:v","libvpx-vp9","-pix_fmt","yuv420p"],audio:"copy"},
+ mov:{extension:"mov",type:"video/quicktime",video:["-c:v","prores_ks","-profile:v","3","-pix_fmt","yuv422p10le"],audio:"pcm_s16le"},
+ mov4444:{extension:"mov",type:"video/quicktime",video:["-c:v","prores_ks","-profile:v","4","-pix_fmt","yuva444p10le","-alpha_bits","16"],audio:"pcm_f32le",alpha:true},
+ "webm-alpha":{extension:"webm",type:"video/webm",video:["-c:v","libvpx-vp9","-pix_fmt","yuva420p","-auto-alt-ref","0"],audio:"copy",alpha:true},
+ gif:{extension:"gif",type:"image/gif",video:["-c:v","gif","-vf","split[a][b];[a]palettegen=stats_mode=single:reserve_transparent=1[p];[b][p]paletteuse=new=1:alpha_threshold=128","-loop","0"],audio:null,alpha:true}
 };
-export async function exportFFmpeg({width,height,fpsNum,fpsDen,frames,render,pcm=null,signal,progress=()=>{},format="mp4",quality=18,preset="fast",audioBitrate=192000,bitrate=null,colorRange="auto"}){
+export async function exportFFmpeg({width,height,fpsNum,fpsDen,frames,render,pcm=null,signal,progress=()=>{},format="mp4",quality=18,preset="fast",audioBitrate=192000,bitrate=null,colorRange="auto",transparent=false}){
  const f=formats[format];if(!f)throw Error("Unknown FFmpeg format");
  if(!["auto","limited","full"].includes(colorRange))throw Error("Invalid output color range");
+ if(transparent&&!f.alpha)throw Error("Selected container cannot preserve alpha");
+ if(format==="gif"&&(pcm||colorRange!=="auto"))throw Error("GIF is silent RGB palette animation; no YUV range override");
  if(![width,height,fpsNum,fpsDen,frames].every(Number.isSafeInteger)||width<2||height<2||width%2||height%2||fpsNum<1||fpsDen<1||frames<1||frames>1000000)throw Error("Invalid FFmpeg export geometry");
  if(!Number.isInteger(quality)||quality<0||quality>51||!["ultrafast","veryfast","fast","medium","slow"].includes(preset))throw Error("Invalid FFmpeg quality or preset");
  if(!Number.isInteger(audioBitrate)||audioBitrate<32000||audioBitrate>320000)throw Error("Invalid audio bitrate");
@@ -51,14 +56,19 @@ export async function exportFFmpeg({width,height,fpsNum,fpsDen,frames,render,pcm
    }
    ff.FS.writeFile("frames.rgba",raw);
    const args=["-hide_banner","-y","-f","rawvideo","-pixel_format","rgba","-video_size",width+"x"+height,"-framerate",fpsNum+"/"+fpsDen,"-i","frames.rgba"];
-   if(pcm){ff.FS.writeFile("mix.wav",new Uint8Array(await wav(pcm).arrayBuffer()));args.push("-i","mix.wav","-map","0:v:0","-map","1:a:0");}
+   if(pcm){
+     // Encode Opus through WebCodecs, not the crashing WASM libopus encoder.
+     const input=f.audio==="copy"?"mix.opus":"mix.wav";
+     const audioBlob=f.audio==="copy"?(await exportOggOpus({pcm,bitrate:audioBitrate,signal})).blob:wav(pcm);
+     ff.FS.writeFile(input,new Uint8Array(await audioBlob.arrayBuffer()));args.push("-i",input,"-map","0:v:0","-map","1:a:0");
+   }
    else args.push("-map","0:v:0","-an");
    args.push(...f.video);
    if(colorRange!=="auto"){const range=colorRange==="full"?"pc":"tv";args.push("-vf","scale=in_range=pc:out_range="+range+":out_color_matrix=bt709","-color_range",range,"-colorspace","bt709","-color_primaries","bt709","-color_trc","iec61966-2-1");}
    if(format==="mp4"){args.push("-preset",preset);if(bitrate===null)args.push("-crf",String(quality));}
-   if(format==="webm"){args.push("-deadline","good","-cpu-used",preset==="slow"?"1":"4");if(bitrate===null)args.push("-crf",String(quality),"-b:v","0");}
-   if(bitrate!==null&&format!=="mov")args.push("-b:v",String(bitrate));
-   if(pcm){args.push("-c:a",f.audio);if(format!=="mov")args.push("-b:a",String(audioBitrate));}
+   if(f.extension==="webm"){args.push("-deadline","good","-cpu-used",preset==="slow"?"1":"4");if(bitrate===null)args.push("-crf",String(quality),"-b:v","0");}
+   if(bitrate!==null&&f.extension!=="mov"&&format!=="gif")args.push("-b:v",String(bitrate));
+   if(pcm){args.push("-c:a",f.audio);if(f.audio==="aac")args.push("-b:a",String(audioBitrate));}
    if(format==="mp4")args.push("-movflags","+faststart");
    const name="output."+f.extension;args.push(name);
    let last="";ff.setLogger(({message})=>{last=message;});ff.setProgress(()=>{});
@@ -68,7 +78,7 @@ export async function exportFFmpeg({width,height,fpsNum,fpsDen,frames,render,pcm
    const data=ff.FS.readFile(name);signal?.throwIfAborted();
    if(!(data instanceof Uint8Array)||!data.length)throw Error("Empty FFmpeg output");
    return {blob:new Blob([data],{type:f.type}),extension:f.extension,codec:f.video[1],preference:"software",frames};
- }finally{releaseCore(ff,["frames.rgba","mix.wav","output."+f.extension]);}
+ }finally{releaseCore(ff,["frames.rgba","mix.wav","mix.opus","output."+f.extension]);}
 }
 
 
