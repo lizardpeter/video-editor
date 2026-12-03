@@ -45,6 +45,8 @@ jobs:
           path: |
             web/web-workspace-*.png
             web/web-title.png
+            web/web-caption-*.png
+            web/web-futura.png
           if-no-files-found: ignore
       - run: bash scripts/package-web.sh
       - uses: actions/upload-artifact@v4
