@@ -14,7 +14,7 @@ pub fn sample_floor(tick:i64)->Result<u64>{
     u64::try_from(i128::from(tick)*i128::from(RATE)/i128::from(TICKS_PER_SECOND)).context("Audio time overflow")
 }
 #[derive(Debug,Clone,Serialize)]
-pub struct Span{pub asset:String,pub track:i32,pub source_sample:u64,pub output_offset:u64,pub frames:u64,pub gain:f64,pub local_tick:i64,pub duration:i64,pub fade_in:i64,pub fade_out:i64,pub fade_offset:i64,pub fade_duration:i64,#[serde(skip)]pub volume:crate::animation::Curve,#[serde(skip)]pub pan:crate::animation::Curve}
+pub struct Span{pub clip_id:String,pub asset:String,pub track:i32,pub source_sample:u64,pub output_offset:u64,pub frames:u64,pub gain:f64,pub local_tick:i64,pub duration:i64,pub fade_in:i64,pub fade_out:i64,pub fade_offset:i64,pub fade_duration:i64,#[serde(skip)]pub volume:crate::animation::Curve,#[serde(skip)]pub pan:crate::animation::Curve}
 pub fn plan(p:&Project,start:u64,frames:u64)->Result<Vec<Span>>{
     let end=start.checked_add(frames).context("Audio range overflow")?.min(sample_ceil(p.duration)?);
     let mut spans=vec![];
@@ -29,7 +29,7 @@ pub fn plan(p:&Project,start:u64,frames:u64)->Result<Vec<Span>>{
         // sample boundary retains exactly the same source-sample mapping.
         let source_sample=sample_floor(c.source_in.checked_add(local_tick).context("Source sample overflow")?)?;
         let env=c.envelope();
-        spans.push(Span{asset:c.asset.clone(),track:c.track,source_sample,output_offset:left-start,frames:right-left,gain:c.gain,local_tick,duration:c.duration,fade_in:c.fade_in,fade_out:c.fade_out,fade_offset:env.offset,fade_duration:env.duration,volume:c.volume.clone(),pan:c.pan.clone()});
+        spans.push(Span{clip_id:c.id.clone(),asset:c.asset.clone(),track:c.track,source_sample,output_offset:left-start,frames:right-left,gain:c.gain,local_tick,duration:c.duration,fade_in:c.fade_in,fade_out:c.fade_out,fade_offset:env.offset,fade_duration:env.duration,volume:c.volume.clone(),pan:c.pan.clone()});
     }
     Ok(spans)
 }
@@ -88,9 +88,9 @@ where F:FnMut(&Span)->Result<Vec<f32>>{
 }
 pub fn mix_unclamped<F>(p:&Project,start:u64,frames:usize,read:F)->Result<Vec<f64>>
 where F:FnMut(&Span)->Result<Vec<f32>>{
-    mix_tracks(p,start,frames,read,None)
+    mix_tracks(p,start,frames,read,None,None)
 }
-fn mix_tracks<F>(p:&Project,start:u64,frames:usize,mut read:F,mut effects:Option<&mut std::collections::BTreeMap<i32,crate::master_audio::Processor>>)->Result<Vec<f64>>
+fn mix_tracks<F>(p:&Project,start:u64,frames:usize,mut read:F,mut effects:Option<&mut std::collections::BTreeMap<i32,crate::master_audio::Processor>>,mut clip_effects:Option<&mut std::collections::BTreeMap<String,crate::master_audio::Processor>>)->Result<Vec<f64>>
 where F:FnMut(&Span)->Result<Vec<f32>>{
     if frames>BLOCK{bail!("Audio block exceeds {BLOCK} frames")}
     let mut acc=vec![0.0_f64;frames*CHANNELS];
@@ -110,10 +110,15 @@ where F:FnMut(&Span)->Result<Vec<f32>>{
         let n=usize::try_from(span.frames)?*CHANNELS;
         let data=read(&span)?;
         if data.len()>n||data.len()%CHANNELS!=0{bail!("Invalid PCM source block")}
+        let clip_pcm=if let Some(chain)=clip_effects.as_mut().and_then(|e|e.get_mut(&span.clip_id)){
+            let mut pcm=vec![0.0;n];for (dst,&src) in pcm.iter_mut().zip(&data){if src.is_finite(){*dst=f64::from(src);}}
+            chain.process(&mut pcm)?;Some(pcm)
+        }else{None};
         let at=usize::try_from(span.output_offset)?*CHANNELS;
         let duck_gain=duck.get(&span.track);
         let bus=processed.get_mut(&span.track).unwrap_or(&mut acc);
-        for (i,(dst,src)) in bus[at..at+data.len()].chunks_exact_mut(CHANNELS).zip(data.chunks_exact(CHANNELS)).enumerate(){
+        let count=clip_pcm.as_ref().map_or(data.len(),|p|p.len());
+        for (i,dst) in bus[at..at+count].chunks_exact_mut(CHANNELS).enumerate(){
             let local=span.local_tick+5*i as i64;
             let env_tick=span.fade_offset+local;
             let fade_in=if span.fade_in==0{1.0}else{(env_tick as f64/span.fade_in as f64).clamp(0.0,1.0)};
@@ -123,7 +128,7 @@ where F:FnMut(&Span)->Result<Vec<f32>>{
             let pan=if pan.is_finite(){pan.clamp(-1.0,1.0)}else{0.0};
             let gain=span.gain.clamp(0.0,64.0)*fade_in*fade_out*volume*duck_gain.map_or(1.0,|g|g[at/CHANNELS+i]);
             let balance=[1.0-pan.max(0.0),1.0+pan.min(0.0)];
-            for (ch,(a,&s)) in dst.iter_mut().zip(src).enumerate(){if s.is_finite(){*a+=f64::from(s)*gain*balance[ch];}}
+            for (ch,a) in dst.iter_mut().enumerate(){let idx=i*CHANNELS+ch;let s=clip_pcm.as_ref().map_or_else(||f64::from(data[idx]),|p|p[idx]);if s.is_finite(){*a+=s*gain*balance[ch];}}
         }
     }
     if let Some(chains)=effects.as_mut(){
@@ -140,11 +145,12 @@ where F:FnMut(&Span)->Result<Vec<f32>>{
 /// timeline zero (or any start if all effects are bypassed).
 pub struct TimelineMixer{
     tracks:std::collections::BTreeMap<i32,crate::master_audio::Processor>,
+    clips:std::collections::BTreeMap<String,crate::master_audio::Processor>,
     master:crate::master_audio::Processor,
     next:u64,active:bool,
 }
 pub fn effects_active(p:&Project)->bool{
-    p.master_audio.active()||p.track_audio.iter().any(|(&t,s)|p.track_audible(t)&&s.active())
+    p.master_audio.active()||p.track_audio.iter().any(|(&t,s)|p.track_audible(t)&&s.active())||p.clips.iter().any(|c|p.track_audible(c.track)&&c.gain>0.0&&c.audio_effects.active()&&{let a=&p.assets[&c.asset];a.kind==MediaKind::Audio||a.kind==MediaKind::Video&&a.has_audio})
 }
 impl TimelineMixer{
     pub fn new(p:&Project)->Result<Self>{
@@ -152,12 +158,20 @@ impl TimelineMixer{
         for (&id,settings) in &p.track_audio{
             if p.track_audible(id)&&settings.active(){tracks.insert(id,crate::master_audio::Processor::new(settings)?);}
         }
-        Ok(Self{tracks,master:crate::master_audio::Processor::new(&p.master_audio)?,next:0,active:effects_active(p)})
+        Ok(Self{tracks,clips:Default::default(),master:crate::master_audio::Processor::new(&p.master_audio)?,next:0,active:effects_active(p)})
     }
     pub fn next(&self)->u64{self.next}
     pub fn block<F>(&mut self,p:&Project,start:u64,frames:usize,read:F)->Result<Vec<f64>> where F:FnMut(&Span)->Result<Vec<f32>>{
         if self.active&&start!=self.next{bail!("Audio effects require consecutive blocks from timeline zero")}
-        let mut pcm=mix_tracks(p,start,frames,read,Some(&mut self.tracks))?;
+        // Create clip processors only during their active interval; state
+        // starts at the clip in-point and never extends beyond its out-point.
+        let spans=plan(p,start,frames as u64)?;
+        let active_ids:std::collections::BTreeSet<_>=spans.iter().map(|s|s.clip_id.as_str()).collect();
+        self.clips.retain(|id,_|active_ids.contains(id.as_str()));
+        for c in &p.clips{if active_ids.contains(c.id.as_str())&&c.audio_effects.active()&&!self.clips.contains_key(&c.id){
+            self.clips.insert(c.id.clone(),crate::master_audio::Processor::new(&c.audio_effects)?);
+        }}
+        let mut pcm=mix_tracks(p,start,frames,read,Some(&mut self.tracks),Some(&mut self.clips))?;
         if self.active{self.master.process(&mut pcm)?;}
         self.next=start.checked_add(frames as u64).context("Audio state overflow")?;Ok(pcm)
     }
