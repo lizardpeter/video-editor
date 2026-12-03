@@ -108,7 +108,7 @@ impl CaptionPreset{
         let mut s=CaptionStyle::default();
         match self{
             Self::Classic=>{},
-            Self::Creator=>{s.size_ratio=0.075;s.word_pop=0.16;s.pop_mode=CaptionPop::Spring;s.shadow_opacity=180;s.auto_fit=true;s.max_lines=2;s.center_lines=true;},
+            Self::Creator=>{s.size_ratio=0.075;s.word_pop=0.16;s.pop_mode=CaptionPop::Spring;s.shadow_opacity=180;s.auto_fit=true;s.max_lines=2;s.center_lines=true;s.enter_ticks=19200;s.exit_ticks=14400;s.transition_slide_em=0.18;},
             Self::Impact=>{s.size_ratio=0.09;s.word_pop=0.25;s.pop_mode=CaptionPop::Punch;s.outline_em=0.085;s.shadow_opacity=200;s.auto_fit=true;s.max_lines=2;s.center_lines=true;},
             Self::HighlightPill=>{s.size_ratio=0.065;s.highlight=[18,20,24];s.active_background=[255,224,0,255];s.background_pad_em=0.13;s.background_radius_em=0.12;s.outline_em=0.0;s.word_pop=0.10;s.pop_mode=CaptionPop::Punch;s.auto_fit=true;s.max_lines=2;s.center_lines=true;},
         }
@@ -126,15 +126,17 @@ pub struct CaptionStyle{
     pub offset_x:f64,pub offset_y:f64,
     pub pop_mode:CaptionPop,pub auto_fit:bool,pub max_lines:u32,pub center_lines:bool,
     pub active_background:[u8;4],pub background_pad_em:f64,pub background_radius_em:f64,
+    /// Independent group entry and exit durations; zero disables the transition.
+    pub enter_ticks:i64,pub exit_ticks:i64,pub transition_slide_em:f64,
 }
 impl Default for CaptionStyle{
-    fn default()->Self{Self{size_ratio:0.0625,fill:[255,255,255],highlight:[255,224,0],outline:[0,0,0],outline_em:1.0/18.0,shadow:[0,0,0],shadow_opacity:0,shadow_x_em:0.04,shadow_y_em:0.08,word_pop:0.0,pop_ticks:48000,offset_x:0.0,offset_y:0.0,pop_mode:CaptionPop::Sine,auto_fit:false,max_lines:0,center_lines:false,active_background:[255,224,0,0],background_pad_em:0.12,background_radius_em:0.10}}
+    fn default()->Self{Self{size_ratio:0.0625,fill:[255,255,255],highlight:[255,224,0],outline:[0,0,0],outline_em:1.0/18.0,shadow:[0,0,0],shadow_opacity:0,shadow_x_em:0.04,shadow_y_em:0.08,word_pop:0.0,pop_ticks:48000,offset_x:0.0,offset_y:0.0,pop_mode:CaptionPop::Sine,auto_fit:false,max_lines:0,center_lines:false,active_background:[255,224,0,0],background_pad_em:0.12,background_radius_em:0.10,enter_ticks:0,exit_ticks:0,transition_slide_em:0.0}}
 }
 impl CaptionStyle{
     pub fn valid(&self)->bool{
         (0.01..=0.15).contains(&self.size_ratio)&&(0.0..=0.15).contains(&self.outline_em)
         &&(-0.5..=0.5).contains(&self.shadow_x_em)&&(-0.5..=0.5).contains(&self.shadow_y_em)
-        &&(0.0..=0.5).contains(&self.word_pop)&&(1..=240000).contains(&self.pop_ticks)&&(-1.0..=1.0).contains(&self.offset_x)&&(-1.0..=1.0).contains(&self.offset_y)&&self.max_lines<=8&&(0.0..=0.5).contains(&self.background_pad_em)&&(0.0..=0.5).contains(&self.background_radius_em)
+        &&(0.0..=0.5).contains(&self.word_pop)&&(1..=240000).contains(&self.pop_ticks)&&(-1.0..=1.0).contains(&self.offset_x)&&(-1.0..=1.0).contains(&self.offset_y)&&self.max_lines<=8&&(0.0..=0.5).contains(&self.background_pad_em)&&(0.0..=0.5).contains(&self.background_radius_em)&&(0..=240000).contains(&self.enter_ticks)&&(0..=240000).contains(&self.exit_ticks)&&(-1.0..=1.0).contains(&self.transition_slide_em)
     }
     /// Shared placement for all render paths. Clamp the whole caption to the canvas.
     pub fn position(&self,canvas_w:u32,canvas_h:u32,w:u32,h:u32)->(i32,i32){
@@ -142,6 +144,15 @@ impl CaptionStyle{
         let x=max_x/2+(self.offset_x*f64::from(canvas_w)).round() as i32;
         let y=max_y-canvas_h as i32/12+(self.offset_y*f64::from(canvas_h)).round() as i32;
         (x.clamp(0,max_x),y.clamp(0,max_y))
+    }
+    pub fn group_transition(&self,start:i64,end:i64,tick:i64)->(f64,f64){
+        if self.enter_ticks==0&&self.exit_ticks==0{return (1.0,0.0)}
+        if tick<start||tick>=end{return (0.0,0.0)}
+        let span=(end-start).max(1);
+        let enter=self.enter_ticks.min(span/2);let exit=self.exit_ticks.min(span/2);
+        let incoming=if enter>0{crate::animation::Easing::PowerOut{exponent:3.0}.sample((tick-start) as f64/enter as f64)}else{1.0};
+        let outgoing=if exit>0{crate::animation::Easing::PowerOut{exponent:2.0}.sample((end-tick) as f64/exit as f64)}else{1.0};
+        (incoming*outgoing,self.transition_slide_em*(outgoing-incoming))
     }
     pub fn scale_at(&self,word:&Word,tick:i64)->f64{
         if tick<word.start||tick>=word.end{return 1.0}
