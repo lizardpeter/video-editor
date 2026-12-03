@@ -43,3 +43,5 @@ h2{font-size:12px;font-weight:650;margin:0 0 10px}.media-actions{display:flex;fl
 .export-result-actions a.primary{background:#dba360;color:#171717;border-color:#dba360;font-weight:600}
 
 #view.transparent-canvas{background:repeating-conic-gradient(#3b3d41 0 25%,#55585d 0 50%) 0/24px 24px}
+
+#export-result-image{display:block;max-width:100%;max-height:55dvh;object-fit:contain;margin:auto;background:repeating-conic-gradient(#353535 0 25%,#555 0 50%) 0/20px 20px}#export-result-image[hidden],#export-result-video[hidden]{display:none}
