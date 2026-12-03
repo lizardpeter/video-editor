@@ -50,3 +50,13 @@ Shared `timeline::drag` generates validated ordinary move or trim-window operati
 
 ## Additional motion pack
 `presets/motion.json` adds 24 exact power, circular, back and bounce easing variants, and 12 reusable motion recipes. They use the same Rust evaluation path as all other curves, in native and WebAssembly. Power exponent is constrained to 1–12; back overshoot to 0–6. Recipes are ordinary editable keyframes, not opaque effects. A loop-style preset is one cycle, not an implicit repeat.
+
+## Studio motion: speed graphs, temporal influence and physical springs
+
+For a broadcast/social motion-graphics style, use studio.fast-settle. The normalized time controls are (0.12,0,0.15,1), corresponding to outgoing influence 12%, incoming influence 85%, and zero endpoint velocity. It launches rapidly from rest and decelerates smoothly. Studio.ultra-settle exaggerates this; studio.sculpted and studio.symmetric give a sharper middle acceleration with long anticipation/settling. These are authored house curves, not measured creator-specific curves.
+
+Temporal Bézier stores outgoing/incoming influence as fractions (0.001–1) and endpoint velocities normalized to displacement per segment duration (-16 to 16). Conversion: x1=outgoing influence, y1=x1*outgoing velocity, x2=1-incoming influence, y2=1-incoming influence*incoming velocity. For a scalar displacement D over seconds T, normalized velocity v corresponds to D*v/T property units per second. This represents scalar temporal handles, not spatial path tangents. A speed graph displays signed interval-average velocity; discontinuities are visible as finite bin spikes, not falsely continuous derivatives.
+
+DampedSpring solves the classical unit-mass oscillator from rest, with damping ratio 0.05–2 and natural cycles 0.25–8 over the segment. Under-, critical and over-damped branches are supported. A quintic residual taper over the last quarter gives an exact settled endpoint and continuous velocity. This deliberate finishing taper is not a completely unconstrained physical simulation. All values are stateless, deterministic and serializable.
+
+References: Adobe After Effects speed/keyframe influence https://helpx.adobe.com/after-effects/desktop/animate-in-after-effects/speed-between-keyframes/speed.html ; GSAP easing families https://gsap.com/docs/v3/Eases/ ; Apple WWDC23 spring design https://developer.apple.com/videos/play/wwdc2023/10158/ .

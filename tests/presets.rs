@@ -37,3 +37,19 @@ fn project(w:u32,h:u32)->Project{
  assert!(!Easing::PowerIn{exponent:0.0}.valid());assert!(!Easing::BackOut{overshoot:f64::NAN}.valid());
  let e=Easing::BounceOut;assert_eq!(e.sample(0.0),0.0);assert!((e.sample(1.0/2.75)-1.0).abs()<1e-9);
 }
+
+#[test]fn studio_motion_rest_and_velocity_are_well_defined(){
+ let catalog=Catalog::bundled().unwrap();assert!(catalog.easings.len()>=55&&catalog.animations.len()>=62);
+ let e=catalog.easings["studio.fast-settle"].easing;
+ assert!(e.sample(0.25)>0.70&&e.sample(0.5)>0.9);
+ let b=Easing::CubicBezier{x1:0.12,y1:0.0,x2:0.15,y2:1.0};
+ for i in 0..=1000{let t=i as f64/1000.0;assert!((e.sample(t)-b.sample(t)).abs()<1e-10);}
+ let speeds=e.speed_samples(256);assert_eq!(speeds.len(),256);assert!((speeds.iter().sum::<f64>()/256.0-1.0).abs()<1e-10);
+ let peak=speeds.iter().enumerate().max_by(|a,b|a.1.total_cmp(b.1)).unwrap().0;assert!(peak<64);assert!(speeds[255]<0.01);
+ for z in [0.42,0.72,0.9999999,1.0,1.0000001,1.3,2.0]{let e=Easing::DampedSpring{damping_ratio:z,cycles:2.0};
+ assert!(e.valid());assert_eq!(e.sample(0.0),0.0);assert_eq!(e.sample(1.0),1.0);
+ assert!(e.sample(1e-6).abs()<1e-8);assert!((e.sample(1.0-1e-6)-1.0).abs()<1e-8);
+ for i in 0..=1000{assert!(e.sample(i as f64/1000.0).is_finite());}}
+ assert!(Easing::DampedSpring{damping_ratio:0.42,cycles:2.0}.sample(0.28)>1.0);
+ let invalid=Easing::TemporalBezier{outgoing_influence:0.0,incoming_influence:0.85,outgoing_velocity:0.0,incoming_velocity:0.0};assert!(!invalid.valid());
+}

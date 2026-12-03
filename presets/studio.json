@@ -1,0 +1,598 @@
+{
+  "version": 1,
+  "easings": {
+    "studio.fast-settle": {
+      "name": "Studio · Fast settle",
+      "easing": {
+        "type": "temporal_bezier",
+        "outgoing_influence": 0.12,
+        "incoming_influence": 0.85,
+        "outgoing_velocity": 0,
+        "incoming_velocity": 0
+      }
+    },
+    "studio.ultra-settle": {
+      "name": "Studio · Ultra-fast settle",
+      "easing": {
+        "type": "temporal_bezier",
+        "outgoing_influence": 0.06,
+        "incoming_influence": 0.92,
+        "outgoing_velocity": 0,
+        "incoming_velocity": 0
+      }
+    },
+    "studio.sculpted": {
+      "name": "Studio · Sculpted S",
+      "easing": {
+        "type": "temporal_bezier",
+        "outgoing_influence": 0.72,
+        "incoming_influence": 0.84,
+        "outgoing_velocity": 0,
+        "incoming_velocity": 0
+      }
+    },
+    "studio.symmetric": {
+      "name": "Studio · Symmetric cinematic",
+      "easing": {
+        "type": "temporal_bezier",
+        "outgoing_influence": 0.8,
+        "incoming_influence": 0.8,
+        "outgoing_velocity": 0,
+        "incoming_velocity": 0
+      }
+    },
+    "studio.soft-stop": {
+      "name": "Studio · Momentum stop",
+      "easing": {
+        "type": "temporal_bezier",
+        "outgoing_influence": 0.15,
+        "incoming_influence": 0.8,
+        "outgoing_velocity": 3,
+        "incoming_velocity": 0
+      }
+    },
+    "studio.launch": {
+      "name": "Studio · Accelerating exit",
+      "easing": {
+        "type": "temporal_bezier",
+        "outgoing_influence": 0.85,
+        "incoming_influence": 0.12,
+        "outgoing_velocity": 0,
+        "incoming_velocity": 0
+      }
+    },
+    "studio.spring-snappy": {
+      "name": "Studio · Snappy physical spring",
+      "easing": {
+        "type": "damped_spring",
+        "damping_ratio": 0.72,
+        "cycles": 2
+      }
+    },
+    "studio.spring-bouncy": {
+      "name": "Studio · Expressive physical spring",
+      "easing": {
+        "type": "damped_spring",
+        "damping_ratio": 0.42,
+        "cycles": 2.3
+      }
+    },
+    "studio.spring-critical": {
+      "name": "Studio · Critical physical spring",
+      "easing": {
+        "type": "damped_spring",
+        "damping_ratio": 1,
+        "cycles": 1.8
+      }
+    },
+    "studio.spring-heavy": {
+      "name": "Studio · Heavy physical spring",
+      "easing": {
+        "type": "damped_spring",
+        "damping_ratio": 1.3,
+        "cycles": 1.8
+      }
+    }
+  },
+  "animations": {
+    "studio.title-rise": {
+      "name": "Title · Fast settle rise",
+      "category": "Studio entrance",
+      "duration_ms": 600,
+      "tracks": [
+        {
+          "property": "y",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.16,
+              "easing": "studio.fast-settle"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "studio.fast-settle"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "studio.fast-settle"
+            },
+            {
+              "at": 0.35,
+              "value": 1,
+              "easing": "studio.fast-settle"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.fast-settle"
+            }
+          ]
+        }
+      ]
+    },
+    "studio.lower-third": {
+      "name": "Lower third · Gliding entrance",
+      "category": "Studio entrance",
+      "duration_ms": 650,
+      "tracks": [
+        {
+          "property": "x",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": -0.32,
+              "easing": "studio.fast-settle"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "studio.fast-settle"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "studio.fast-settle"
+            },
+            {
+              "at": 0.35,
+              "value": 1,
+              "easing": "studio.fast-settle"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.fast-settle"
+            }
+          ]
+        }
+      ]
+    },
+    "studio.title-sweep": {
+      "name": "Title · Fast sweep",
+      "category": "Studio entrance",
+      "duration_ms": 520,
+      "tracks": [
+        {
+          "property": "x",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.25,
+              "easing": "studio.ultra-settle"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "studio.ultra-settle"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "studio.ultra-settle"
+            },
+            {
+              "at": 0.35,
+              "value": 1,
+              "easing": "studio.ultra-settle"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.ultra-settle"
+            }
+          ]
+        }
+      ]
+    },
+    "studio.card-in": {
+      "name": "Card · Physical settle",
+      "category": "Studio entrance",
+      "duration_ms": 700,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.78,
+              "easing": "studio.spring-snappy"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.spring-snappy"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.78,
+              "easing": "studio.spring-snappy"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.spring-snappy"
+            }
+          ]
+        },
+        {
+          "property": "y",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.08,
+              "easing": "studio.spring-snappy"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "studio.spring-snappy"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "studio.fast-settle"
+            },
+            {
+              "at": 0.35,
+              "value": 1,
+              "easing": "studio.fast-settle"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.fast-settle"
+            }
+          ]
+        }
+      ]
+    },
+    "studio.logo": {
+      "name": "Logo · Cinematic reveal",
+      "category": "Studio entrance",
+      "duration_ms": 900,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.82,
+              "easing": "studio.sculpted"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.sculpted"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0.82,
+              "easing": "studio.sculpted"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.sculpted"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "studio.sculpted"
+            },
+            {
+              "at": 0.35,
+              "value": 1,
+              "easing": "studio.sculpted"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.sculpted"
+            }
+          ]
+        }
+      ]
+    },
+    "studio.graphic-zoom": {
+      "name": "Graphic · Rapid zoom-out settle",
+      "category": "Studio entrance",
+      "duration_ms": 800,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1.34,
+              "easing": "studio.fast-settle"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.fast-settle"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1.34,
+              "easing": "studio.fast-settle"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.fast-settle"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "studio.fast-settle"
+            },
+            {
+              "at": 0.35,
+              "value": 1,
+              "easing": "studio.fast-settle"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.fast-settle"
+            }
+          ]
+        }
+      ]
+    },
+    "studio.graphic-out": {
+      "name": "Graphic · Smooth accelerating exit",
+      "category": "Studio exit",
+      "duration_ms": 480,
+      "tracks": [
+        {
+          "property": "x",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "studio.launch"
+            },
+            {
+              "at": 1,
+              "value": 0.42,
+              "easing": "studio.launch"
+            }
+          ]
+        },
+        {
+          "property": "opacity",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "studio.launch"
+            },
+            {
+              "at": 0.5,
+              "value": 1,
+              "easing": "studio.launch"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "studio.launch"
+            }
+          ]
+        }
+      ]
+    },
+    "studio.swipe": {
+      "name": "Graphic · Sculpted swipe reveal",
+      "category": "Studio entrance",
+      "duration_ms": 650,
+      "tracks": [
+        {
+          "property": "mask_right",
+          "mode": "absolute",
+          "keys": [
+            {
+              "at": 0,
+              "value": 0,
+              "easing": "studio.sculpted"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.sculpted"
+            }
+          ]
+        }
+      ]
+    },
+    "studio.counter": {
+      "name": "Data card · Clean emphasis",
+      "category": "Studio emphasis",
+      "duration_ms": 550,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "studio.fast-settle"
+            },
+            {
+              "at": 0.26,
+              "value": 1.07,
+              "easing": "studio.spring-snappy"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.spring-snappy"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1,
+              "easing": "studio.fast-settle"
+            },
+            {
+              "at": 0.26,
+              "value": 1.07,
+              "easing": "studio.spring-snappy"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.spring-snappy"
+            }
+          ]
+        }
+      ]
+    },
+    "studio.camera-settle": {
+      "name": "Camera · Push and hold",
+      "category": "Studio camera",
+      "duration_ms": 1600,
+      "tracks": [
+        {
+          "property": "scale_x",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1.14,
+              "easing": "studio.sculpted"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.sculpted"
+            }
+          ]
+        },
+        {
+          "property": "scale_y",
+          "mode": "multiply",
+          "keys": [
+            {
+              "at": 0,
+              "value": 1.14,
+              "easing": "studio.sculpted"
+            },
+            {
+              "at": 1,
+              "value": 1,
+              "easing": "studio.sculpted"
+            }
+          ]
+        },
+        {
+          "property": "x",
+          "mode": "canvas_fraction",
+          "keys": [
+            {
+              "at": 0,
+              "value": -0.035,
+              "easing": "studio.sculpted"
+            },
+            {
+              "at": 1,
+              "value": 0,
+              "easing": "studio.sculpted"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

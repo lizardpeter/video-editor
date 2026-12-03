@@ -29,6 +29,10 @@ pub enum Easing {
     BounceOut,
     BounceIn,
     BounceInOut,
+    /// After Effects-style influence (fraction of segment) and normalized endpoint velocity.
+    TemporalBezier { outgoing_influence:f64, incoming_influence:f64, outgoing_velocity:f64, incoming_velocity:f64 },
+    /// Unit-mass damped oscillator from rest, with an exact smooth endpoint.
+    DampedSpring { damping_ratio:f64, cycles:f64 },
 }
 impl Easing {
     pub fn valid(self) -> bool {
@@ -39,8 +43,17 @@ impl Easing {
             Self::SpringSettle {damping,frequency} => (0.0..=60.0).contains(&damping)&&(0.01..=60.0).contains(&frequency),
             Self::PowerIn{exponent}|Self::PowerOut{exponent}|Self::PowerInOut{exponent}=>(1.0..=12.0).contains(&exponent),
             Self::BackIn{overshoot}|Self::BackOut{overshoot}=>(0.0..=6.0).contains(&overshoot),
+            Self::TemporalBezier{outgoing_influence,incoming_influence,outgoing_velocity,incoming_velocity}=> (0.001..=1.0).contains(&outgoing_influence)&&(0.001..=1.0).contains(&incoming_influence)&&(-16.0..=16.0).contains(&outgoing_velocity)&&(-16.0..=16.0).contains(&incoming_velocity),
+            Self::DampedSpring{damping_ratio,cycles}=>(0.05..=2.0).contains(&damping_ratio)&&(0.25..=8.0).contains(&cycles),
             _ => true,
         }
+    }
+    /// Interval-average signed speed in units of total displacement per normalized time.
+    /// This is a finite-bin speed graph, including discontinuities such as Hold/Steps.
+    pub fn speed_samples(self,count:usize)->Vec<f64>{
+        if count==0||!self.valid(){return vec![]}
+        let n=count as f64;
+        (0..count).map(|i|{let t=i as f64/n;let next=(i+1) as f64/n;(self.sample(next)-self.sample(t))*n}).collect()
     }
     pub fn sample(self, t: f64) -> f64 {
         let t = t.clamp(0.0, 1.0);
@@ -82,6 +95,19 @@ impl Easing {
             },
             Self::BounceIn=>1.0-Self::BounceOut.sample(1.0-t),
             Self::BounceInOut=>if t<0.5{0.5*Self::BounceIn.sample(2.0*t)}else{0.5+0.5*Self::BounceOut.sample(2.0*t-1.0)},
+            Self::TemporalBezier{outgoing_influence:a,incoming_influence:b,outgoing_velocity:v0,incoming_velocity:v1}=>{
+                Self::CubicBezier{x1:a,y1:a*v0,x2:1.0-b,y2:1.0-b*v1}.sample(t)
+            },
+            Self::DampedSpring{damping_ratio:z,cycles}=>{
+                let u=std::f64::consts::TAU*cycles*t;
+                // Solve x''+2*z*w*x'+w^2*(x-1)=0, with x(0)=x'(0)=0.
+                let residual=if (z-1.0).abs()<1e-6{(-u).exp()*(1.0+u)}
+                else if z<1.0{let q=(1.0-z*z).sqrt();(-z*u).exp()*((q*u).cos()+z/q*(q*u).sin())}
+                else{let q=(z*z-1.0).sqrt();let r1=-z+q;let r2=-z-q;((-r2)*(r1*u).exp()+r1*(r2*u).exp())/(r1-r2)};
+                // Taper only the final quarter, with zero first/second derivatives at both ends.
+                let fade=Self::Smootherstep.sample(((t-0.75)/0.25).clamp(0.0,1.0));
+                1.0-residual*(1.0-fade)
+            },
             // Damped oscillation, with a smooth endpoint taper (no snap at t=1).
             Self::SpringSettle{damping,frequency}=>1.0-(-damping*t).exp()*(frequency*t).cos()*(1.0-t*t*(3.0-2.0*t)),
         }
