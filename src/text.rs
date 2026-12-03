@@ -63,11 +63,11 @@ impl CaptionRaster {
         let mut bounds=vec![(i32::MAX,i32::MAX,i32::MIN,i32::MIN);cap.words.len()];
         for g in &glyphs{if g.w>0&&g.h>0{let b=&mut bounds[g.word];b.0=b.0.min(g.x);b.1=b.1.min(g.y);b.2=b.2.max(g.x+g.w as i32);b.3=b.3.max(g.y+g.h as i32);}}
         let centers:Vec<_>=bounds.iter().map(|b|if b.0==i32::MAX{(0.0,0.0)}else{((f64::from(b.0)+f64::from(b.2))/2.0,(f64::from(b.1)+f64::from(b.3))/2.0)}).collect();
-        let extra=cap.style.word_pop>0.0||cap.style.shadow_opacity>0||cap.style.outline_em>1.0/18.0||cap.style.active_background[3]>0;
+        let extra=cap.style.word_pop>0.0||cap.style.shadow_opacity>0||cap.style.outline_em>1.0/18.0||cap.style.active_background[3]>0||cap.style.transition_slide_em!=0.0;
         let pad=if extra{
             let max_word=bounds.iter().filter(|b|b.0!=i32::MAX).map(|b|(b.2-b.0).max(b.3-b.1)).max().unwrap_or(0) as f64;
             let bg=if cap.style.active_background[3]>0{cap.style.background_pad_em*(1.0+cap.style.word_pop)}else{0.0};
-            (max_word*cap.style.word_pop/2.0+f64::from(px)*(cap.style.outline_em+cap.style.shadow_x_em.abs().max(cap.style.shadow_y_em.abs())+bg)+2.0).ceil() as i32
+            (max_word*cap.style.word_pop/2.0+f64::from(px)*(cap.style.outline_em+cap.style.shadow_x_em.abs().max(cap.style.shadow_y_em.abs())+bg+cap.style.transition_slide_em.abs())+2.0).ceil() as i32
         }else{0};
         for g in &mut glyphs{g.x+=pad;g.y+=pad;}
         let centers=centers.into_iter().map(|(x,y)|(x+f64::from(pad),y+f64::from(pad))).collect();
@@ -79,7 +79,17 @@ impl CaptionRaster {
     pub fn render_at(&self,tick:i64)->RgbaImage{
         let active=self.words.iter().position(|w|w.start<=tick&&tick<w.end);
         let scale=active.map(|i|self.style.scale_at(&self.words[i],tick)).unwrap_or(1.0);
-        self.render_scaled(active,scale)
+        let mut img=self.render_scaled(active,scale);
+        let (opacity,slide)=self.style.group_transition(self.words[0].start,self.words.last().unwrap().end,tick);
+        if opacity==0.0{return RgbaImage::new(self.width,self.height)}
+        if opacity<1.0{for p in img.pixels_mut(){p[3]=(f64::from(p[3])*opacity).round() as u8;}}
+        let dy=(slide*f64::from(self.px)).round() as i32;
+        if dy==0{return img}
+        let mut moved=RgbaImage::new(self.width,self.height);
+        let stride=self.width as usize*4;
+        let src=img.as_raw();let dst=moved.as_mut();
+        for y in 0..self.height as i32{let from=y-dy;if from>=0&&from<self.height as i32{dst[y as usize*stride..(y as usize+1)*stride].copy_from_slice(&src[from as usize*stride..(from as usize+1)*stride]);}}
+        moved
     }
     pub fn render(&self,highlight:Option<usize>)->RgbaImage{self.render_scaled(highlight,1.0)}
     fn render_scaled(&self,highlight:Option<usize>,scale:f64)->RgbaImage{
