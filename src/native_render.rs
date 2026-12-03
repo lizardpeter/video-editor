@@ -176,7 +176,7 @@ fn render_attempt(p:&Project,path:&Path,out:&Path,mode:Acceleration,encoder:&cra
         cmd.args(["-vf",&filter,"-color_range",range,"-colorspace","bt709","-color_primaries","bt709","-color_trc","iec61966-2-1"]);
     }
     if format=="mp4"{cmd.args(["-c:a","aac","-b:a","192k","-movflags","+faststart"]);}
-    if format=="mov"{cmd.args(["-c:a","pcm_f32le"]);}
+    if format=="mov"{cmd.args(["-c:a","pcm_f32le","-movflags","+faststart"]);}
     cmd.args(["-f",format]).arg(&tmp).stdin(Stdio::piped()).stderr(Stdio::inherit()).stdout(Stdio::null());
     let mut child=cmd.spawn().map_err(|e|ExportError::Encoder(e.into()))?;
     let result=(||->std::result::Result<(),ExportError>{
