@@ -29,6 +29,7 @@ pub struct FadeWindow{pub offset:i64,pub duration:i64}
 pub struct Clip {
     pub id:String,pub asset:String,pub start:i64,pub source_in:i64,pub duration:i64,pub track:i32,
     #[serde(default="one")]pub gain:f64,
+    #[serde(default,skip_serializing_if="crate::master_audio::Settings::is_default")]pub audio_effects:crate::master_audio::Settings,
     #[serde(default="unit_curve")]pub volume:Curve,
     #[serde(default="zero")]pub pan:Curve,
     #[serde(default)]pub fade_in:i64,
@@ -52,7 +53,7 @@ fn half()->f64{0.5}
 fn zero()->Curve{Curve::constant(0.0)}
 fn unit_curve()->Curve{Curve::constant(1.0)}
 impl Clip {
-    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,volume:unit_curve(),pan:zero(),fade_in:0,fade_out:0,fade_window:None,anchor_x:0.5,anchor_y:0.5,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero(),grade:Default::default(),blend:Default::default(),sampling:Default::default(),mask:Default::default()}}
+    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,audio_effects:Default::default(),volume:unit_curve(),pan:zero(),fade_in:0,fade_out:0,fade_window:None,anchor_x:0.5,anchor_y:0.5,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero(),grade:Default::default(),blend:Default::default(),sampling:Default::default(),mask:Default::default()}}
     pub fn envelope(&self)->FadeWindow{self.fade_window.unwrap_or(FadeWindow{offset:0,duration:self.duration})}
     pub fn end(&self)->Option<i64>{self.start.checked_add(self.duration)}
     /// Stable group order (first occurrence by property, then layer stack).
@@ -272,6 +273,7 @@ pub enum Edit {
     SetDucking {rules:Vec<DuckingRule>},
     SetMasterAudio {settings:crate::master_audio::Settings},
     SetTrackAudio {track:i32,settings:crate::master_audio::Settings},
+    SetClipAudio {id:String,settings:crate::master_audio::Settings},
     SetGain {id:String,gain:f64},
     SetAudioFades {id:String,fade_in:i64,fade_out:i64},
     SetAnchor {id:String,x:f64,y:f64},
@@ -319,6 +321,7 @@ impl Project {
         for (id,a) in &self.assets {if id.is_empty()||a.path.as_os_str().is_empty()||a.duration<=0 {bail!("Invalid asset {id}")}if let Some(g)=&a.generator{if a.kind!=MediaKind::Image||a.has_audio{bail!("Generated asset must be a silent image")};g.validate().with_context(||format!("Invalid generator {id}"))?;}}
         let mut ids=BTreeSet::new();
         for c in &self.clips {
+            c.audio_effects.validate()?;
             let a=self.assets.get(&c.asset).ok_or_else(||anyhow!("Unknown asset {}",c.asset))?;
             let env=c.envelope();
             if env.offset<0||env.duration<=0||env.offset.checked_add(c.duration).is_none_or(|t|t>env.duration){bail!("Invalid audio envelope {}",c.id)}
@@ -416,6 +419,7 @@ impl Project {
                 Edit::SetMasterAudio{settings}=>p.master_audio=settings.clone(),
                 Edit::SetTrackAudio{track,settings}=>{p.require_unlocked(*track)?;if settings.is_default(){p.track_audio.remove(track);}else{p.track_audio.insert(*track,settings.clone());}},
                 Edit::SetTrack{track,settings}=>{if *settings==TrackSettings::default(){p.tracks.remove(track);}else{p.tracks.insert(*track,settings.clone());}},
+                Edit::SetClipAudio{id,settings}=>p.clip_mut(id)?.audio_effects=settings.clone(),
                 Edit::SetGain{id,gain}=>p.clip_mut(id)?.gain=*gain,
                 Edit::SetAudioFades{id,fade_in,fade_out}=>{let c=p.clip_mut(id)?;c.fade_in=*fade_in;c.fade_out=*fade_out;c.fade_window=None;},
                 Edit::SetBlend{id,blend}=>p.clip_mut(id)?.blend=*blend,
