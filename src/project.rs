@@ -123,7 +123,7 @@ impl CaptionPreset{
                 s.size_ratio=0.075;s.fill=fill;s.highlight=highlight;s.outline=outline;s.outline_em=0.025;
                 s.glow=outer;s.glow_blur_em=0.20;s.glow_strength=245;
                 s.core_glow=tight;s.core_glow_blur_em=0.055;s.core_glow_strength=190;
-                s.active_glow_boost=65;s.tracking_em=tracking;s.word_spacing_em=0.40;
+                s.active_glow_boost=65;s.spill_strength=35;s.tracking_em=tracking;s.word_spacing_em=0.40;
                 s.shadow_opacity=100;s.shadow_blur_em=0.04;s.shadow_x_em=0.0;s.shadow_y_em=0.035;
                 s.word_pop=0.10;s.pop_mode=CaptionPop::Spring;s.auto_fit=true;s.max_lines=2;s.center_lines=true;
             },
@@ -146,6 +146,8 @@ pub struct CaptionStyle{
     /// Tight halo and additional gain on the currently spoken word. Zero alpha/boost disables each.
     pub core_glow:[u8;4],pub core_glow_blur_em:f64,pub core_glow_strength:u32,
     pub active_glow_boost:u32,pub glow_flicker:f64,
+    /// Separate emission composited in linear light onto the underlying video.
+    pub spill_strength:u32,pub spill_blur_em:f64,
     pub word_pop:f64,pub pop_ticks:i64,
     /// Canvas-relative offsets from the legacy bottom-center position.
     pub offset_x:f64,pub offset_y:f64,
@@ -155,12 +157,12 @@ pub struct CaptionStyle{
     pub enter_ticks:i64,pub exit_ticks:i64,pub transition_slide_em:f64,
 }
 impl Default for CaptionStyle{
-    fn default()->Self{Self{size_ratio:0.0625,fill:[255,255,255],highlight:[255,224,0],outline:[0,0,0],outline_em:1.0/18.0,word_colors:BTreeMap::new(),tracking_em:0.0,word_spacing_em:0.30,shadow:[0,0,0],shadow_opacity:0,shadow_x_em:0.04,shadow_y_em:0.08,shadow_blur_em:0.0,glow:[255,64,32,0],glow_blur_em:0.12,glow_strength:150,core_glow:[255,255,255,0],core_glow_blur_em:0.05,core_glow_strength:150,active_glow_boost:0,glow_flicker:0.0,word_pop:0.0,pop_ticks:48000,offset_x:0.0,offset_y:0.0,pop_mode:CaptionPop::Sine,auto_fit:false,max_lines:0,center_lines:false,active_background:[255,224,0,0],background_pad_em:0.12,background_radius_em:0.10,enter_ticks:0,exit_ticks:0,transition_slide_em:0.0}}
+    fn default()->Self{Self{size_ratio:0.0625,fill:[255,255,255],highlight:[255,224,0],outline:[0,0,0],outline_em:1.0/18.0,word_colors:BTreeMap::new(),tracking_em:0.0,word_spacing_em:0.30,shadow:[0,0,0],shadow_opacity:0,shadow_x_em:0.04,shadow_y_em:0.08,shadow_blur_em:0.0,glow:[255,64,32,0],glow_blur_em:0.12,glow_strength:150,core_glow:[255,255,255,0],core_glow_blur_em:0.05,core_glow_strength:150,active_glow_boost:0,glow_flicker:0.0,spill_strength:0,spill_blur_em:0.30,word_pop:0.0,pop_ticks:48000,offset_x:0.0,offset_y:0.0,pop_mode:CaptionPop::Sine,auto_fit:false,max_lines:0,center_lines:false,active_background:[255,224,0,0],background_pad_em:0.12,background_radius_em:0.10,enter_ticks:0,exit_ticks:0,transition_slide_em:0.0}}
 }
 impl CaptionStyle{
     pub fn valid(&self)->bool{
         (0.01..=0.15).contains(&self.size_ratio)&&(0.0..=0.30).contains(&self.outline_em)&&(-0.1..=0.5).contains(&self.tracking_em)&&(0.0..=1.0).contains(&self.word_spacing_em)&&self.word_colors.len()<=256&&self.word_colors.keys().all(|w|!w.trim().is_empty()&&w.len()<=512&&!w.chars().any(char::is_control))
-        &&(-0.5..=0.5).contains(&self.shadow_x_em)&&(-0.5..=0.5).contains(&self.shadow_y_em)&&(0.0..=0.5).contains(&self.shadow_blur_em)&&(0.0..=0.5).contains(&self.glow_blur_em)&&self.glow_strength<=400&&(0.0..=0.25).contains(&self.core_glow_blur_em)&&self.core_glow_strength<=400&&self.active_glow_boost<=200&&(0.0..=0.5).contains(&self.glow_flicker)
+        &&(-0.5..=0.5).contains(&self.shadow_x_em)&&(-0.5..=0.5).contains(&self.shadow_y_em)&&(0.0..=0.5).contains(&self.shadow_blur_em)&&(0.0..=0.5).contains(&self.glow_blur_em)&&self.glow_strength<=400&&(0.0..=0.25).contains(&self.core_glow_blur_em)&&self.core_glow_strength<=400&&self.active_glow_boost<=200&&(0.0..=0.5).contains(&self.glow_flicker)&&self.spill_strength<=200&&(0.0..=0.5).contains(&self.spill_blur_em)
         &&(0.0..=0.5).contains(&self.word_pop)&&(1..=240000).contains(&self.pop_ticks)&&(-1.0..=1.0).contains(&self.offset_x)&&(-1.0..=1.0).contains(&self.offset_y)&&self.max_lines<=8&&(0.0..=0.5).contains(&self.background_pad_em)&&(0.0..=0.5).contains(&self.background_radius_em)&&(0..=240000).contains(&self.enter_ticks)&&(0..=240000).contains(&self.exit_ticks)&&(-1.0..=1.0).contains(&self.transition_slide_em)
     }
     /// A smooth, deterministic modulation; no random state or wall clock.
