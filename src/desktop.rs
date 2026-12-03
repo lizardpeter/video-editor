@@ -347,7 +347,24 @@ impl eframe::App for Editor {
                 if selected!=cap.font_id{if let Some(font_id)=selected{self.edit(&[Edit::SetCaptionFont{id:cap.id.clone(),font_id}]);}}
                 let mut style=cap.style.clone();let mut changed=false;
                 ui.add_enabled_ui(idle,|ui|{changed|=ui.add(egui::Slider::new(&mut style.size_ratio,0.01..=0.15).text("Font size")).changed();changed|=ui.add(egui::Slider::new(&mut style.word_pop,0.0..=0.5).text("Word pop")).changed();changed|=ui.add(egui::Slider::new(&mut style.outline_em,0.0..=0.15).text("Outline")).changed();changed|=ui.add(egui::Slider::new(&mut style.shadow_opacity,0..=255).text("Shadow")).changed();changed|=ui.add(egui::Slider::new(&mut style.offset_x,-1.0..=1.0).text("Horizontal position")).changed();changed|=ui.add(egui::Slider::new(&mut style.offset_y,-1.0..=1.0).text("Vertical position")).changed();changed|=ui.add(egui::Slider::new(&mut style.pop_ticks,1..=240000).text("Pop duration ticks")).changed();ui.horizontal(|ui|{ui.label("Fill");changed|=ui.color_edit_button_srgb(&mut style.fill).changed();ui.label("Highlight");changed|=ui.color_edit_button_srgb(&mut style.highlight).changed();});});
+                ui.add_enabled_ui(idle,|ui|{
+                    ui.horizontal(|ui|{ui.label("Word animation");egui::ComboBox::from_id_salt(("caption-pulse",&cap.id)).selected_text(style.pop_mode.label()).show_ui(ui,|ui|{for mode in video_editor::CaptionPop::ALL{changed|=ui.selectable_value(&mut style.pop_mode,mode,mode.label()).changed();}});});
+                    changed|=ui.checkbox(&mut style.auto_fit,"Auto fit").changed();
+                    changed|=ui.checkbox(&mut style.center_lines,"Center each line").changed();
+                    changed|=ui.add(egui::Slider::new(&mut style.max_lines,0..=8).text("Maximum lines (0 = unlimited)")).changed();
+                    ui.horizontal(|ui|{ui.label("Active word background");changed|=ui.color_edit_button_srgba_unmultiplied(&mut style.active_background).changed();});
+                    changed|=ui.add(egui::Slider::new(&mut style.background_pad_em,0.0..=0.5).text("Pill padding")).changed();
+                    changed|=ui.add(egui::Slider::new(&mut style.background_radius_em,0.0..=0.5).text("Pill radius")).changed();
+                });
                 if changed{self.edit(&[Edit::SetCaptionStyle{id:cap.id.clone(),style:style.clone()}]);}
+                ui.add_enabled_ui(idle,|ui|{
+                    ui.collapsing("Caption presets",|ui|{
+                        for preset in video_editor::CaptionPreset::ALL{ui.horizontal(|ui|{
+                            if ui.button(preset.label()).clicked(){self.edit(&[Edit::ApplyCaptionPreset{preset,id:Some(cap.id.clone())}]);}
+                            if ui.button("All").on_hover_text("Apply preset to all captions").clicked(){self.edit(&[Edit::ApplyCaptionPreset{preset,id:None}]);}
+                        });}
+                    });
+                });
                 if ui.add_enabled(idle,egui::Button::new("Apply style to all captions")).clicked(){self.edit(&[Edit::SetAllCaptionStyles{style}]);}
                 if ui.add_enabled(idle,egui::Button::new("Remove caption")).clicked(){self.edit(&[Edit::RemoveCaption{id:cap.id}]);}
             }
