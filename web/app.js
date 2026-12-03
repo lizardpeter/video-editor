@@ -2,7 +2,8 @@ import init,{BrowserProject,BrowserAccumulator,audio_peaks,composite_cpu,composi
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
 import {exportVideo,probeOutput} from "./export.js";
-import {deliveryPlan,fitGeometry} from "./delivery.js";
+import {deliveryPlan,fitGeometry,deliveryEstimate,hasDeliveryAudio} from "./delivery.js";
+import {builtins,defaults,validateProfile,sanitizeProfiles} from "./delivery-profiles.js";
 import {exportFFmpeg} from "./ffmpeg-export.js";
 import {BrowserAudio,wav} from "./audio.js";
 import {AnimationPanel} from "./animation-panel.js";
@@ -339,13 +340,45 @@ function setFrame(f){const next=Math.max(0,Math.min(maxFrame(),f));if(next===fra
 function outputPlan(p=model()){
   return deliveryPlan(p,{size:$("out-size").value,width:Number($("out-width").value),height:Number($("out-height").value),rate:$("out-fps").value,range:$("out-range").value,from:Number($("out-in").value),to:Number($("out-out").value)});
 }
+const profileFields={size:"out-size",width:"out-width",height:"out-height",rate:"out-fps",backend:"out-backend",format:"out-format",codec:"out-codec",bitrate:"out-bitrate",rateMode:"out-rate",latency:"out-latency",accel:"out-accel",keyframe:"out-keyframe",crf:"out-crf",preset:"out-preset",audioBitrate:"out-audio-bitrate",audio:"out-audio"};
+let customDeliveryProfiles=[];
+function readDeliveryProfile(){
+  const fields={};
+  for(const [key,id] of Object.entries(profileFields)){const el=$(id);fields[key]=el.type==="checkbox"?el.checked:el.type==="number"?Number(el.value):el.value;}
+  // Only explicit custom geometry belongs to a profile.
+  if(fields.size!=="custom"){fields.width=defaults.width;fields.height=defaults.height;}
+  return validateProfile(fields);
+}
+function applyDeliveryProfile(profile){
+  const fields=validateProfile(profile.settings);
+  for(const [key,id] of Object.entries(profileFields)){const el=$(id);if(el.type==="checkbox")el.checked=fields[key];else el.value=String(fields[key]);}
+  outputControls();
+}
+function refreshDeliveryProfiles(selected="match"){
+  const el=$("out-profile");el.replaceChildren();
+  for(const profile of [...builtins,...customDeliveryProfiles]){const opt=document.createElement("option");opt.value=profile.id;opt.textContent=profile.name;el.append(opt);}
+  if([...el.options].some(o=>o.value===selected))el.value=selected;
+  $("out-profile-delete").disabled=!customDeliveryProfiles.some(p=>p.id===el.value);
+}
+let audibleCache={generation:-1,tracks:new Set()};
+function deliveryAudibleTracks(){
+  if(audibleCache.generation!==projectGeneration)audibleCache={generation:projectGeneration,tracks:new Set(JSON.parse(engine.audible_tracks()))};
+  return audibleCache.tracks;
+}
 function refreshOutputPlan(){
   const custom=$("out-size").value==="custom",range=$("out-range").value==="custom";
   for(const k of ["out-width","out-height"])$(k).disabled=!custom;
   for(const k of ["out-in","out-out","out-mark-in","out-mark-out"])$(k).disabled=!range;
   try{const q=outputPlan();if(!custom){$("out-width").value=q.width;$("out-height").value=q.height;}const size=q.width*q.height*4*q.frames;
-    $("out-plan-summary").textContent=q.width+" × "+q.height+" · "+Number((q.fpsNum/q.fpsDen).toFixed(3))+" fps · "+q.frames+" frames · "+(q.frames*q.fpsDen/q.fpsNum).toFixed(3)+" s"+($("out-backend").value==="ffmpeg"?" · "+(size/1048576).toFixed(1)+" MiB raw staging":"");
-  }catch(e){$("out-plan-summary").textContent=String(e);}
+    $("out-plan-summary").textContent="Output: "+q.width+" × "+q.height+" · "+Number((q.fpsNum/q.fpsDen).toFixed(3))+" fps · "+q.frames+" frames · "+(q.frames*q.fpsDen/q.fpsNum).toFixed(3)+" s"+($("out-backend").value==="ffmpeg"?" · "+(size/1048576).toFixed(1)+" MiB raw staging":"");
+    const p=model(),settings=outputSettings(),estimate=deliveryEstimate(q,settings,hasDeliveryAudio(p,q,settings,deliveryAudibleTracks()));
+    const details=["Project: "+p.width+" × "+p.height];
+    if(q.width!==p.width||q.height!==p.height){const fit=fitGeometry(p.width,p.height,q.width,q.height);details.push("Fitted picture: "+fit.width+" × "+fit.height);if(fit.width!==q.width||fit.height!==q.height)details.push("Black bars");}
+    details.push(estimate.estimatedBytes===null?"File size depends on content and quality":"Estimated file size: "+(estimate.estimatedBytes/1048576).toFixed(2)+" MiB (target bitrate, not guaranteed)");
+    if(estimate.audioBitrate)details.push("Audio included");
+    if(settings.backend==="ffmpeg"&&estimate.rawBytes>256*1024*1024)details.push("Exceeds FFmpeg raw staging limit");
+    $("out-estimate").textContent=details.join(" · ");
+  }catch(e){$("out-plan-summary").textContent=String(e);$("out-estimate").textContent="";}
 }
 async function deliveryPixels(f,generation,p,q,signal){
   const ticks=JSON.parse(engine.delivery_ticks(f,q.fpsNum,q.fpsDen,q.start,q.end));
@@ -405,7 +438,7 @@ async function startExport(){
   try{
     while(busy)await new Promise(r=>setTimeout(r,10));
     const p=model(),generation=projectGeneration,settings=outputSettings(),q=outputPlan(p);
-    const audible=new Set(JSON.parse(engine.audible_tracks()));const hasAudio=settings.includeAudio&&p.clips.some(c=>c.start<q.end&&c.start+c.duration>q.start&&audible.has(c.track)&&c.gain>0&&(p.assets[c.asset].has_audio||p.assets[c.asset].kind==="audio"));
+    const hasAudio=hasDeliveryAudio(p,q,settings,deliveryAudibleTracks());
     const pcm=hasAudio?await audio.mix(engine,p,media,(n,total)=>status("Mixing audio "+Math.round(n*100/total)+"%"),controller.signal,q):null;
     const encode=settings.backend==="ffmpeg"?exportFFmpeg:exportVideo;
     const result=await encode({...settings,pcm,width:q.width,height:q.height,fpsNum:q.fpsNum,fpsDen:q.fpsDen,frames:q.frames,signal:controller.signal,
@@ -440,7 +473,30 @@ async function boot(){
   $("apply-canvas").onclick=()=>{try{edit([{op:"set_canvas",width:Number($("canvas-width").value),height:Number($("canvas-height").value),fps:{num:Number($("fps-num").value),den:Number($("fps-den").value)}},{op:"set_duration",duration:Math.round(Number($("duration-seconds").value)*T)}]);}catch(e){status(String(e));refresh();}};
   $("shutter-samples").onchange=applyShutter;$("shutter-angle").onchange=applyShutter;
   $("mode").onchange=async()=>{modeChanging=true;stopPlayback();while(busy)await new Promise(r=>setTimeout(r,10));try{await comp.init($("mode").value);}catch(e){status(String(e));}finally{modeChanging=false;updateBackend();request();}};
-  for(const key of ["out-backend","out-format","out-audio","out-size","out-width","out-height","out-fps","out-range","out-in","out-out"])$(key).onchange=outputControls;
+  if(library)try{customDeliveryProfiles=sanitizeProfiles(await library.get("deliveryProfiles"));}catch(e){console.warn("Delivery profiles unavailable",e);}
+  refreshDeliveryProfiles();
+  $("out-profile").onchange=()=>{$("out-profile-delete").disabled=!customDeliveryProfiles.some(p=>p.id===$("out-profile").value);};
+  $("out-profile-apply").onclick=()=>{try{const profile=[...builtins,...customDeliveryProfiles].find(p=>p.id===$("out-profile").value);if(!profile)return;applyDeliveryProfile(profile);$("out-profile-status").textContent="Applied "+profile.name+". Filename and range unchanged.";}catch(e){$("out-profile-status").textContent=String(e);}};
+  $("out-profile-save").onclick=async()=>{
+    const control=$("out-profile-save");control.disabled=true;
+    try{
+      const name=$("out-profile-name").value.trim();
+      if(!name||name.length>80)throw Error("Enter a preset name");
+      if(customDeliveryProfiles.length>=64)throw Error("At most 64 saved delivery presets");
+      if(customDeliveryProfiles.some(p=>p.name===name))throw Error("A saved preset already has that name");
+      const profile={id:"custom-"+crypto.randomUUID(),name,settings:readDeliveryProfile()};
+      const next=[...customDeliveryProfiles,profile];
+      if(library)await library.set("deliveryProfiles",next);
+      customDeliveryProfiles=next;refreshDeliveryProfiles(profile.id);$("out-profile-name").value="";
+      $("out-profile-status").textContent=library?"Saved locally: "+name:"Saved for this session: "+name;
+    }catch(e){$("out-profile-status").textContent=String(e);}finally{control.disabled=false;}
+  };
+  $("out-profile-delete").onclick=async()=>{
+    const control=$("out-profile-delete"),id=$("out-profile").value;control.disabled=true;
+    try{const next=customDeliveryProfiles.filter(p=>p.id!==id);if(next.length===customDeliveryProfiles.length)return;if(library)await library.set("deliveryProfiles",next);customDeliveryProfiles=next;refreshDeliveryProfiles();$("out-profile-status").textContent="Saved preset deleted.";}
+    catch(e){$("out-profile-status").textContent=String(e);control.disabled=false;}
+  };
+  for(const key of ["out-backend","out-format","out-audio","out-size","out-width","out-height","out-fps","out-range","out-in","out-out","out-bitrate","out-audio-bitrate","out-codec","out-rate","out-latency","out-accel","out-keyframe","out-crf","out-preset"])$(key).onchange=outputControls;
   for(const [key,target] of [["out-mark-in","out-in"],["out-mark-out","out-out"]])$(key).onclick=()=>{$(target).value=(Math.floor(frame*T*model().fps.den/model().fps.num)/T).toFixed(6);outputControls();};outputControls();
   $("out-probe").onclick=async()=>{const p=model(),settings=outputSettings();$("out-probe").disabled=true;try{const q=outputPlan(p);const result=await probeOutput({...settings,width:q.width,height:q.height,fpsNum:q.fpsNum,fpsDen:q.fpsDen});$("out-capabilities").textContent=Object.entries(result.video).map(([key,ok])=>key.toUpperCase()+": "+(ok?"supported":"unavailable")).join(" · ")+" · Audio: "+(result.audio?"supported":"unavailable");}catch(e){status(String(e));}finally{$("out-probe").disabled=$("out-backend").value==="ffmpeg";}};
   mountWorkspace();scopesPanel=new ScopesPanel();scopesPanel.refresh=()=>{if(!busy&&displayedFrame===frame){scopesPanel.draw(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,true);}else request();};
