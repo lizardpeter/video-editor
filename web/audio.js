@@ -18,13 +18,15 @@ export class BrowserAudio {
     this.cache.set(file,promise);
     try{return await promise;}catch(e){this.cache.delete(file);throw e;}
   }
-  async mix(engine,project,media,progress=()=>{},signal){
-    const total=Math.ceil(project.duration/5);
+  async mix(engine,project,media,progress=()=>{},signal,range=null){
+    const first=range?.audioStart??0,last=range?.audioEnd??Math.ceil(project.duration/5),total=last-first;
+    if(!Number.isSafeInteger(first)||!Number.isSafeInteger(last)||first<0||last>Math.ceil(project.duration/5)||last<=first||last>0xffffffff)throw Error("Invalid audio export range");
     if(!Number.isSafeInteger(total)||total<1||total*8>MAX_BYTES)throw Error("Browser mix exceeds 128 MiB PCM limit; use native export");
     const sources=new Map();let sourceBytes=0;const audible=new Set(JSON.parse(engine.audible_tracks()));
     for(const clip of project.clips){
       const asset=project.assets[clip.asset];
       if(!audible.has(clip.track)||clip.gain===0||asset.kind==="image"||(!asset.has_audio&&asset.kind!=="audio"))continue;
+      if(clip.start+clip.duration<=first*5||clip.start>=last*5)continue;
       if(sources.has(clip.asset))continue;
       signal?.throwIfAborted();
       const file=media.get(clip.asset)?.file;
@@ -34,7 +36,7 @@ export class BrowserAudio {
     const out=new Float32Array(total*2);
     for(let at=0;at<total;at+=BLOCK){
       signal?.throwIfAborted();
-      const frames=Math.min(BLOCK,total-at),spans=JSON.parse(engine.audio_plan(at,frames));
+      const frames=Math.min(BLOCK,total-at),spans=JSON.parse(engine.audio_plan(first+at,frames));
       const pieces=spans.map(s=>{
         const pcm=sources.get(s.asset);
         if(!pcm)throw Error("Missing decoded audio");
@@ -42,7 +44,7 @@ export class BrowserAudio {
       });
       const lengths=Uint32Array.from(pieces,p=>p.length),samples=lengths.reduce((a,b)=>a+b,0);if(samples*4>MAX_BYTES)throw Error("Overlapping audio exceeds browser block memory budget");const input=new Float32Array(samples);let pos=0;
       for(const piece of pieces){input.set(piece,pos);pos+=piece.length;}
-      out.set(engine.mix_audio(at,frames,input,lengths),at*2);
+      out.set(engine.mix_audio(first+at,frames,input,lengths),at*2);
       if(at%(BLOCK*16)===0){progress(at,total);await new Promise(r=>setTimeout(r,0));}
     }
     progress(total,total);return out;
