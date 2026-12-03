@@ -14,7 +14,7 @@ pub fn sample_floor(tick:i64)->Result<u64>{
     u64::try_from(i128::from(tick)*i128::from(RATE)/i128::from(TICKS_PER_SECOND)).context("Audio time overflow")
 }
 #[derive(Debug,Clone,Serialize)]
-pub struct Span{pub asset:String,pub source_sample:u64,pub output_offset:u64,pub frames:u64,pub gain:f64,pub local_tick:i64,pub duration:i64,pub fade_in:i64,pub fade_out:i64,pub fade_offset:i64,pub fade_duration:i64,#[serde(skip)]pub volume:crate::animation::Curve,#[serde(skip)]pub pan:crate::animation::Curve}
+pub struct Span{pub asset:String,pub track:i32,pub source_sample:u64,pub output_offset:u64,pub frames:u64,pub gain:f64,pub local_tick:i64,pub duration:i64,pub fade_in:i64,pub fade_out:i64,pub fade_offset:i64,pub fade_duration:i64,#[serde(skip)]pub volume:crate::animation::Curve,#[serde(skip)]pub pan:crate::animation::Curve}
 pub fn plan(p:&Project,start:u64,frames:u64)->Result<Vec<Span>>{
     let end=start.checked_add(frames).context("Audio range overflow")?.min(sample_ceil(p.duration)?);
     let mut spans=vec![];
@@ -29,20 +29,74 @@ pub fn plan(p:&Project,start:u64,frames:u64)->Result<Vec<Span>>{
         // sample boundary retains exactly the same source-sample mapping.
         let source_sample=sample_floor(c.source_in.checked_add(local_tick).context("Source sample overflow")?)?;
         let env=c.envelope();
-        spans.push(Span{asset:c.asset.clone(),source_sample,output_offset:left-start,frames:right-left,gain:c.gain,local_tick,duration:c.duration,fade_in:c.fade_in,fade_out:c.fade_out,fade_offset:env.offset,fade_duration:env.duration,volume:c.volume.clone(),pan:c.pan.clone()});
+        spans.push(Span{asset:c.asset.clone(),track:c.track,source_sample,output_offset:left-start,frames:right-left,gain:c.gain,local_tick,duration:c.duration,fade_in:c.fade_in,fade_out:c.fade_out,fade_offset:env.offset,fade_duration:env.duration,volume:c.volume.clone(),pan:c.pan.clone()});
     }
     Ok(spans)
+}
+/// Merged speech intervals with a deterministic, seekable gain envelope.
+struct DuckEnvelope{intervals:Vec<(i64,i64)>,attack:i64,release:i64,depth_db:f64}
+impl DuckEnvelope{
+    fn new(p:&Project,rule:&crate::DuckingRule)->Self{
+        let sources:std::collections::BTreeSet<_>=p.clips.iter().filter(|c|{
+            let a=&p.assets[&c.asset];
+            c.track==rule.source_track&&p.track_audible(c.track)&&c.gain>0.0&&
+                (a.kind==MediaKind::Audio||(a.kind==MediaKind::Video&&a.has_audio))
+        }).map(|c|c.id.as_str()).collect();
+        let mut spans=Vec::new();
+        match rule.source{
+            crate::DuckSource::Clips=>for c in &p.clips{if sources.contains(c.id.as_str()){if let Some(end)=c.end(){spans.push((c.start,end));}}},
+            crate::DuckSource::Words=>for cap in &p.captions{
+                if p.caption_links.get(&cap.id).is_some_and(|l|sources.contains(l.clip_id.as_str())){
+                    spans.extend(cap.words.iter().map(|w|(w.start,w.end)));
+                }
+            },
+        }
+        spans.sort_unstable();
+        let mut intervals:Vec<(i64,i64)>=Vec::new();
+        for (start,end) in spans{
+            let end=end.saturating_add(rule.hold_ticks).min(p.duration);
+            if let Some(last)=intervals.last_mut(){if start<=last.1{last.1=last.1.max(end);continue}}
+            intervals.push((start,end));
+        }
+        Self{intervals,attack:rule.attack_ticks,release:rule.release_ticks,depth_db:rule.reduction_db}
+    }
+    fn depth_at(&self,tick:i64)->f64{
+        let i=self.intervals.partition_point(|&(start,_)|start<=tick);
+        let mut depth=0.0_f64;
+        if i>0{
+            let end=self.intervals[i-1].1;
+            if tick<end{depth=1.0;}
+            else if self.release>0{depth=(1.0-(tick-end) as f64/self.release as f64).clamp(0.0,1.0);}
+        }
+        if let Some(&(start,_))=self.intervals.get(i){if self.attack>0{
+            depth=depth.max((1.0-(start-tick) as f64/self.attack as f64).clamp(0.0,1.0));
+        }}
+        // Smoothstep in dB avoids abrupt changes of envelope slope.
+        depth*depth*(3.0-2.0*depth)
+    }
+    fn gain_at(&self,tick:i64)->f64{10.0_f64.powf(-self.depth_db*self.depth_at(tick)/20.0)}
 }
 /// Accumulate in f64, clamp once after summing, and sanitize non-finite source samples.
 pub fn mix<F>(p:&Project,start:u64,frames:usize,mut read:F)->Result<Vec<f32>>
 where F:FnMut(&Span)->Result<Vec<f32>>{
     if frames>BLOCK{bail!("Audio block exceeds {BLOCK} frames")}
     let mut acc=vec![0.0_f64;frames*CHANNELS];
-    for span in plan(p,start,frames as u64)?{
+    let spans=plan(p,start,frames as u64)?;
+    let mut duck=std::collections::BTreeMap::new();
+    let first=i64::try_from(i128::from(start)*5).context("Audio block time overflow")?;
+    for rule in &p.ducking{
+        if !spans.iter().any(|s|s.track==rule.target_track){continue}
+        let envelope=DuckEnvelope::new(p,rule);
+        if envelope.intervals.is_empty(){continue}
+        let gains=(0..frames).map(|i|envelope.gain_at(first.saturating_add(i as i64*5))).collect::<Vec<_>>();
+        duck.insert(rule.target_track,gains);
+    }
+    for span in spans{
         let n=usize::try_from(span.frames)?*CHANNELS;
         let data=read(&span)?;
         if data.len()>n||data.len()%CHANNELS!=0{bail!("Invalid PCM source block")}
         let at=usize::try_from(span.output_offset)?*CHANNELS;
+        let duck_gain=duck.get(&span.track);
         for (i,(dst,src)) in acc[at..at+data.len()].chunks_exact_mut(CHANNELS).zip(data.chunks_exact(CHANNELS)).enumerate(){
             let local=span.local_tick+5*i as i64;
             let env_tick=span.fade_offset+local;
@@ -51,7 +105,7 @@ where F:FnMut(&Span)->Result<Vec<f32>>{
             let vol=span.volume.sample(local);let pan=span.pan.sample(local);
             let volume=if vol.is_finite(){vol.clamp(0.0,4.0)}else{1.0};
             let pan=if pan.is_finite(){pan.clamp(-1.0,1.0)}else{0.0};
-            let gain=span.gain.clamp(0.0,64.0)*fade_in*fade_out*volume;
+            let gain=span.gain.clamp(0.0,64.0)*fade_in*fade_out*volume*duck_gain.map_or(1.0,|g|g[at/CHANNELS+i]);
             let balance=[1.0-pan.max(0.0),1.0+pan.min(0.0)];
             for (ch,(a,&s)) in dst.iter_mut().zip(src).enumerate(){if s.is_finite(){*a+=f64::from(s.clamp(-1.0,1.0))*gain*balance[ch];}}
         }
@@ -62,6 +116,29 @@ where F:FnMut(&Span)->Result<Vec<f32>>{
 mod tests{
     use super::*;
     use crate::{Asset,Clip,Edit,Rate};
+    #[test]fn narration_ducking_is_sample_accurate_and_partition_independent(){
+        use crate::{DuckSource,DuckingRule,Caption,Word};
+        let mut p=Project::new(160,90,Rate{num:30,den:1},200);
+        let asset=|path:&str|Asset{path:path.into(),kind:MediaKind::Audio,duration:200,has_audio:true,generator:None};
+        let rule=DuckingRule{source_track:1,target_track:0,source:DuckSource::Words,reduction_db:20.0,attack_ticks:20,hold_ticks:10,release_ticks:20};
+        p.apply(&[Edit::AddAsset{id:"music".into(),asset:asset("music.wav")},Edit::AddAsset{id:"voice".into(),asset:asset("voice.wav")},
+          Edit::AddClip{clip:Clip::new("m".into(),"music".into(),0,0,200,0)},Edit::AddClip{clip:Clip::new("v".into(),"voice".into(),50,0,100,1)},
+          Edit::AddLinkedCaption{clip_id:"v".into(),caption:Caption{id:"w".into(),font_id:None,style:Default::default(),words:vec![Word{text:"Hi".into(),start:0,end:20}]}},
+          Edit::SetDucking{rules:vec![rule.clone()]}]).unwrap();
+        let read=|s:&Span|Ok(vec![if s.asset=="music"{0.5}else{0.1};s.frames as usize*2]);
+        let full=mix(&p,0,40,read).unwrap();
+        assert_eq!(full[0],0.5);
+        assert!((full[16]-0.5*10.0_f32.powf(-0.5)).abs()<1e-6);
+        assert!((full[20]-0.15).abs()<1e-6);
+        assert!((full[32]-0.15).abs()<1e-6);
+        assert!((full[40]-0.6).abs()<1e-6);
+        let mut split=mix(&p,0,13,read).unwrap();split.extend(mix(&p,13,27,read).unwrap());assert_eq!(full,split);
+        p.apply(&[Edit::MoveClip{id:"v".into(),start:100,track:1}]).unwrap();
+        let moved=mix(&p,0,40,read).unwrap();assert_eq!(moved[20],0.5);assert!((moved[40]-0.15).abs()<1e-6);
+        p.apply(&[Edit::SetTrack{track:1,settings:crate::TrackSettings{muted:true,..Default::default()}}]).unwrap();
+        assert!(mix(&p,0,40,read).unwrap().iter().all(|&v|v==0.5));
+        assert!(p.apply(&[Edit::SetDucking{rules:vec![rule.clone(),rule]}]).is_err());
+    }
     #[test]fn fades_are_sample_accurate_and_partition_independent(){
         let mut p=Project::new(160,90,Rate{num:30,den:1},100);
         let asset=Asset{path:"a.wav".into(),kind:MediaKind::Audio,duration:100,has_audio:true,generator:None};
