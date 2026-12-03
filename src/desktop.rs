@@ -163,7 +163,24 @@ impl eframe::App for Editor {
                     ui.horizontal(|ui|{ui.label("FPS denominator");changed|=ui.add(egui::DragValue::new(&mut fps.den).range(1..=100000)).changed();});
                 });
                 if changed{w=w.max(2)&!1;h=h.max(2)&!1;self.edit(&[Edit::SetCanvas{width:w,height:h,fps}]);}
+                if ui.add_enabled(idle,egui::Button::new("Fit duration to content")).clicked(){self.edit(&[Edit::FitDurationToContent]);}
                 let mut duration=seconds(self.p.duration);if ui.add_enabled(idle,egui::DragValue::new(&mut duration).range(0.01..=86400.0).speed(0.1).suffix(" s")).changed(){self.edit(&[Edit::SetDuration{duration:(duration*TICKS_PER_SECOND as f64).round() as i64}]);}
+            });
+            ui.collapsing("Timeline in/out",|ui|{
+                let prior=self.p.timeline_range;
+                let mut range=prior.unwrap_or(video_editor::TimelineRange{start:0,end:self.p.duration});
+                ui.add_enabled_ui(idle,|ui|{
+                    let mut start=seconds(range.start);let mut end=seconds(range.end);
+                    let a=ui.add(egui::DragValue::new(&mut start).range(0.0..=seconds(self.p.duration)).speed(0.01).prefix("In ").suffix(" s")).changed();
+                    let b=ui.add(egui::DragValue::new(&mut end).range(0.0..=seconds(self.p.duration)).speed(0.01).prefix("Out ").suffix(" s")).changed();
+                    if a||b{range.start=(start*TICKS_PER_SECOND as f64).round() as i64;range.end=(end*TICKS_PER_SECOND as f64).round() as i64;self.edit(&[Edit::SetTimelineRange{range:Some(range)}]);}
+                    ui.horizontal(|ui|{
+                        if ui.button("Mark in").clicked(){range.start=self.p.fps.frame_tick(self.frame).unwrap_or(0);self.edit(&[Edit::SetTimelineRange{range:Some(range)}]);}
+                        if ui.button("Mark out").clicked(){range.end=self.p.fps.frame_tick(self.frame.saturating_add(1)).unwrap_or(self.p.duration).min(self.p.duration);self.edit(&[Edit::SetTimelineRange{range:Some(range)}]);}
+                        if ui.button("Clear").clicked(){self.edit(&[Edit::SetTimelineRange{range:None}]);}
+                    });
+                });
+                ui.label("Saved project markers; desktop export currently renders the entire project.");
             });
             ui.collapsing("Narration ducking",|ui|{
                 let mut rules=self.p.ducking.clone();let mut remove=None;
@@ -267,7 +284,7 @@ impl eframe::App for Editor {
             let assets:Vec<_>=self.p.assets.iter().filter(|(_,a)|a.path.to_string_lossy().to_lowercase().contains(&self.media_search.to_lowercase())).map(|(id,a)|(id.clone(),a.clone())).collect();
             for (id,a) in assets{ui.separator();ui.label(a.path.display().to_string());ui.label(format!("{:?} · {:.2}s",a.kind,seconds(a.duration)));
             if ui.add_enabled(idle&&!self.media.is_empty()&&a.generator.is_none(),egui::Button::new(format!("Relink {id}"))).clicked(){match probe(&PathBuf::from(&self.media),Some(a.kind)){Ok(asset)=>self.edit(&[Edit::RelinkAsset{id:id.clone(),asset}]),Err(e)=>self.status=e.to_string()}}
-            if ui.add_enabled(idle,egui::Button::new(format!("Insert {id}"))).clicked(){let start=self.p.fps.frame_tick(self.frame).unwrap_or(0);let track=self.p.clips.iter().map(|c|c.track).max().unwrap_or(-1).saturating_add(1);let clip=Clip::new(self.unique("clip"),id,start,0,a.duration.min(self.p.duration-start),track);self.selected=Some(clip.id.clone());self.edit(&[Edit::AddClip{clip}]);}}
+            if ui.add_enabled(idle,egui::Button::new(format!("Insert {id}"))).clicked(){let start=self.p.fps.frame_tick(self.frame).unwrap_or(0);let track=self.p.clips.iter().map(|c|c.track).max().unwrap_or(-1).saturating_add(1);let clip=Clip::new(self.unique("clip"),id,start,0,a.duration,track);if let Some(end)=clip.end(){let mut ops=vec![];if end>self.p.duration{ops.push(Edit::SetDuration{duration:end});}self.selected=Some(clip.id.clone());ops.push(Edit::AddClip{clip});self.edit(&ops);}else{self.status="Clip end overflow".into();}}}
             }
             });
         });
