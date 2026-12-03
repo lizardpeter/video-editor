@@ -1,6 +1,25 @@
 // Optional local software export. Raw staging is deliberately bounded.
 import {wav} from "./audio.js";
 const MAX_RAW=256*1024*1024;
+let corePromise=null,coreBusy=false;
+async function acquireCore(){
+ if(coreBusy)throw Error("Local FFmpeg already encoding");
+ coreBusy=true;
+ try{
+   if(!corePromise)corePromise=(async()=>{
+     const {default:createFFmpegCore}=await import("./ffmpeg-runtime/core/ffmpeg-core.js");
+     const coreURL=new URL("./ffmpeg-runtime/core/ffmpeg-core.js",import.meta.url).href,wasmURL=new URL("./ffmpeg-runtime/core/ffmpeg-core.wasm",import.meta.url).href;
+     return createFFmpegCore({mainScriptUrlOrBlob:coreURL+"#"+btoa(JSON.stringify({wasmURL,workerURL:""}))});
+   })();
+   return await corePromise;
+ }catch(e){corePromise=null;coreBusy=false;throw e;}
+}
+function releaseCore(ff,names){
+ if(!ff)return;
+ try{ff.reset();for(const name of names)try{ff.FS.unlink(name);}catch{}ff.setLogger(()=>{});ff.setProgress(()=>{});}
+ finally{coreBusy=false;}
+}
+
 export const formats={
  mp4:{extension:"mp4",type:"video/mp4",video:["-c:v","libx264","-pix_fmt","yuv420p"],audio:"aac"},
  webm:{extension:"webm",type:"video/webm",video:["-c:v","libvpx-vp9","-pix_fmt","yuv420p"],audio:"libopus"},
@@ -15,13 +34,11 @@ export async function exportFFmpeg({width,height,fpsNum,fpsDen,frames,render,pcm
  const size=width*height*4*frames;
  if(!Number.isSafeInteger(size)||size>MAX_RAW)throw Error("Raw FFmpeg WASM staging exceeds 256 MiB; use WebCodecs or native export for this duration/resolution");
  signal?.throwIfAborted();
- const {default:createFFmpegCore}=await import("./ffmpeg-runtime/core/ffmpeg-core.js");
  let ff;
  try{
    signal?.throwIfAborted();
    progress({phase:"Loading local FFmpeg"});
-   const coreURL=new URL("./ffmpeg-runtime/core/ffmpeg-core.js",import.meta.url).href,wasmURL=new URL("./ffmpeg-runtime/core/ffmpeg-core.wasm",import.meta.url).href;
-   ff=await createFFmpegCore({mainScriptUrlOrBlob:coreURL+"#"+btoa(JSON.stringify({wasmURL,workerURL:""}))});
+   ff=await acquireCore();
    signal?.throwIfAborted();
    // Stage in local memory; the direct core runs synchronously during encoding.
    const raw=new Uint8Array(size),stride=width*height*4;
@@ -48,7 +65,7 @@ export async function exportFFmpeg({width,height,fpsNum,fpsDen,frames,render,pcm
    const data=ff.FS.readFile(name);signal?.throwIfAborted();
    if(!(data instanceof Uint8Array)||!data.length)throw Error("Empty FFmpeg output");
    return {blob:new Blob([data],{type:f.type}),extension:f.extension,codec:f.video[1],preference:"software",frames};
- }finally{if(ff){for(const name of ["frames.rgba","mix.wav","output."+f.extension])try{ff.FS.unlink(name);}catch{}ff=null;}}
+ }finally{releaseCore(ff,["frames.rgba","mix.wav","output."+f.extension]);}
 }
 
 
@@ -66,12 +83,10 @@ export async function exportAudioFFmpeg({pcm,format="m4a",bitrate=192000,signal,
  if(f.lossy&&(!Number.isInteger(bitrate)||bitrate<32000||bitrate>320000))throw Error("Invalid audio bitrate");
  signal?.throwIfAborted();
  progress({phase:"Loading local FFmpeg"});
- const {default:createFFmpegCore}=await import("./ffmpeg-runtime/core/ffmpeg-core.js");
- const coreURL=new URL("./ffmpeg-runtime/core/ffmpeg-core.js",import.meta.url).href,wasmURL=new URL("./ffmpeg-runtime/core/ffmpeg-core.wasm",import.meta.url).href;
  let ff;
  const name="mix."+f.extension;
  try{
-   ff=await createFFmpegCore({mainScriptUrlOrBlob:coreURL+"#"+btoa(JSON.stringify({wasmURL,workerURL:""}))});
+   ff=await acquireCore();
    signal?.throwIfAborted();
    ff.FS.writeFile("mix.wav",new Uint8Array(await wav(pcm).arrayBuffer()));
    const args=["-hide_banner","-y","-i","mix.wav","-map","0:a:0","-vn","-ar","48000","-ac","2","-c:a",f.codec,...f.options];
@@ -85,5 +100,5 @@ export async function exportAudioFFmpeg({pcm,format="m4a",bitrate=192000,signal,
    const data=ff.FS.readFile(name);signal?.throwIfAborted();
    if(!(data instanceof Uint8Array)||!data.length)throw Error("Empty audio output");
    return {blob:new Blob([data],{type:f.type}),extension:f.extension,codec:f.codec};
- }finally{if(ff){for(const file of ["mix.wav",name])try{ff.FS.unlink(file);}catch{}ff=null;}}
+ }finally{releaseCore(ff,["mix.wav",name]);}
 }
