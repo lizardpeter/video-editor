@@ -51,6 +51,18 @@ try{
    return {peak,same,length:part.length};
  });
  assert.equal(master.same,true);assert.equal(master.length,22004);assert.ok(master.peak<=Math.pow(10,-12/20)+1e-7&&master.peak>0.15,JSON.stringify(master));
+ const trackFx=await page.evaluate(async()=>{
+   const e=window.editorTest;
+   const settings={eq:[{hz:440,q:1,gain_db:12}],limiter:{enabled:true,ceiling_db:-24,release_ms:60}};
+   e.apply([{op:"set_track_audio",track:0,settings}]);
+   const full=await e.mixAudio(),part=await e.mixAudio({audioStart:35001,audioEnd:46003});
+   const peak=full.reduce((m,v)=>Math.max(m,Math.abs(v)),0),same=part.every((v,i)=>v===full[70002+i]);
+   e.apply([{op:"set_track",track:0,settings:{muted:true}}]);
+   const muted=await e.mixAudio();e.apply([{op:"set_track",track:0,settings:{}},{op:"set_track_audio",track:0,settings:{}}]);
+   return {peak,same,muted:muted.every(v=>v===0)};
+ });
+ assert.equal(trackFx.same,true);assert.equal(trackFx.muted,true);
+ assert.ok(trackFx.peak<=Math.pow(10,-24/20)+1e-7&&trackFx.peak>0.04,JSON.stringify(trackFx));
  const pause=Buffer.from(buffer);pause.fill(0,44+12000*4,44+36000*4);
  await page.locator("#import").setInputFiles({name:"pause.wav",mimeType:"audio/wav",buffer:pause});
  await page.locator("#assets .asset").filter({hasText:"pause.wav"}).getByRole("button",{name:"Insert",exact:true}).click();
