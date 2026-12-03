@@ -1,4 +1,5 @@
 import {muxWebM} from "./webm.js";
+import {defaultVideoBitrate} from "./delivery.js";
 import {encodeOpus} from "./opus.js";
 import {encodeAac,muxMP4} from "./mp4-export.js";
 // Codec levels include conservative candidates for common HD and UHD dimensions.
@@ -11,7 +12,7 @@ function configuration(codec,width,height,fps,bitrate,hardwareAcceleration,laten
  return {codec,width,height,framerate:fps,bitrate,hardwareAcceleration,latencyMode,bitrateMode,...(codec.startsWith("avc1")?{avc:{format:"avc"}}:codec.startsWith("hvc1")?{hevc:{format:"hevc"}}:{})};
 }
 export async function probeOutput({format="webm",width,height,fpsNum,fpsDen,bitrate=null,mode="auto",latencyMode="quality",bitrateMode="variable",audioBitrate=192000}){
- const fps=fpsNum/fpsDen;bitrate??=Math.max(250000,Math.min(60000000,Math.round(width*height*fps*0.12)));
+ const fps=fpsNum/fpsDen;bitrate??=defaultVideoBitrate(width,height,fps);
  const choices=format==="mp4"?["h264","hevc","av1"]:["vp8","vp9","av1"];
  const video={};
  for(const choice of choices){video[choice]=false;if(typeof VideoEncoder==="undefined")continue;
@@ -47,7 +48,7 @@ export async function exportVideo({width,height,fpsNum,fpsDen,frames,render,prog
  if(typeof VideoEncoder==="undefined"||typeof VideoFrame==="undefined")throw Error("WebCodecs video encoding unavailable on this browser; use native export");
  if(!Number.isSafeInteger(frames)||frames<1||frames>1000000)throw Error("Invalid export frame count");
  const fps=fpsNum/fpsDen,durationUs=Math.round(frames*1000000*fpsDen/fpsNum);
- const bitrate=requestedBitrate??Math.max(250000,Math.min(60000000,Math.round(width*height*fps*0.12)));
+ const bitrate=requestedBitrate??defaultVideoBitrate(width,height,fps);
  if(!["webm","mp4"].includes(format)||!candidates(format,codecChoice).length||!["constant","variable"].includes(bitrateMode)||!["quality","realtime"].includes(latencyMode)||!Number.isFinite(keyframeSeconds)||keyframeSeconds<0.1||keyframeSeconds>60||!Number.isInteger(bitrate)||bitrate<100000||bitrate>200000000)throw Error("Invalid WebCodecs export settings");
  const preferences=mode==="cpu"?["prefer-software"]:["prefer-hardware","prefer-software","no-preference"];
  const audio=pcm?(format==="mp4"?await encodeAac(pcm,audioBitrate,signal):await encodeOpus(pcm,signal,audioBitrate)):null;
