@@ -15,23 +15,24 @@ export async function exportFFmpeg({width,height,fpsNum,fpsDen,frames,render,pcm
  const size=width*height*4*frames;
  if(!Number.isSafeInteger(size)||size>MAX_RAW)throw Error("Raw FFmpeg WASM staging exceeds 256 MiB; use WebCodecs or native export for this duration/resolution");
  signal?.throwIfAborted();
- const {FFmpeg}=await import("./ffmpeg-runtime/wrapper/index.js");
- const ff=new FFmpeg();const cancel=()=>ff.terminate();signal?.addEventListener("abort",cancel,{once:true});
+ const {default:createFFmpegCore}=await import("./ffmpeg-runtime/core/ffmpeg-core.js");
+ let ff;
  try{
    signal?.throwIfAborted();
    progress({phase:"Loading local FFmpeg"});
-   await ff.load({coreURL:new URL("./ffmpeg-runtime/core/ffmpeg-core.js",import.meta.url).href,wasmURL:new URL("./ffmpeg-runtime/core/ffmpeg-core.wasm",import.meta.url).href});
+   const coreURL=new URL("./ffmpeg-runtime/core/ffmpeg-core.js",import.meta.url).href,wasmURL=new URL("./ffmpeg-runtime/core/ffmpeg-core.wasm",import.meta.url).href;
+   ff=await createFFmpegCore({mainScriptUrlOrBlob:coreURL+"#"+btoa(JSON.stringify({wasmURL,workerURL:""}))});
    signal?.throwIfAborted();
-   // Stage once; writeFile transfers the backing buffer into the worker.
+   // Stage in local memory; the direct core runs synchronously during encoding.
    const raw=new Uint8Array(size),stride=width*height*4;
    for(let i=0;i<frames;i++){
      signal?.throwIfAborted();const rgba=await render(i);
      if(rgba.byteLength!==stride)throw Error("Invalid rendered frame length");
      raw.set(rgba,i*stride);progress({phase:"Rendering",frame:i+1,frames});
    }
-   await ff.writeFile("frames.rgba",raw);
+   ff.FS.writeFile("frames.rgba",raw);
    const args=["-hide_banner","-y","-f","rawvideo","-pixel_format","rgba","-video_size",width+"x"+height,"-framerate",fpsNum+"/"+fpsDen,"-i","frames.rgba"];
-   if(pcm){await ff.writeFile("mix.wav",new Uint8Array(await wav(pcm).arrayBuffer()));args.push("-i","mix.wav","-map","0:v:0","-map","1:a:0");}
+   if(pcm){ff.FS.writeFile("mix.wav",new Uint8Array(await wav(pcm).arrayBuffer()));args.push("-i","mix.wav","-map","0:v:0","-map","1:a:0");}
    else args.push("-map","0:v:0","-an");
    args.push(...f.video);
    if(format==="mp4"){args.push("-preset",preset);if(bitrate===null)args.push("-crf",String(quality));}
@@ -40,11 +41,12 @@ export async function exportFFmpeg({width,height,fpsNum,fpsDen,frames,render,pcm
    if(pcm){args.push("-c:a",f.audio);if(format!=="mov")args.push("-b:a",String(audioBitrate));}
    if(format==="mp4")args.push("-movflags","+faststart");
    const name="output."+f.extension;args.push(name);
-   let last="";ff.on("log",({message})=>{last=message;});ff.on("progress",({progress:value})=>progress({phase:"Encoding",fraction:value}));
-   signal?.throwIfAborted();const code=await ff.exec(args);
+   let last="";ff.setLogger(({message})=>{last=message;});ff.setProgress(()=>{});
+   progress({phase:"Encoding locally (page may be unresponsive)"});await new Promise(r=>setTimeout(r,50));
+   signal?.throwIfAborted();ff.exec(...args);const code=ff.ret;ff.reset();
    if(code!==0)throw Error("FFmpeg encoding failed ("+code+"): "+last);
-   const data=await ff.readFile(name);signal?.throwIfAborted();
+   const data=ff.FS.readFile(name);signal?.throwIfAborted();
    if(!(data instanceof Uint8Array)||!data.length)throw Error("Empty FFmpeg output");
    return {blob:new Blob([data],{type:f.type}),extension:f.extension,codec:f.video[1],preference:"software",frames};
- }finally{signal?.removeEventListener("abort",cancel);ff.terminate();}
+ }finally{if(ff){for(const name of ["frames.rgba","mix.wav","output."+f.extension])try{ff.FS.unlink(name);}catch{}ff=null;}}
 }
