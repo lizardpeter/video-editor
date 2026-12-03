@@ -1,11 +1,12 @@
 //! Reference rasterizer with explicit font bytes and no OS font discovery.
-use anyhow::{bail,Context,Result};
+use anyhow::{bail,ensure,Context,Result};
 use image::{Rgba,RgbaImage};
 use crate::{Caption,CaptionStyle,Word};
 #[cfg(not(target_arch="wasm32"))]
 use crate::fonts::Library;
 struct Glyph{word:usize,x:i32,y:i32,w:usize,h:usize,alpha:Vec<u8>}
-pub struct CaptionRaster{glyphs:Vec<Glyph>,pub width:u32,pub height:u32,px:f32,style:CaptionStyle,words:Vec<Word>,centers:Vec<(f64,f64)>}
+pub struct CaptionRaster{glyphs:Vec<Glyph>,pub width:u32,pub height:u32,px:f32,style:CaptionStyle,words:Vec<Word>,centers:Vec<(f64,f64)>,bounds:Vec<(i32,i32,i32,i32)>}
+fn width_for_line(x:f32,px:f32)->f32{(x-px*0.3).max(0.0)}
 pub(crate) fn over(dst:&mut Rgba<u8>,rgb:[u8;3],a:u8){
     let a=a as f32/255.0;let b=dst[3] as f32/255.0;let out=a+b*(1.0-a);
     if out==0.0{return}
@@ -25,37 +26,55 @@ impl CaptionRaster {
         let face=rustybuzz::Face::from_slice(bytes,0).context("Invalid shaping face")?;
         let font=fontdue::Font::from_bytes(bytes,fontdue::FontSettings::default()).map_err(|e|anyhow::anyhow!("Font rasterizer: {e}"))?;
         if !cap.style.valid(){bail!("Invalid caption style")}
-        let px=(canvas_h as f32*cap.style.size_ratio as f32).max(10.0).min(512.0);let scale=px/face.units_per_em() as f32;
-        let mut glyphs=vec![];let mut x=0.0_f32;let mut y=0.0_f32;let mut width=0.0_f32;
+        ensure!(canvas_w>0&&canvas_h>0&&canvas_w<=16384&&canvas_h<=16384,"Invalid caption canvas");
+        ensure!(!cap.words.is_empty()&&cap.words.len()<=1000&&cap.words.iter().map(|w|w.text.len()).sum::<usize>()<=8192,"Caption exceeds layout limits");
+        let requested=(canvas_h as f32*cap.style.size_ratio as f32).clamp(10.0,512.0);
+        // Fit only on explicit opt-in. Retry at smaller sizes, retaining useful errors
+        // (missing glyphs, invalid fonts, etc.) instead of swallowing them.
+        let mut px=requested;
+        loop{
+            if let Some(r)=Self::layout(cap,&face,&font,canvas_w,canvas_h,px)?{return Ok(r)}
+            if !cap.style.auto_fit||px<=10.0{bail!("Caption block too large; split into shorter phrases or reduce font size")}
+            px=(px*0.85).floor().max(10.0);
+        }
+    }
+    fn layout(cap:&Caption,face:&rustybuzz::Face<'_>,font:&fontdue::Font,canvas_w:u32,canvas_h:u32,px:f32)->Result<Option<Self>>{
+        let scale=px/face.units_per_em() as f32;
+        let mut glyphs=vec![];let mut x=0.0_f32;let mut y=0.0_f32;let mut width=0.0_f32;let mut lines=vec![];let mut line_start=0usize;let mut glyph_bytes=0usize;
         let max_width=canvas_w as f32*0.86;
         for (word,w) in cap.words.iter().enumerate(){
             let mut buf=rustybuzz::UnicodeBuffer::new();buf.push_str(&w.text);buf.guess_segment_properties();
             let shaped=rustybuzz::shape(&face,&[],buf);
             let advance=shaped.glyph_positions().iter().map(|p|p.x_advance as f32*scale).sum::<f32>().abs();
-            if advance>max_width{bail!("Caption word too wide")}
-            if x>0.0&&x+advance>max_width{x=0.0;y+=px*1.35;}
+            if advance>max_width{return Ok(None)}
+            if x>0.0&&x+advance>max_width{lines.push((line_start,glyphs.len(),width_for_line(x,px)));line_start=glyphs.len();x=0.0;y+=px*1.35;if cap.style.max_lines>0&&lines.len()>=cap.style.max_lines as usize{return Ok(None)}}
             for (g,p) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()){
                 if g.glyph_id==0{bail!("Missing glyph in caption word {}",w.text)}
                 let (m,alpha)=font.rasterize_indexed(u16::try_from(g.glyph_id)?,px);
+                glyph_bytes=glyph_bytes.checked_add(alpha.len()).context("Caption bitmap memory overflow")?;ensure!(glyph_bytes<=32*1024*1024,"Caption glyph cache exceeds 32 MiB");
                 glyphs.push(Glyph{word,x:(px*0.4+x+p.x_offset as f32*scale).round() as i32+m.xmin,y:(px*1.1+y-p.y_offset as f32*scale).round() as i32-m.ymin-m.height as i32,w:m.width,h:m.height,alpha});
                 x+=p.x_advance as f32*scale;
             }
             width=width.max(x);x+=px*0.3;
         }
+        lines.push((line_start,glyphs.len(),width_for_line(x,px)));
+        if cap.style.center_lines{for (start,end,line_width) in lines{let shift=((width-line_width)*0.5).round() as i32;for g in &mut glyphs[start..end]{g.x+=shift;}}}
         // Compute actual word bounds for a stable, centered pop transform.
         let mut bounds=vec![(i32::MAX,i32::MAX,i32::MIN,i32::MIN);cap.words.len()];
         for g in &glyphs{if g.w>0&&g.h>0{let b=&mut bounds[g.word];b.0=b.0.min(g.x);b.1=b.1.min(g.y);b.2=b.2.max(g.x+g.w as i32);b.3=b.3.max(g.y+g.h as i32);}}
         let centers:Vec<_>=bounds.iter().map(|b|if b.0==i32::MAX{(0.0,0.0)}else{((f64::from(b.0)+f64::from(b.2))/2.0,(f64::from(b.1)+f64::from(b.3))/2.0)}).collect();
-        let extra=cap.style.word_pop>0.0||cap.style.shadow_opacity>0||cap.style.outline_em>1.0/18.0;
+        let extra=cap.style.word_pop>0.0||cap.style.shadow_opacity>0||cap.style.outline_em>1.0/18.0||cap.style.active_background[3]>0;
         let pad=if extra{
             let max_word=bounds.iter().filter(|b|b.0!=i32::MAX).map(|b|(b.2-b.0).max(b.3-b.1)).max().unwrap_or(0) as f64;
-            (max_word*cap.style.word_pop/2.0+f64::from(px)*(cap.style.outline_em+cap.style.shadow_x_em.abs().max(cap.style.shadow_y_em.abs()))+2.0).ceil() as i32
+            let bg=if cap.style.active_background[3]>0{cap.style.background_pad_em*(1.0+cap.style.word_pop)}else{0.0};
+            (max_word*cap.style.word_pop/2.0+f64::from(px)*(cap.style.outline_em+cap.style.shadow_x_em.abs().max(cap.style.shadow_y_em.abs())+bg)+2.0).ceil() as i32
         }else{0};
         for g in &mut glyphs{g.x+=pad;g.y+=pad;}
         let centers=centers.into_iter().map(|(x,y)|(x+f64::from(pad),y+f64::from(pad))).collect();
         let width=(width+px*0.8).ceil() as u32+2*pad as u32;let height=(y+px*1.95).ceil() as u32+2*pad as u32;
-        if width>canvas_w||height>canvas_h*3/4{bail!("Caption block too large; split into shorter phrases")}
-        Ok(Self{glyphs,width,height,px,style:cap.style.clone(),words:cap.words.clone(),centers})
+        if width>canvas_w||height>canvas_h*3/4{return Ok(None)}
+        for b in &mut bounds{if b.0!=i32::MAX{b.0+=pad;b.1+=pad;b.2+=pad;b.3+=pad;}}
+        Ok(Some(Self{glyphs,width,height,px,style:cap.style.clone(),words:cap.words.clone(),centers,bounds}))
     }
     pub fn render_at(&self,tick:i64)->RgbaImage{
         let active=self.words.iter().position(|w|w.start<=tick&&tick<w.end);
@@ -65,6 +84,23 @@ impl CaptionRaster {
     pub fn render(&self,highlight:Option<usize>)->RgbaImage{self.render_scaled(highlight,1.0)}
     fn render_scaled(&self,highlight:Option<usize>,scale:f64)->RgbaImage{
         let mut img=RgbaImage::new(self.width,self.height);
+        if let Some(i)=highlight{if self.style.active_background[3]>0&&i<self.bounds.len(){
+            let (l,t,r,b)=self.bounds[i];
+            if l!=i32::MAX{
+                let (cx,cy)=self.centers[i];let pad=f64::from(self.px)*self.style.background_pad_em*scale;
+                let hx=f64::from(r-l)*scale*0.5+pad;let hy=f64::from(b-t)*scale*0.5+pad;
+                let radius=(f64::from(self.px)*self.style.background_radius_em*scale).min(hx.min(hy));
+                let x0=(cx-hx-1.0).floor().clamp(0.0,self.width as f64) as u32;let x1=(cx+hx+1.0).ceil().clamp(0.0,self.width as f64) as u32;
+                let y0=(cy-hy-1.0).floor().clamp(0.0,self.height as f64) as u32;let y1=(cy+hy+1.0).ceil().clamp(0.0,self.height as f64) as u32;
+                let c=self.style.active_background;
+                for y in y0..y1{for x in x0..x1{
+                    let dx=(f64::from(x)+0.5-cx).abs()-hx+radius;let dy=(f64::from(y)+0.5-cy).abs()-hy+radius;
+                    let d=dx.max(0.0).hypot(dy.max(0.0))+dx.max(dy).min(0.0)-radius;
+                    let a=((0.5-d).clamp(0.0,1.0)*f64::from(c[3])).round() as u8;
+                    if a>0{over(img.get_pixel_mut(x,y),[c[0],c[1],c[2]],a);}
+                }}
+            }
+        }}
         let radius=if self.style.outline_em==0.0{0}else{(f64::from(self.px)*self.style.outline_em).round().clamp(1.0,12.0) as i32};
         let shadow_x=(f64::from(self.px)*self.style.shadow_x_em).round() as i32;
         let shadow_y=(f64::from(self.px)*self.style.shadow_y_em).round() as i32;
