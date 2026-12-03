@@ -35,6 +35,10 @@ export function mountTitle(parent,{generator,getFonts,getDefault,getFontBytes,ge
  color("fill","Title fill");color("outline","Outline");num(t,"outline_px","Outline (px)",0,8);color("shadow","Shadow");num(t,"shadow_x","Shadow X",-64,64);num(t,"shadow_y","Shadow Y",-64,64);
  choice(t.reveal,"mode","Text reveal",[["none","None"],["typewriter","Typewriter"],["character","Stagger characters"],["word","Stagger words"],["line","Stagger lines"]]);
  num(t.reveal,"delay_ticks","Reveal delay (s)",0,600,.01,T);num(t.reveal,"duration_ticks","Reveal duration (s)",1/T,600,.01,T);num(t.reveal,"stagger","Stagger",0,.95,.01);num(t.reveal,"offset_y","Slide distance (px)",-512,512,1);
+ choice(t.reveal,"order","Stagger order",[["forward","Forward"],["reverse","Reverse"],["center_out","Center out"],["outside_in","Outside in"]]);
+ num(t.reveal,"offset_x","Horizontal slide (px)",-512,512,1);num(t.reveal,"start_scale","Starting scale",.1,2,.01);num(t.reveal,"start_rotation","Starting rotation (deg)",-180,180,1);
+ const fade=node("input");fade.type="checkbox";fade.checked=t.reveal.fade;fade.onchange=()=>t.reveal.fade=fade.checked;field("Fade in during reveal",fade);
+ const hint=node("small","Scale and rotation use the center of each shaped character, word or line. Typewriter reveals are instantaneous.");root.append(hint);
  const easing=node("select");easing.append(option("keep","Current: "+t.reveal.easing.type));for(const [id,e] of Object.entries(getCatalog()?.easings??{}))easing.append(option(id,e.name));easing.onchange=()=>{const e=getCatalog()?.easings[easing.value];if(e)t.reveal.easing=structuredClone(e.easing);};field("Reveal easing",easing);
  const slider=node("input");slider.type="range";slider.min=0;slider.max=100;slider.value=100;field("Reveal preview %",slider);
  const preview=node("canvas");preview.className="title-preview";preview.setAttribute("aria-label","Rendered title preview");root.append(preview);
