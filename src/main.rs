@@ -53,6 +53,8 @@ enum Commands{
     CaptionImport{project:PathBuf,transcript:PathBuf,#[arg(long)]options:Option<PathBuf>,#[arg(long)]words_per_caption:Option<usize>,#[arg(long)]font_id:Option<String>,#[arg(long)]clip:Option<String>,#[arg(long)]allow_experimental_timing:bool},
     Apply{project:PathBuf,edits:PathBuf,#[arg(long)]expect_revision:Option<String>},
     Render{project:PathBuf,output:PathBuf,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
+    #[cfg(feature="native-media")]
+    RenderRange{project:PathBuf,output:PathBuf,#[arg(long)]full:bool,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     Preview{project:PathBuf,output:PathBuf,#[arg(long,default_value_t=0)]frame:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
 }
 fn main()->Result<()>{
@@ -138,6 +140,8 @@ fn main()->Result<()>{
         },
         Commands::Apply{project,edits,expect_revision}=>{let bytes=fs::read(&project)?;let revision=video_editor::diagnostics::fingerprint(&bytes);if let Some(expected)=expect_revision{anyhow::ensure!(expected==revision,"Project revision changed; inspect and validate edits again");}let mut p:Project=serde_json::from_slice(&bytes)?;p.validate()?;let ops:Vec<Edit>=serde_json::from_slice(&fs::read(edits)?)?;p.apply(&ops)?;anyhow::ensure!(video_editor::diagnostics::fingerprint(&fs::read(&project)?)==revision,"Project changed during edit validation");p.save(&project)?;},
         Commands::Render{project,output,acceleration}=>render::render_with(&Project::load(&project)?,&project,&output,acceleration)?,
+        #[cfg(feature="native-media")]
+        Commands::RenderRange{project,output,full,acceleration}=>video_editor::native_render::render_range(&Project::load(&project)?,&project,&output,acceleration,full)?,
         Commands::Preview{project,output,frame,acceleration}=>render::preview_with(&Project::load(&project)?,&project,&output,frame,acceleration)?,
     }
     Ok(())
