@@ -12,6 +12,8 @@ try{
  await page.getByRole("button",{name:"Insert",exact:true}).click();
  await page.evaluate(()=>{const e=window.editorTest,c=e.getProject().clips[0];e.apply([{op:"move_clip",id:c.id,start:120000,track:0},{op:"set_gain",id:c.id,gain:0.5},{op:"set_duration",duration:480000}]);});
  const result=await page.evaluate(async()=>{const pcm=await window.editorTest.mixAudio();return {length:pcm.length,before:pcm[47998],left:pcm[48600],right:pcm[48601],after:pcm[144000]};});
+ const rangeCheck=await page.evaluate(async()=>{const e=window.editorTest,whole=await e.mixAudio(),part=await e.mixAudio({audioStart:24000,audioEnd:48000});return {length:part.length,exact:part.every((v,i)=>v===whole[48000+i])};});
+ assert.deepEqual(rangeCheck,{length:48000,exact:true});
  assert.equal(result.length,192000);assert.equal(result.before,0);assert.ok(Math.abs(result.left+0.125)<0.00001);assert.ok(Math.abs(result.right-0.125)<0.00001);assert.equal(result.after,0);
  const download=page.waitForEvent("download");await page.getByRole("button",{name:"Export WAV",exact:true}).click();const file=await download;await file.saveAs("web-audio.wav");
  await page.selectOption("#mode","cpu");
