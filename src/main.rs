@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context,Result};
 use video_editor::compositor::{Acceleration,Compositor};
 use clap::{Parser,Subcommand};
 use std::{path::PathBuf,fs};
