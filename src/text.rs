@@ -99,11 +99,11 @@ impl CaptionRaster {
         let mut bounds=vec![(i32::MAX,i32::MAX,i32::MIN,i32::MIN);cap.words.len()];
         for g in &glyphs{if g.w>0&&g.h>0{let b=&mut bounds[g.word];b.0=b.0.min(g.x);b.1=b.1.min(g.y);b.2=b.2.max(g.x+g.w as i32);b.3=b.3.max(g.y+g.h as i32);}}
         let centers:Vec<_>=bounds.iter().map(|b|if b.0==i32::MAX{(0.0,0.0)}else{((f64::from(b.0)+f64::from(b.2))/2.0,(f64::from(b.1)+f64::from(b.3))/2.0)}).collect();
-        let extra=cap.style.word_pop>0.0||cap.style.shadow_opacity>0||cap.style.outline_em>1.0/18.0||cap.style.active_background[3]>0||cap.style.transition_slide_em!=0.0||cap.style.glow[3]>0;
+        let extra=cap.style.word_pop>0.0||cap.style.shadow_opacity>0||cap.style.outline_em>1.0/18.0||cap.style.active_background[3]>0||cap.style.transition_slide_em!=0.0||cap.style.glow[3]>0||cap.style.core_glow[3]>0;
         let pad=if extra{
             let max_word=bounds.iter().filter(|b|b.0!=i32::MAX).map(|b|(b.2-b.0).max(b.3-b.1)).max().unwrap_or(0) as f64;
             let bg=if cap.style.active_background[3]>0{cap.style.background_pad_em*(1.0+cap.style.word_pop)}else{0.0};
-            let soft=if cap.style.shadow_opacity>0{crate::title::blur_support(blur_sigma(px,cap.style.shadow_blur_em))}else{0}.max(if cap.style.glow[3]>0&&cap.style.glow_strength>0{crate::title::blur_support(blur_sigma(px,cap.style.glow_blur_em))}else{0});
+            let soft=if cap.style.shadow_opacity>0{crate::title::blur_support(blur_sigma(px,cap.style.shadow_blur_em))}else{0}.max(if cap.style.glow[3]>0&&cap.style.glow_strength>0{crate::title::blur_support(blur_sigma(px,cap.style.glow_blur_em))}else{0}).max(if cap.style.core_glow[3]>0&&cap.style.core_glow_strength>0{crate::title::blur_support(blur_sigma(px,cap.style.core_glow_blur_em))}else{0});
             (soft as f64+max_word*cap.style.word_pop/2.0+f64::from(px)*(cap.style.outline_em*(1.0+cap.style.word_pop)+cap.style.shadow_x_em.abs().max(cap.style.shadow_y_em.abs())+bg+cap.style.transition_slide_em.abs())+2.0).ceil() as i32
         }else{0};
         for g in &mut glyphs{g.x+=pad;g.y+=pad;}
@@ -116,7 +116,7 @@ impl CaptionRaster {
     pub fn render_at(&self,tick:i64)->RgbaImage{
         let active=self.words.iter().position(|w|w.start<=tick&&tick<w.end);
         let scale=active.map(|i|self.style.scale_at(&self.words[i],tick)).unwrap_or(1.0);
-        let mut img=self.render_scaled(active,scale);
+        let mut img=self.render_scaled(active,scale,self.style.glow_modulation(tick));
         let (opacity,slide)=self.style.group_transition(self.words[0].start,self.words.last().unwrap().end,tick);
         if opacity==0.0{return RgbaImage::new(self.width,self.height)}
         if opacity<1.0{for p in img.pixels_mut(){p[3]=(f64::from(p[3])*opacity).round() as u8;}}
@@ -128,8 +128,8 @@ impl CaptionRaster {
         for y in 0..self.height as i32{let from=y-dy;if from>=0&&from<self.height as i32{dst[y as usize*stride..(y as usize+1)*stride].copy_from_slice(&src[from as usize*stride..(from as usize+1)*stride]);}}
         moved
     }
-    pub fn render(&self,highlight:Option<usize>)->RgbaImage{self.render_scaled(highlight,1.0)}
-    fn render_scaled(&self,highlight:Option<usize>,scale:f64)->RgbaImage{
+    pub fn render(&self,highlight:Option<usize>)->RgbaImage{self.render_scaled(highlight,1.0,1.0)}
+    fn render_scaled(&self,highlight:Option<usize>,scale:f64,modulation:f64)->RgbaImage{
         let mut img=RgbaImage::new(self.width,self.height);
         if let Some(i)=highlight{if self.style.active_background[3]>0&&i<self.bounds.len(){
             let (l,t,r,b)=self.bounds[i];
@@ -153,10 +153,12 @@ impl CaptionRaster {
         let shadow_y=(f64::from(self.px)*self.style.shadow_y_em).round() as i32;
         let shadow_sigma=blur_sigma(self.px,self.style.shadow_blur_em);
         let glow_on=self.style.glow[3]>0&&self.style.glow_strength>0;
-        let soft_effects=glow_on||(self.style.shadow_opacity>0&&shadow_sigma>0);
+        let core_on=self.style.core_glow[3]>0&&self.style.core_glow_strength>0;
+        let soft_effects=glow_on||core_on||(self.style.shadow_opacity>0&&shadow_sigma>0);
         if soft_effects{
             let width=self.width as usize;let height=self.height as usize;
             let mut coverage=vec![0u8;width*height];
+            let mut active_coverage=if (glow_on||core_on)&&self.style.active_glow_boost>0&&highlight.is_some(){Some(vec![0u8;width*height])}else{None};
             for g in &self.glyphs{
                 if g.w==0||g.h==0{continue}
                 let s=if Some(g.word)==highlight{scale}else{1.0};let (cx,cy)=self.centers[g.word];
@@ -164,17 +166,31 @@ impl CaptionRaster {
                 let w=(g.w as f64*s).round().max(1.0) as usize;let h=(g.h as f64*s).round().max(1.0) as usize;
                 for row in 0..h{for col in 0..w{let xx=x+col as i32;let yy=y+row as i32;
                     if xx>=0&&yy>=0&&(xx as usize)<width&&(yy as usize)<height{
-                        let a=g.alpha[(row*g.h/h)*g.w+col*g.w/w];let d=&mut coverage[yy as usize*width+xx as usize];*d=(*d).max(a);
+                        let a=g.alpha[(row*g.h/h)*g.w+col*g.w/w];let at=yy as usize*width+xx as usize;coverage[at]=coverage[at].max(a);
+                        if Some(g.word)==highlight{if let Some(mask)=&mut active_coverage{mask[at]=mask[at].max(a);}}
                     }
                 }}
             }
             let shadow=(self.style.shadow_opacity>0).then(||crate::title::SoftMask::new(&coverage,width,height,shadow_sigma));
-            let glow=glow_on.then(||crate::title::SoftMask::new(&coverage,width,height,blur_sigma(self.px,self.style.glow_blur_em)));
+            let outer_sigma=blur_sigma(self.px,self.style.glow_blur_em);
+            let core_sigma=blur_sigma(self.px,self.style.core_glow_blur_em);
+            let glow=glow_on.then(||crate::title::SoftMask::new(&coverage,width,height,outer_sigma));
+            let core=core_on.then(||crate::title::SoftMask::new(&coverage,width,height,core_sigma));
+            let active_outer=if glow_on{active_coverage.as_ref().map(|a|crate::title::SoftMask::new(a,width,height,outer_sigma))}else{None};
+            let active_core=if core_on{active_coverage.as_ref().map(|a|crate::title::SoftMask::new(a,width,height,core_sigma))}else{None};
+            let paint_glow=|pixel:&mut Rgba<u8>,x:u32,y:u32,mask:&crate::title::SoftMask,active:Option<&crate::title::SoftMask>,c:[u8;4],strength:u32|{
+                let strength=(f64::from(strength)*modulation).round() as u32;
+                let extra=(strength*self.style.active_glow_boost+50)/100;
+                let base=u16::from(mask.coverage(i64::from(x),i64::from(y),strength));
+                let boost=active.map_or(0,|a|u16::from(a.coverage(i64::from(x),i64::from(y),extra)));
+                let a=((base+boost).min(255)*u16::from(c[3])+127)/255;
+                if a>0{over(pixel,[c[0],c[1],c[2]],a as u8);}
+            };
             for (x,y,pixel) in img.enumerate_pixels_mut(){
                 if let Some(mask)=&shadow{let a=(u16::from(mask.coverage(i64::from(x)-i64::from(shadow_x),i64::from(y)-i64::from(shadow_y),100))*u16::from(self.style.shadow_opacity)+127)/255;
                     if a>0{over(pixel,self.style.shadow,a as u8);}}
-                if let Some(mask)=&glow{let c=self.style.glow;let a=(u16::from(mask.coverage(i64::from(x),i64::from(y),self.style.glow_strength))*u16::from(c[3])+127)/255;
-                    if a>0{over(pixel,[c[0],c[1],c[2]],a as u8);}}
+                if let Some(mask)=&glow{paint_glow(pixel,x,y,mask,active_outer.as_ref(),self.style.glow,self.style.glow_strength);}
+                if let Some(mask)=&core{paint_glow(pixel,x,y,mask,active_core.as_ref(),self.style.core_glow,self.style.core_glow_strength);}
             }
         }
         for pass in 0..3{
