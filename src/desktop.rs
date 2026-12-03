@@ -231,6 +231,7 @@ impl eframe::App for Editor {
                     ui.add(egui::DragValue::new(&mut c.attack_ms).range(0.1..=500.0).prefix("Attack ").suffix(" ms"));
                     ui.add(egui::DragValue::new(&mut c.release_ms).range(1.0..=5000.0).prefix("Release ").suffix(" ms"));
                     ui.add(egui::DragValue::new(&mut c.makeup_db).range(-24.0..=24.0).prefix("Makeup ").suffix(" dB"));
+                    ui.add(egui::DragValue::new(&mut settings.output_gain_db).range(-60.0..=24.0).prefix("Output gain ").suffix(" dB"));
                     let l=&mut settings.limiter;ui.checkbox(&mut l.enabled,"Sample-peak limiter");
                     ui.add(egui::DragValue::new(&mut l.ceiling_db).range(-24.0..=0.0).prefix("Ceiling ").suffix(" dBFS"));
                     ui.add(egui::DragValue::new(&mut l.release_ms).range(1.0..=5000.0).prefix("Release ").suffix(" ms"));
