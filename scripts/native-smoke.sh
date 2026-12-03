@@ -254,7 +254,27 @@ b=json.load(open('loudness-plan.json'))['measured_proposal']
 assert a==b,(a,b)
 PY
 sha256sum -c agent-before.sha256
+# Marked export must leave the original timeline and source unchanged.
+cp project.json marked-project.json
+"$bin" apply marked-project.json <(printf '%s' '[{"op":"set_timeline_range","range":{"start":60000,"end":180000}}]')
+sha256sum marked-project.json > marked-before.sha256
+"$bin" render marked-project.json marked.mp4 --marked --acceleration cpu
+"$bin" mix-audio marked-project.json marked.wav --marked
+"$bin" media-report marked.mp4 --decode > marked-report.json
+sha256sum -c marked-before.sha256
 "$bin" mix-audio project.json mixed.wav
+python3 - <<'PY'
+import struct
+a=open('marked.wav','rb').read()
+b=open('mixed.wav','rb').read()
+assert struct.unpack_from('<I',a,40)[0]==24000*8
+assert a[44:]==b[44+12000*8:44+36000*8]
+PY
+"$ff" -v error -n -i marked.mp4 -map 0:v:0 -pix_fmt rgba -f rawvideo marked.rgba
+python3 - <<'PY'
+assert len(open('marked.rgba','rb').read())==15*160*90*4
+PY
+
 python3 - <<'PY'
 import struct
 b=open("mixed.wav","rb").read()
