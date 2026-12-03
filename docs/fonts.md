@@ -44,3 +44,10 @@ Caption `outline_em` now supports up to 0.30 em (maximum 96 source pixels); the 
 Caption `word_colors` maps exact transcript tokens to RGB, e.g. `{"Zombies":[255,0,0],"RETURN":[0,220,255]}`. Each matching token overrides both fill and active highlight, retaining speech timing and motion. Case and punctuation are significant, and repeated identical tokens in a group share a color. Source-linked groups retain these settings through trims and splits.
 
 Caption `shadow_blur_em` (0–0.5), `glow` RGBA, `glow_blur_em` (0–0.5), and `glow_strength` (0–400 percent) control optional soft effects. Blur sigma is bounded to 32 source pixels and uses the shared cropped soft mask filter. Shadow offset, opacity, shadow/outline colors and glow remain independently configurable. Effects are off unless selected or configured. Native-media and browser render paths share these features; no system font installation is needed. Tests check circular filter equivalence, thick stroke coverage, red/cyan keyword colors, animated glow, and browser rendering of the actual bundled font.
+
+
+### Letter spacing and word spacing
+
+Caption styles expose `tracking_em` (−0.10 to +0.50 em, default 0) and `word_spacing_em` (0 to 1.0 em, default 0.30). At 100-pixel type, +0.10 em adds 10 pixels between shaped character clusters. These distances scale with font size, including auto-fit. Tracking preserves font shaping and kerning and does not insert gaps inside a combining-character cluster or ligature. Word spacing is independently configurable. Both values participate in line measurement, centering and wrapping before rasterization, and use the existing caption preset/global-style and source-link machinery. Generated titles already have their own tracking control.
+
+For thick outlines, start with +0.05 to +0.12 em tracking and adjust by eye; +0.20 em or more can create a visibly more separated effect. Tracking is not an automatic stroke collision solver: adjacent glyph contours can still meet, especially with very thick strokes or tight kerning. Existing styles retain their prior spacing unless explicitly changed.
