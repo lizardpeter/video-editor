@@ -54,8 +54,12 @@ impl Session{
     }
     pub fn write_pcm(&mut self,writer:&mut impl Write)->Result<()>{self.write_pcm_mode(writer,false)}
     pub fn write_pcm_mode(&mut self,writer:&mut impl Write,headroom:bool)->Result<()>{
-        let total=audio::sample_ceil(self.project.duration)?;
-        let mut at=0;
+        self.write_pcm_interval(writer,headroom,0,self.project.duration)
+    }
+    pub fn write_pcm_interval(&mut self,writer:&mut impl Write,headroom:bool,start:i64,end:i64)->Result<()>{
+        anyhow::ensure!(start>=0&&start<end&&end<=self.project.duration,"Invalid audio delivery range");
+        let total=audio::sample_ceil(end)?;
+        let mut at=audio::sample_ceil(start)?;
         while at<total{
             let n=(total-at).min(audio::BLOCK as u64) as usize;
             let samples=if headroom{self.block_unclamped(at,n)?.into_iter().map(|v|v.clamp(-(f32::MAX as f64),f32::MAX as f64) as f32).collect()}else{self.block(at,n)?};
@@ -68,20 +72,27 @@ impl Session{
 }
 pub fn raw_mix(p:&Project,path:&Path,out:&Path)->Result<()>{raw_mix_mode(p,path,out,false)}
 pub fn raw_mix_mode(p:&Project,path:&Path,out:&Path,headroom:bool)->Result<()>{
+    raw_mix_interval(p,path,out,headroom,0,p.duration)
+}
+pub fn raw_mix_interval(p:&Project,path:&Path,out:&Path,headroom:bool,start:i64,end:i64)->Result<()>{
     let mut session=Session::new(p,path)?;
     let mut file=tempfile::NamedTempFile::new_in(project_root(out))?;
-    {let mut w=BufWriter::new(file.as_file_mut());session.write_pcm_mode(&mut w,headroom)?;w.flush()?;}
+    {let mut w=BufWriter::new(file.as_file_mut());session.write_pcm_interval(&mut w,headroom,start,end)?;w.flush()?;}
     file.persist_noclobber(out).map_err(|e|e.error)?;Ok(())
 }
 pub fn wav_mix(p:&Project,path:&Path,out:&Path)->Result<()>{
-    let len=u32::try_from(audio::sample_ceil(p.duration)?.checked_mul(8).context("WAV size overflow")?).context("WAV exceeds RIFF size limit")?;
+    wav_mix_interval(p,path,out,0,p.duration)
+}
+pub fn wav_mix_interval(p:&Project,path:&Path,out:&Path,start:i64,end:i64)->Result<()>{
+    anyhow::ensure!(start>=0&&start<end&&end<=p.duration,"Invalid WAV delivery range");
+    let len=u32::try_from((audio::sample_ceil(end)?-audio::sample_ceil(start)?).checked_mul(8).context("WAV size overflow")?).context("WAV exceeds RIFF size limit")?;
     let riff=len.checked_add(36).context("WAV size overflow")?;
     let mut session=Session::new(p,path)?;
     let mut f=tempfile::NamedTempFile::new_in(project_root(out))?;
     f.write_all(b"RIFF")?;f.write_all(&riff.to_le_bytes())?;f.write_all(b"WAVEfmt ")?;f.write_all(&16u32.to_le_bytes())?;
     f.write_all(&3u16.to_le_bytes())?;f.write_all(&2u16.to_le_bytes())?;f.write_all(&48000u32.to_le_bytes())?;f.write_all(&384000u32.to_le_bytes())?;
     f.write_all(&8u16.to_le_bytes())?;f.write_all(&32u16.to_le_bytes())?;f.write_all(b"data")?;f.write_all(&len.to_le_bytes())?;
-    {let mut w=BufWriter::new(f.as_file_mut());session.write_pcm_mode(&mut w,true)?;w.flush()?;}
+    {let mut w=BufWriter::new(f.as_file_mut());session.write_pcm_interval(&mut w,true,start,end)?;w.flush()?;}
     f.persist_noclobber(out).map_err(|e|e.error)?;Ok(())
 }
 
