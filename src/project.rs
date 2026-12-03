@@ -207,6 +207,7 @@ impl Project {
             c.validate_motion_layers()?;
         }
         // Stored projections must agree exactly with the canonical source groups.
+        let visible_captions:BTreeMap<_,_>=self.captions.iter().map(|c|(&c.id,c)).collect();
         for (id,link) in &self.caption_links{
             if id!=&link.source.id||id.is_empty()||link.source.words.is_empty()||!link.source.style.valid(){bail!("Invalid linked caption {id}")}
             if self.clips.iter().any(|c|&c.id==id){bail!("Linked caption ID collides with a clip")}
@@ -216,7 +217,7 @@ impl Project {
             if asset.kind!=MediaKind::Audio&&!asset.has_audio{bail!("Linked narration has no audio")}
             let mut end=0;for w in &link.source.words{if w.text.trim().is_empty()||w.start<end||w.end<=w.start||w.end>asset.duration{bail!("Invalid source word timing in {id}")}end=w.end;}
             let projected=Self::project_caption(link,clip)?;
-            if self.captions.iter().find(|c|&c.id==id)!=projected.as_ref(){bail!("Stale linked caption projection {id}")}
+            if visible_captions.get(id).copied()!=projected.as_ref(){bail!("Stale linked caption projection {id}")}
         }
         for c in &self.captions {
             if c.font_id.as_ref().is_some_and(|id|id.len()!=64||!id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))) {bail!("Invalid caption font ID")}
@@ -248,8 +249,9 @@ impl Project {
     }
     fn sync_captions(&mut self)->Result<()>{
         self.captions.retain(|c|!self.caption_links.contains_key(&c.id));
+        let clips:BTreeMap<_,_>=self.clips.iter().map(|c|(&c.id,c)).collect();
         for link in self.caption_links.values(){
-            let clip=self.clips.iter().find(|c|c.id==link.clip_id).context("Missing linked narration clip")?;
+            let clip=clips.get(&link.clip_id).context("Missing linked narration clip")?;
             if let Some(cap)=Self::project_caption(link,clip)?{self.captions.push(cap);}
         }
         Ok(())
@@ -358,8 +360,8 @@ impl Project {
                 Edit::SetCaptionStyle{id,style}=>{if let Some(l)=p.caption_links.get_mut(id){l.source.style=style.clone();}else{p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.style=style.clone();}},
                 Edit::SetCaptionFont{id,font_id}=>{if let Some(l)=p.caption_links.get_mut(id){l.source.font_id=Some(font_id.clone());}else{p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.font_id=Some(font_id.clone());}},
             }
-            p.sync_captions()?;
         }
+        p.sync_captions()?;
         p.validate()?; *self=p; Ok(())
     }
     fn split_clip(&mut self,id:&str,new_id:&str,tick:i64)->Result<()>{
