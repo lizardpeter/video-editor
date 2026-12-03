@@ -166,6 +166,39 @@ impl TimelineMixer{
 mod tests{
     use super::*;
     use crate::{Asset,Clip,Edit,Rate};
+    #[test]fn track_effects_isolate_tracks_and_preserve_history(){
+        use crate::master_audio::{Settings,Limiter,EqBand};
+        let mut p=Project::new(160,90,Rate{num:30,den:1},240000);
+        let asset=|path:&str|Asset{path:path.into(),kind:MediaKind::Audio,duration:240000,has_audio:true,generator:None};
+        let settings=Settings{eq:vec![EqBand{hz:440.0,q:1.0,gain_db:6.0}],limiter:Limiter{enabled:true,ceiling_db:-12.0,release_ms:60.0},..Default::default()};
+        p.apply(&[
+            Edit::AddAsset{id:"voice".into(),asset:asset("voice.wav")},
+            Edit::AddAsset{id:"music".into(),asset:asset("music.wav")},
+            Edit::AddClip{clip:Clip::new("v".into(),"voice".into(),0,0,10000,1)},
+            Edit::AddClip{clip:Clip::new("v2".into(),"voice".into(),20000,20000,10000,1)},
+            Edit::AddClip{clip:Clip::new("m".into(),"music".into(),0,0,50000,0)},
+            Edit::SetTrackAudio{track:1,settings:settings.clone()}
+        ]).unwrap();
+        let read=|s:&Span|Ok((0..s.frames).flat_map(|i|{
+            if s.asset=="music"{[0.1,-0.1]}else{let x=(std::f64::consts::TAU*(s.source_sample+i) as f64*440.0/48000.0).sin() as f32;[x,x]}
+        }).collect());
+        let mix=|p:&Project,block:usize|{
+            let mut mixer=TimelineMixer::new(p).unwrap();let mut out=vec![];let mut at=0;
+            while at<10000{let n=block.min(10000-at);out.extend(mixer.block(p,at as u64,n,read).unwrap());at+=n;}
+            out
+        };
+        let result=mix(&p,4096);assert_eq!(result,mix(&p,127));
+        let music=0.1_f32 as f64;
+        for pair in result.chunks_exact(2){assert!((pair[0]-pair[1]-2.0*music).abs()<1e-10);assert!((pair[0]-music).abs()<=10.0_f64.powf(-12.0/20.0)+1e-10);}
+        // A muted track must not leak residual filter output.
+        p.apply(&[Edit::SetTrack{track:1,settings:crate::TrackSettings{muted:true,..Default::default()}}]).unwrap();
+        assert!(!effects_active(&p));assert!(mix(&p,4096).chunks_exact(2).all(|x|x==[music,-music]));
+        p.apply(&[Edit::SetTrack{track:1,settings:crate::TrackSettings{solo:true,..Default::default()}}]).unwrap();
+        assert!(mix(&p,4096).chunks_exact(2).all(|x|(x[0]-x[1]).abs()<1e-12));
+        p.apply(&[Edit::SetTrack{track:1,settings:crate::TrackSettings{locked:true,..Default::default()}}]).unwrap();
+        assert!(p.apply(&[Edit::SetTrackAudio{track:1,settings:Default::default()}]).is_err());
+        assert_eq!(p.track_audio[&1],settings);
+    }
     #[test]fn narration_ducking_is_sample_accurate_and_partition_independent(){
         use crate::{DuckSource,DuckingRule,Caption,Word};
         let mut p=Project::new(160,90,Rate{num:30,den:1},200);
