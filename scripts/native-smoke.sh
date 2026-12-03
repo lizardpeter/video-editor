@@ -61,3 +61,27 @@ s=struct.unpack_from("<"+"f"*((len(b)-44)//4),b,44)
 assert max(abs(x) for x in s)>0.01
 PY
 sha256sum -c input.sha256
+
+# Real imported video + audio, grouped word-timed captions, preview and MP4 output.
+cp project.json caption-project.json
+cat > transcript.json <<'JSON'
+[{"text":"ONE","start":0,"end":60000},{"text":"TWO","start":60000,"end":120000},{"text":"THREE","start":120000,"end":180000},{"text":"FOUR","start":180000,"end":240000}]
+JSON
+"$bin" caption-import caption-project.json transcript.json --words-per-caption 2 --font-id 7b2a2ee8f09aa0b57ad689dac5a64efc4a04fc367684fce1600986d138619ef6
+python3 - <<'PY'
+import json
+p=json.load(open('caption-project.json'))
+assert [len(c['words']) for c in p['captions']]==[2,2]
+assert [w for c in p['captions'] for w in c['words']]==json.load(open('transcript.json'))
+assert all(c['style']['word_pop']>0 for c in p['captions'])
+PY
+"$bin" preview caption-project.json caption-preview.png --frame 15 --acceleration cpu
+if cmp -s preview.png caption-preview.png; then echo "Caption did not alter output pixels"; exit 1; fi
+"$bin" render caption-project.json caption-output.mp4 --acceleration cpu
+"$bin" media-info caption-output.mp4 > caption-output-info.json
+python3 - <<'PY'
+import json
+i=json.load(open('caption-output-info.json'))
+assert i['video'] and i['audio'] and i['width']==160 and i['height']==90
+PY
+sha256sum -c input.sha256
