@@ -338,6 +338,14 @@ async function boot(){
   $("export").onclick=startExport;
   $("cancel").onclick=()=>exporting?.abort();
   $("apply").onclick=()=>{try{edit(JSON.parse($("edits").value));status("Transaction applied");}catch(e){status(String(e));}};
+  $("caption-import").onclick=async()=>{try{
+    const file=$("caption-transcript").files[0];if(!file)throw Error("Choose a timed transcript JSON file");
+    if(file.size>16*1024*1024)throw Error("Transcript exceeds 16 MiB");
+    const generation=projectGeneration,source=await file.text();if(generation!==projectGeneration)throw Error("Project changed during import; try again");
+    const font=fonts.get(defaultFont);if(!font)throw Error("Select an available default font in the Fonts tab");
+    const opts={prefix:id("speech"),max_words:Number($("caption-count").value),font_id:defaultFont,style:{size_ratio:Number($("caption-size").value)/100,word_pop:Number($("caption-pop").value)/100,shadow_opacity:160,highlight:[1,3,5].map(i=>parseInt($("caption-highlight").value.slice(i,i+2),16))}};
+    const ops=JSON.parse(engine.caption_edits(source,JSON.stringify(opts),font));edit(ops);status("Created "+ops.length+" editable caption groups");
+  }catch(e){status(String(e));}};
   window.editorTest={getProject:()=>JSON.parse(engine.json()),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()],defaultFont:()=>defaultFont,mixAudio:()=>audio.mix(engine,model(),media),presets:()=>animationPanel.catalog};
   document.body.dataset.ready="true";
 }
