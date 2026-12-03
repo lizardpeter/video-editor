@@ -222,9 +222,12 @@ impl DuckingRule{
         &&(0..=5*TICKS_PER_SECOND).contains(&self.release_ticks)
     }
 }
+#[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
+pub struct TimelineRange{pub start:i64,pub end:i64}
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct Project {
     pub version:u32,pub width:u32,pub height:u32,pub fps:Rate,pub duration:i64,
+    #[serde(default,skip_serializing_if="Option::is_none")]pub timeline_range:Option<TimelineRange>,
     #[serde(default,skip_serializing_if="is_false")]pub transparent:bool,
     #[serde(default)]pub motion_blur:crate::temporal::MotionBlur,
     #[serde(default)]pub assets:BTreeMap<String,Asset>,
@@ -266,6 +269,8 @@ pub enum Edit {
     SplitClip {id:String,new_id:String,tick:i64},
     DuplicateClip {id:String,new_id:String,start:i64,track:i32},
     SetDuration {duration:i64},
+    FitDurationToContent,
+    SetTimelineRange {range:Option<TimelineRange>},
     SetTransparent {transparent:bool},
     SetCanvas {width:u32,height:u32,fps:Rate},
     SetMotionBlur {settings:crate::temporal::MotionBlur},
@@ -304,11 +309,12 @@ pub enum Edit {
     RemoveCaption {id:String},
 }
 impl Project {
-    pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,transparent:false,motion_blur:Default::default(),assets:BTreeMap::new(),clips:vec![],tracks:BTreeMap::new(),ducking:vec![],master_audio:Default::default(),track_audio:BTreeMap::new(),captions:vec![],caption_links:BTreeMap::new()}}
+    pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,timeline_range:None,transparent:false,motion_blur:Default::default(),assets:BTreeMap::new(),clips:vec![],tracks:BTreeMap::new(),ducking:vec![],master_audio:Default::default(),track_audio:BTreeMap::new(),captions:vec![],caption_links:BTreeMap::new()}}
     pub fn validate(&self)->Result<()> {
         if self.version!=1 {bail!("Unsupported project version {}",self.version)}
         if self.width==0 || self.height==0 || self.width%2!=0 || self.height%2!=0 || self.width>16384 || self.height>16384 {bail!("Canvas must have positive even dimensions at most 16384")}
         if self.fps.num==0 || self.fps.den==0 || self.fps.num as f64/self.fps.den as f64>240.0 || self.duration<=0 {bail!("Invalid frame rate or duration")}
+        if let Some(r)=self.timeline_range{if r.start<0||r.end<=r.start||r.end>self.duration{bail!("Invalid timeline in/out range")}}
         self.motion_blur.validate(self.width,self.height)?;
         if self.transparent&&self.motion_blur.enabled()&&u64::from(self.width)*u64::from(self.height)>8*1024*1024{bail!("Transparent motion blur exceeds 8 Mi pixels")}
         self.master_audio.validate()?;
@@ -348,6 +354,20 @@ impl Project {
             for w in &c.words {if w.text.is_empty()||w.start<end||w.end<=w.start||w.end>self.duration{bail!("Invalid word timing in {}",c.id)} end=w.end;}
         }
         Ok(())
+    }
+    /// End of all clips and displayed captions, rounded up to a frame boundary.
+    pub fn content_end(&self)->Result<i64>{
+        let mut end=1i64;
+        for c in &self.clips{end=end.max(c.end().context("Clip end overflow")?);}
+        for c in &self.captions{for w in &c.words{end=end.max(w.end);}}
+        // Rate::frame_tick floors rational boundaries. Find the first one >= end.
+        if self.fps.num==0||self.fps.den==0{bail!("Invalid frame rate")}
+        let den=i128::from(TICKS_PER_SECOND)*i128::from(self.fps.den);
+        let frames=(i128::from(end)*i128::from(self.fps.num)+den-1)/den;
+        self.fps.frame_tick(u64::try_from(frames.max(1))?)
+    }
+    fn clamp_timeline_range(&mut self){
+        if let Some(mut r)=self.timeline_range{r.end=r.end.min(self.duration);self.timeline_range=if r.start<r.end{Some(r)}else{None};}
     }
     pub fn track(&self,track:i32)->TrackSettings{self.tracks.get(&track).cloned().unwrap_or_default()}
     pub fn track_visible(&self,track:i32)->bool{self.tracks.get(&track).is_none_or(|s|s.visible)}
@@ -411,7 +431,9 @@ impl Project {
                 Edit::SplitClip{id,new_id,tick}=>{p.split_clip(id,new_id,*tick)?;p.copy_caption_links(id,new_id)?;},
                 Edit::DuplicateClip{id,new_id,start,track}=>{p.require_unlocked(*track)?;let mut c=p.clip_mut(id)?.clone();c.id=new_id.clone();c.start=*start;c.track=*track;p.clips.push(c);p.copy_caption_links(id,new_id)?;},
                 Edit::RemoveClip{id}=>{p.require_clip_unlocked(id)?;let n=p.clips.len();p.clips.retain(|c|&c.id!=id);if n==p.clips.len(){bail!("Unknown clip {id}")};let removed:Vec<_>=p.caption_links.iter().filter(|(_,l)|&l.clip_id==id).map(|(k,_)|k.clone()).collect();for key in removed{p.caption_links.remove(&key);p.captions.retain(|c|c.id!=key);}},
-                Edit::SetDuration{duration}=>p.duration=*duration,
+                Edit::SetDuration{duration}=>{p.duration=*duration;p.clamp_timeline_range();},
+                Edit::FitDurationToContent=>{p.duration=p.content_end()?;p.clamp_timeline_range();},
+                Edit::SetTimelineRange{range}=>p.timeline_range=*range,
                 Edit::SetTransparent{transparent}=>p.transparent=*transparent,
                 Edit::SetCanvas{width,height,fps}=>{p.width=*width;p.height=*height;p.fps=*fps;},
                 Edit::SetMotionBlur{settings}=>p.motion_blur=*settings,
