@@ -86,6 +86,47 @@ p=open('alpha-gif.rgba','rb').read()
 assert p[8*4+3]==0 and p[3]==255
 PY
 
+# Test actual native imports and rendered animation frames from the same fixtures
+# used by the browser (0.1 second red, 0.2 second blue, transparent pixels).
+python3 - <<'PY'
+import base64
+fixtures={
+ 'timed.gif':'R0lGODlhBAAEAIEAAAAAAP8AAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQJCgAAACwAAAAABAAEAAAIDgADBAAAQCBBgwUHAggIACH5BAkUAAAALAAAAAAEAAQAgQAAAAAA/wAAAAAAAAgOAAMEAABAIEGDBQcCCAgAOw==',
+ 'timed.webp':'UklGRoQAAABXRUJQVlA4WAoAAAACAAAAAwAAAwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAAEAAAMAAGQAAAJWUDhMDwAAAC8BwAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAEAAAMAAMgAAABWUDhMDwAAAC8BwAAABxDR//4HIqL/AQA=',
+ 'still.jxl':'/woYELASCBAQAHgASxiLFcIR4m2ouAvIAED83TahHklWbh6fBYcqHQ0A'
+}
+for path,data in fixtures.items():open(path,'wb').write(base64.b64decode(data))
+PY
+for ext in gif webp; do
+  "$bin" new "timed-$ext.json" --width 4 --height 4 --seconds 1
+  "$bin" import "timed-$ext.json" timed "timed.$ext"
+  "$bin" add-clip "timed-$ext.json" timed-clip timed --duration 72000
+  "$bin" apply "timed-$ext.json" <(printf '%s' '[{"op":"set_transparent","transparent":true}]')
+  for frame in 0 3 8; do
+    "$bin" preview "timed-$ext.json" "timed-$ext-$frame.png" --frame "$frame" --acceleration cpu
+    "$ff" -v error -n -i "timed-$ext-$frame.png" -frames:v 1 -f rawvideo -pix_fmt rgba "timed-$ext-$frame.rgba"
+  done
+done
+"$bin" new still-project.json --width 4 --height 4 --seconds 1
+"$bin" import still-project.json still still.jxl
+"$bin" add-clip still-project.json still-clip still --duration 240000
+"$bin" apply still-project.json <(printf '%s' '[{"op":"set_transparent","transparent":true}]')
+"$bin" preview still-project.json still-preview.png --acceleration cpu
+"$ff" -v error -n -i still-preview.png -frames:v 1 -f rawvideo -pix_fmt rgba still-preview.rgba
+python3 - <<'PY'
+import json
+for ext in ('gif','webp'):
+    a=json.load(open('timed-'+ext+'.json'))['assets']['timed']
+    assert a['kind']=='video' and not a['has_audio'] and a['duration']==72000,a
+    for i in (0,3,8):
+        p=open(f'timed-{ext}-{i}.rgba','rb').read()
+        assert p[:4]==(bytes([255,0,0,255]) if i==0 else bytes([0,0,255,255])) and p[11]==0,(ext,i,list(p))
+a=json.load(open('still-project.json'))['assets']['still']
+assert a['kind']=='image' and a['duration']==1200000
+p=open('still-preview.rgba','rb').read()
+assert p[:8]==bytes([255,0,0,128,0,0,255,255]) and p[11]==0
+PY
+
 sha256sum -c input.sha256
 
 "$ff" -v error -n -f lavfi -i testsrc2=size=160x90:rate=30 -t 6 -c:v libx264 -g 30 -bf 2 seek.mp4
