@@ -111,3 +111,16 @@ fn bundled_futura_identity_import_shape_and_raster(){
     cap.style.outline_em=0.0;let bare=CaptionRaster::from_bytes(&cap,bytes,1080,1920).unwrap().render_at(0);
     assert_eq!(bare.pixels().filter(|p|p.0==[0,0,0,255]).count(),0);
 }
+
+#[test]fn caption_glow_and_shadow_follow_word_animation(){
+    let bytes=BUNDLED_FONTS.iter().find(|(name,_)|name.ends_with("Futura Condensed Extra Bold.otf")).unwrap().1;
+    let mut cap=Caption{id:"glow".into(),font_id:None,style:Default::default(),words:vec![Word{text:"Zombies".into(),start:0,end:240000}]};
+    cap.style.word_pop=0.3;cap.style.size_ratio=0.10;cap.style.glow=[0,180,255,220];cap.style.glow_strength=200;cap.style.glow_blur_em=0.15;
+    cap.style.shadow=[120,0,255];cap.style.shadow_opacity=180;cap.style.shadow_blur_em=0.08;cap.style.shadow_x_em=0.10;cap.style.shadow_y_em=0.20;
+    let r=CaptionRaster::from_bytes(&cap,bytes,1080,1920).unwrap();
+    let a=r.render_at(0);let b=r.render_at(24000);
+    let blue=|img:&image::RgbaImage|img.pixels().filter(|p|p[2]>p[0]&&p[3]>0&&p[3]<255).count();
+    assert!(blue(&a)>0&&blue(&b)>0);assert_ne!(a,b);assert_eq!(a.dimensions(),b.dimensions());assert_eq!(b,r.render_at(24000));
+    cap.style.glow[3]=0;cap.style.shadow_opacity=0;
+    let bare=CaptionRaster::from_bytes(&cap,bytes,1080,1920).unwrap().render_at(0);assert_eq!(blue(&bare),0);
+}
