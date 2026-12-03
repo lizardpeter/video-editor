@@ -2,7 +2,7 @@ mod desktop_ui;
 use video_editor::compositor::Acceleration;
 use eframe::egui::{self,Color32,Pos2,Rect,Sense,Vec2};
 use std::{path::PathBuf,sync::mpsc::{self,Receiver},thread};
-use video_editor::{Project,Rate,Clip,Edit,probe,TICKS_PER_SECOND,seconds,render};
+use video_editor::{Project,Rate,Clip,Edit,MediaKind,probe,TICKS_PER_SECOND,seconds,render};
 enum Job { Preview(u64,Result<egui::ColorImage,String>), Export(Result<(),String>) }
 #[cfg(feature="native-media")]
 struct PreviewRequest{project:Project,path:PathBuf,mode:Acceleration,frame:u64,reply:mpsc::Sender<Job>,ctx:egui::Context}
