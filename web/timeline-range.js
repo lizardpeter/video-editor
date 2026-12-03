@@ -17,7 +17,7 @@ export function parseTimecode(s,p){
 }
 export function markRange(p,which,tick){
  const r=p.timeline_range??{start:0,end:p.duration},f=frameAt(tick,p);
- const value=Math.min(p.duration,Math.max(0,frameTick(f,p)));
+ const value=tick===p.duration?p.duration:Math.min(p.duration,Math.max(0,frameTick(f,p)));
  let start=which==="in"?value:r.start,end=which==="out"?value:r.end;
  if(start>=end)throw Error("Timeline out must be after in");
  return {start,end};
