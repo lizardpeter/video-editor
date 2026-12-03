@@ -38,6 +38,7 @@ try{
  await page.locator("#out-in").fill("0.25");await page.locator("#out-out").fill("0.75");
  const delivery=await page.evaluate(()=>window.editorTest.deliveryPlan());
  assert.deepEqual(delivery,{width:320,height:320,fpsNum:24,fpsDen:1,start:60000,end:180000,frames:12,audioStart:12000,audioEnd:36000});
+ await page.locator("#out-format").selectOption("webm");
  await page.locator("#out-audio").uncheck();await page.locator("#out-accel").selectOption("cpu");
  await page.locator("#deliver-video").click();
  await page.locator("#export-result[open]").waitFor({timeout:90000});
