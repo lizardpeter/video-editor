@@ -112,3 +112,35 @@ PY
 "$bin" apply tts-project.json <(printf '%s' '[{"op":"trim_clip","id":"clip","source_in":0,"duration":240000}]')
 "$bin" preview tts-project.json tts-restored.png --frame 15 --acceleration cpu
 cmp tts-restored.png caption-preview.png
+
+# Explicit silence analysis cannot change project JSON or source bytes.
+python3 - <<'PY'
+import wave,struct,math
+with wave.open('pause.wav','wb') as f:
+    f.setparams((2,2,48000,0,'NONE','not compressed'))
+    f.writeframes(b''.join(struct.pack('<hh',v,v) for i in range(48000)
+        for v in [0 if 12000<=i<36000 else round(8192*math.sin(2*math.pi*440*i/48000))]))
+PY
+"$bin" new pause-project.json --width 160 --height 90 --seconds 1
+"$bin" import pause-project.json a pause.wav
+"$bin" add-clip pause-project.json voice a --duration 240000
+sha256sum pause-project.json pause.wav > pause-before.sha256
+"$bin" silence-plan pause-project.json voice --minimum-ms 400 --padding-ms 100 --compact > pause-plan.json
+sha256sum -c pause-before.sha256
+python3 - <<'PY'
+import json
+p=json.load(open('pause-plan.json'))
+assert p['ranges']==[{'start':84000,'end':156000}],p
+assert p['removed_ticks']==72000
+json.dump(p['edits'],open('pause-edits.json','w'))
+PY
+"$bin" apply pause-project.json pause-edits.json
+python3 - <<'PY'
+import json
+p=json.load(open('pause-project.json'))
+assert len(p['clips'])==2 and p['duration']==240000
+assert p['clips'][0]['duration']==p['clips'][1]['start']==84000
+assert p['clips'][1]['source_in']==156000
+PY
+if "$bin" apply pause-project.json pause-edits.json; then exit 1; fi
+sha256sum -c <(grep 'pause.wav$' pause-before.sha256)
