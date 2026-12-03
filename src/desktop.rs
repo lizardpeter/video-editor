@@ -199,6 +199,8 @@ impl eframe::App for Editor {
                 let original=target.map_or_else(||self.p.master_audio.clone(),|t|self.p.track_audio.get(&t).cloned().unwrap_or_default());
                 let mut settings=original.clone();let mut remove=None;
                 ui.add_enabled_ui(idle&&!target.is_some_and(|t|self.p.track_locked(t)),|ui|{
+                    ui.add(egui::DragValue::new(&mut settings.filters.highpass_hz).range(0.0..=20000.0).prefix("High-pass ").suffix(" Hz (0=bypass)"));
+                    ui.add(egui::DragValue::new(&mut settings.filters.lowpass_hz).range(0.0..=20000.0).prefix("Low-pass ").suffix(" Hz (0=bypass)"));
                     for (i,b) in settings.eq.iter_mut().enumerate(){ui.push_id(("master-eq",i),|ui|{
                         ui.add(egui::DragValue::new(&mut b.hz).range(20.0..=20000.0).suffix(" Hz"));
                         ui.add(egui::DragValue::new(&mut b.q).range(0.1..=12.0).speed(0.1).prefix("Q "));
@@ -206,6 +208,20 @@ impl eframe::App for Editor {
                         if ui.button("Remove EQ band").clicked(){remove=Some(i);}
                     });}
                     if ui.add_enabled(settings.eq.len()<8,egui::Button::new("Add EQ band")).clicked(){settings.eq.push(Default::default());}
+                    let g=&mut settings.gate;ui.checkbox(&mut g.enabled,"Noise gate");
+                    ui.add(egui::DragValue::new(&mut g.threshold_db).range(-100.0..=0.0).prefix("Gate threshold ").suffix(" dBFS"));
+                    ui.add(egui::DragValue::new(&mut g.hysteresis_db).range(0.0..=24.0).prefix("Hysteresis ").suffix(" dB"));
+                    ui.add(egui::DragValue::new(&mut g.range_db).range(0.0..=100.0).prefix("Attenuation ").suffix(" dB"));
+                    ui.add(egui::DragValue::new(&mut g.attack_ms).range(0.1..=500.0).prefix("Gate attack ").suffix(" ms"));
+                    ui.add(egui::DragValue::new(&mut g.hold_ms).range(0.0..=2000.0).prefix("Gate hold ").suffix(" ms"));
+                    ui.add(egui::DragValue::new(&mut g.release_ms).range(1.0..=5000.0).prefix("Gate release ").suffix(" ms"));
+                    let d=&mut settings.deesser;ui.checkbox(&mut d.enabled,"De-esser");
+                    ui.add(egui::DragValue::new(&mut d.hz).range(2000.0..=16000.0).prefix("Cutoff ").suffix(" Hz"));
+                    ui.add(egui::DragValue::new(&mut d.threshold_db).range(-80.0..=0.0).prefix("De-esser threshold ").suffix(" dBFS"));
+                    ui.add(egui::DragValue::new(&mut d.ratio).range(1.0..=20.0).speed(0.1).prefix("De-esser ratio "));
+                    ui.add(egui::DragValue::new(&mut d.max_reduction_db).range(0.0..=24.0).prefix("Max reduction ").suffix(" dB"));
+                    ui.add(egui::DragValue::new(&mut d.attack_ms).range(0.1..=500.0).prefix("De-esser attack ").suffix(" ms"));
+                    ui.add(egui::DragValue::new(&mut d.release_ms).range(1.0..=5000.0).prefix("De-esser release ").suffix(" ms"));
                     let c=&mut settings.compressor;
                     ui.checkbox(&mut c.enabled,"Compressor");
                     ui.add(egui::DragValue::new(&mut c.threshold_db).range(-80.0..=0.0).prefix("Threshold ").suffix(" dBFS"));
