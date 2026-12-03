@@ -1,8 +1,9 @@
 // Encode the exact 48 kHz stereo mix, with explicit Opus pre-skip and tail trimming.
-export async function encodeOpus(pcm,signal){
+export async function encodeOpus(pcm,signal,bitrate=192000){
  if(typeof AudioEncoder==="undefined"||typeof AudioData==="undefined")throw Error("WebCodecs audio encoder unavailable; use WAV or native MP4 export");
  if(!(pcm instanceof Float32Array)||!pcm.length||pcm.length%2)throw Error("Invalid stereo PCM");
- const config={codec:"opus",sampleRate:48000,numberOfChannels:2,bitrate:192000,opus:{format:"opus",frameDuration:20000,usedtx:false}};
+ if(!Number.isInteger(bitrate)||bitrate<32000||bitrate>320000)throw Error("Invalid Opus bitrate");
+ const config={codec:"opus",sampleRate:48000,numberOfChannels:2,bitrate,opus:{format:"opus",frameDuration:20000,usedtx:false}};
  // Chromium supports raw Opus packets, not Ogg-formatted encoder output. WebM muxing is handled separately.
  const support=await AudioEncoder.isConfigSupported(config);
  if(!support.supported)throw Error("Opus encoding unavailable; use WAV or native MP4 export");
