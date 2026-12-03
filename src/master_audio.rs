@@ -29,12 +29,13 @@ pub struct Deesser{pub enabled:bool,pub hz:f64,pub threshold_db:f64,pub ratio:f6
 impl Default for Deesser{fn default()->Self{Self{enabled:false,hz:6000.0,threshold_db:-24.0,ratio:4.0,max_reduction_db:9.0,attack_ms:1.0,release_ms:50.0}}}
 #[derive(Debug,Clone,Default,PartialEq,Serialize,Deserialize)]
 #[serde(default)]
-pub struct Settings{pub filters:Filters,pub eq:Vec<EqBand>,pub gate:Gate,pub deesser:Deesser,pub compressor:Compressor,pub limiter:Limiter}
+pub struct Settings{pub output_gain_db:f64,pub filters:Filters,pub eq:Vec<EqBand>,pub gate:Gate,pub deesser:Deesser,pub compressor:Compressor,pub limiter:Limiter}
 fn bounded(v:f64,lo:f64,hi:f64)->bool{v.is_finite()&&(lo..=hi).contains(&v)}
 impl Settings{
- pub fn active(&self)->bool{self.filters.highpass_hz!=0.0||self.filters.lowpass_hz!=0.0||self.eq.iter().any(|b|b.gain_db!=0.0)||self.gate.enabled||self.deesser.enabled||self.compressor.enabled||self.limiter.enabled}
+ pub fn active(&self)->bool{self.output_gain_db!=0.0||self.filters.highpass_hz!=0.0||self.filters.lowpass_hz!=0.0||self.eq.iter().any(|b|b.gain_db!=0.0)||self.gate.enabled||self.deesser.enabled||self.compressor.enabled||self.limiter.enabled}
  pub fn is_default(&self)->bool{*self==Self::default()}
  pub fn validate(&self)->Result<()>{
+  ensure!(bounded(self.output_gain_db,-60.0,24.0),"Invalid audio output gain");
   ensure!(self.eq.len()<=8&&self.eq.iter().all(|b|bounded(b.hz,20.0,20000.0)&&bounded(b.q,0.1,12.0)&&bounded(b.gain_db,-24.0,24.0)),"Invalid master EQ");
   let f=&self.filters;ensure!([f.highpass_hz,f.lowpass_hz].iter().all(|&v|v==0.0||bounded(v,20.0,20000.0))&&(f.highpass_hz==0.0||f.lowpass_hz==0.0||f.highpass_hz<f.lowpass_hz),"Invalid audio cutoff filters");
   let g=&self.gate;ensure!(bounded(g.threshold_db,-100.0,0.0)&&bounded(g.hysteresis_db,0.0,24.0)&&bounded(g.range_db,0.0,100.0)&&bounded(g.attack_ms,0.1,500.0)&&bounded(g.hold_ms,0.0,2000.0)&&bounded(g.release_ms,1.0,5000.0),"Invalid audio gate");
@@ -70,6 +71,7 @@ impl Processor{
   ensure!(pcm.len()%2==0&&pcm.iter().all(|v|v.is_finite()),"Invalid master stereo PCM");
   if !self.settings.active(){return Ok(())}
   let c=&self.settings.compressor;let l=&self.settings.limiter;let makeup=db_gain(c.makeup_db);let ceiling=db_gain(l.ceiling_db);
+  let output_gain=db_gain(self.settings.output_gain_db);
   let g=&self.settings.gate;let d=&self.settings.deesser;
   let gate_open=db_gain(g.threshold_db);let gate_close=db_gain(g.threshold_db-g.hysteresis_db);
   let gate_floor=db_gain(-g.range_db);let ga=smoothing(g.attack_ms);let gr=smoothing(g.release_ms);let hold=(g.hold_ms*48.0).round() as u32;
@@ -102,6 +104,7 @@ impl Processor{
     self.reduction_db=target+(self.reduction_db-target)*coef;
     let gain=db_gain(-self.reduction_db)*makeup;pair[0]*=gain;pair[1]*=gain;
    }
+   for v in pair.iter_mut(){*v*=output_gain;}
    if l.enabled{
     let peak=pair[0].abs().max(pair[1].abs());
     let target=(ceiling/peak.max(1e-30)).min(1.0);
