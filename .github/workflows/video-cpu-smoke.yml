@@ -4,44 +4,126 @@ on:
     branches: ['experiment/video-cpu-benchmark']
     paths: ['.github/workflows/video-cpu-smoke.yml']
   workflow_dispatch:
-concurrency:
-  group: video-cpu-benchmark
-  cancel-in-progress: true
+    inputs:
+      jobs:
+        description: Number of independent generation jobs (1-8)
+        type: choice
+        options: ['1','2','3','4','5','6','7','8']
+        default: '8'
+      seed:
+        description: Starting seed
+        type: number
+        default: 42
+      engine_ref:
+        description: Engine commit or branch (cached by resolved commit)
+        type: string
+        default: master
 permissions:
   contents: read
 jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      revision: ${{ steps.plan.outputs.revision }}
+      cache_hit: ${{ steps.cache.outputs.cache-hit }}
+    steps:
+      - name: Resolve engine and plan generation
+        id: plan
+        env:
+          ENGINE_REF: ${{ inputs.engine_ref || 'master' }}
+          JOBS: ${{ inputs.jobs || '1' }}
+          BASE_SEED: ${{ inputs.seed || '42' }}
+        run: |
+          set -euo pipefail
+          if [[ "$ENGINE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            revision="$ENGINE_REF"
+          else
+            revision="$(git ls-remote https://github.com/leejet/stable-diffusion.cpp.git "refs/heads/$ENGINE_REF" | awk 'NR==1 {print $1}')"
+          fi
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          python3 -c 'import json,os; n=int(os.environ["JOBS"]); s=int(os.environ["BASE_SEED"]); assert 1<=n<=8; print("matrix="+json.dumps({"include":[{"index":i+1,"seed":s+i} for i in range(n)]}))' >> "$GITHUB_OUTPUT"
+      - name: Restore compiled engine cache
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/h3-cpu-engine
+          key: h3-cpu-ubuntu24-x64-avx2-static-v1-${{ steps.plan.outputs.revision }}
+      - name: Compile only on cache miss
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          REVISION: ${{ steps.plan.outputs.revision }}
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libwebp-dev libwebm-dev
+          SRC="$RUNNER_TEMP/sdcpp"
+          git init "$SRC"
+          git -C "$SRC" remote add origin https://github.com/leejet/stable-diffusion.cpp.git
+          git -C "$SRC" fetch --depth 1 origin "$REVISION"
+          git -C "$SRC" checkout --detach FETCH_HEAD
+          git -C "$SRC" submodule update --init --recursive --depth 1
+          cmake -S "$SRC" -B "$SRC/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSD_CUDA=OFF -DSD_VULKAN=OFF -DSD_BUILD_EXAMPLES=ON -DSD_BUILD_SHARED_LIBS=OFF -DSD_BUILD_SHARED_GGML_LIB=OFF -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_AVX512=OFF
+          cmake --build "$SRC/build" --target sd-cli --parallel 2
+          CLI="$(find "$SRC/build" -type f -name sd-cli -executable -print -quit)"
+          test -n "$CLI"
+          mkdir -p "$HOME/.cache/h3-cpu-engine/bin"
+          cp "$CLI" "$HOME/.cache/h3-cpu-engine/bin/sd-cli"
+          git -C "$SRC" rev-parse HEAD > "$HOME/.cache/h3-cpu-engine/engine-commit.txt"
+          ldd "$CLI" | tee "$HOME/.cache/h3-cpu-engine/dependencies.txt"
+      - name: Package reusable engine
+        run: |
+          set -euxo pipefail
+          P="$HOME/.cache/h3-cpu-engine"
+          test -x "$P/bin/sd-cli"
+          tar -C "$P" -czf "$RUNNER_TEMP/h3-engine.tar.gz" .
+          echo "Engine cache hit: ${{ steps.cache.outputs.cache-hit }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish engine for generation jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: h3-cpu-engine
+          path: ${{ runner.temp }}/h3-engine.tar.gz
+          retention-days: 7
   h3-cpu:
+    needs: engine
     runs-on: ubuntu-24.04
     timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix: ${{ fromJSON(needs.engine.outputs.matrix) }}
     env:
       OMP_NUM_THREADS: '4'
       H3_LICENSE_AUTHORIZED: 'true' # Authorization confirmed by repository owner, 2026-12-02
+      SEED: ${{ matrix.seed }}
     steps:
       - name: Inspect runner
         run: |
           mkdir -p "$RUNNER_TEMP/h3-results"
           { date -u; lscpu; free -h; df -h; swapon --show; } | tee "$RUNNER_TEMP/h3-results/runner.txt"
-      - name: Build H3-capable native CPU engine
-        timeout-minutes: 45
+      - name: Download compiled engine
+        uses: actions/download-artifact@v4
+        with:
+          name: h3-cpu-engine
+          path: ${{ runner.temp }}/h3-engine-package
+      - name: Prepare engine without compilation
         run: |
           set -euxo pipefail
-          sudo apt-get update
-          sudo apt-get install -y ninja-build libwebp-dev ffmpeg
-          git clone --depth 1 --recursive --shallow-submodules https://github.com/leejet/stable-diffusion.cpp.git "$RUNNER_TEMP/sdcpp"
-          git -C "$RUNNER_TEMP/sdcpp" rev-parse HEAD | tee "$RUNNER_TEMP/h3-results/engine-commit.txt"
-          cmake -S "$RUNNER_TEMP/sdcpp" -B "$RUNNER_TEMP/sdcpp/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSD_CUDA=OFF -DSD_VULKAN=OFF -DSD_BUILD_EXAMPLES=ON
-          cmake --build "$RUNNER_TEMP/sdcpp/build" --target sd-cli --parallel 2 2>&1 | tee "$RUNNER_TEMP/h3-results/build.log"
-          find "$RUNNER_TEMP/sdcpp/build" -type f -name sd-cli -executable -print -quit > "$RUNNER_TEMP/sd-cli-path"
-          test -s "$RUNNER_TEMP/sd-cli-path"
-          "$(cat "$RUNNER_TEMP/sd-cli-path")" --help > "$RUNNER_TEMP/h3-results/cli-help.txt" 2>&1 || true
-      - name: Validate H3 inference graph without model weights
-        continue-on-error: true
-        run: |
-          set -euxo pipefail
-          cd "$RUNNER_TEMP/sdcpp/build"
-          CLI="$(cat "$RUNNER_TEMP/sd-cli-path")"
-          "$CLI" --list-devices | tee "$RUNNER_TEMP/h3-results/devices.txt"
-          "$CLI" -M dgl --script ../docs/dgl/minimax_h3/minimax-h3-text-to-av.dgl --check 2>&1 | tee "$RUNNER_TEMP/h3-results/h3-graph-check.log"
+          mkdir -p "$RUNNER_TEMP/h3-engine"
+          tar -xzf "$RUNNER_TEMP/h3-engine-package/h3-engine.tar.gz" -C "$RUNNER_TEMP/h3-engine"
+          CLI="$RUNNER_TEMP/h3-engine/bin/sd-cli"
+          if ldd "$CLI" | grep -q 'not found'; then
+            sudo apt-get update
+            sudo apt-get install -y libwebp7 libwebm1 libgomp1
+          fi
+          ldd "$CLI" | tee "$RUNNER_TEMP/h3-results/dependencies.txt"
+          ! grep -q 'not found' "$RUNNER_TEMP/h3-results/dependencies.txt"
+          cp "$RUNNER_TEMP/h3-engine/engine-commit.txt" "$RUNNER_TEMP/h3-results/"
+          "$CLI" --help > "$RUNNER_TEMP/h3-results/cli-help.txt" 2>&1 || true
+          command -v ffmpeg || { sudo apt-get update; sudo apt-get install -y ffmpeg; }
+          printf 'seed=%s\nengine_cache_hit=%s\n' "$SEED" "${{ needs.engine.outputs.cache_hit }}" > "$RUNNER_TEMP/h3-results/config.txt"
       - name: Record authorization status
         run: |
           if [ "$H3_LICENSE_AUTHORIZED" != true ]; then
@@ -75,7 +157,7 @@ jobs:
           set -euxo pipefail
           R="$RUNNER_TEMP/h3-results"
           M="$RUNNER_TEMP/h3-models"
-          CLI="$(cat "$RUNNER_TEMP/sd-cli-path")"
+          CLI="$RUNNER_TEMP/h3-engine/bin/sd-cli"
           export CUDA_VISIBLE_DEVICES=""
           vmstat 15 > "$R/vmstat.txt" &
           MON=$!
@@ -83,14 +165,14 @@ jobs:
           /usr/bin/time -v -o "$R/time.txt" timeout --signal=TERM --kill-after=30s 195m "$CLI" \
             -M vid_gen --diffusion-model "$M/diffusion.gguf" --llm "$M/text.gguf" --vae "$M/video-vae.safetensors" --audio-vae "$M/audio-vae.safetensors" \
             -p "A cinematic 3D animated strawberry character smiles in a warm wooden kitchen and says hello. Gentle motion, subtle room ambience, fixed camera." \
-            -W 256 -H 256 --video-frames 22 --fps 24 --steps 4 --cfg-scale 1.0 --seed 42 --rng cpu --threads 4 --diffusion-fa --vae-tiling --mmap -v -o "$R/h3-sample.avi" 2>&1 | tee "$R/inference.log"
+            -W 256 -H 256 --video-frames 22 --fps 24 --steps 4 --cfg-scale 1.0 --seed "$SEED" --rng cpu --threads 4 --diffusion-fa --vae-tiling --mmap -v -o "$R/h3-sample.avi" 2>&1 | tee "$R/inference.log"
           ffmpeg -hide_banner -y -i "$R/h3-sample.avi" -c:v libx264 -c:a aac -pix_fmt yuv420p -movflags +faststart "$R/h3-sample.mp4" 2>&1 | tee "$R/encode.log"
           ffprobe -v error -show_format -show_streams -of json "$R/h3-sample.mp4" > "$R/video.json"
       - name: Upload H3 benchmark diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: h3-cpu-benchmark-results
+          name: h3-cpu-benchmark-results-${{ matrix.index }}
           path: ${{ runner.temp }}/h3-results/
           if-no-files-found: warn
           retention-days: 7
