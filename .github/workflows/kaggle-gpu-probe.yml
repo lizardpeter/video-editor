@@ -17,7 +17,8 @@ jobs:
       - name: Install official Kaggle client
         run: |
           python -m venv "$RUNNER_TEMP/kaggle-venv"
-          "$RUNNER_TEMP/kaggle-venv/bin/pip" install --disable-pip-version-check kaggle
+          "$RUNNER_TEMP/kaggle-venv/bin/pip" install --disable-pip-version-check kaggle six
+          "$RUNNER_TEMP/kaggle-venv/bin/python" -c 'import six; print("six dependency OK")'
           echo "$RUNNER_TEMP/kaggle-venv/bin" >> "$GITHUB_PATH"
       - name: Authenticate and submit private GPU notebook
         id: submit
