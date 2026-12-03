@@ -122,14 +122,21 @@ function masterAudioControls(p){
  if(![...target.options].some(o=>o.value===audioEffectsTarget))audioEffectsTarget="master";target.value=audioEffectsTarget;target.onchange=()=>{audioEffectsTarget=target.value;masterAudioControls(p);};root.append(target);
  const track=audioEffectsTarget==="master"?null:Number(audioEffectsTarget);
  const settings=structuredClone((track===null?p.master_audio:p.track_audio?.[track])??{eq:[],compressor:{enabled:false,threshold_db:-18,ratio:3,attack_ms:10,release_ms:100,makeup_db:0},limiter:{enabled:false,ceiling_db:-1,release_ms:80}});
+ settings.filters??={highpass_hz:0,lowpass_hz:0};settings.gate??={enabled:false,threshold_db:-45,hysteresis_db:6,range_db:60,attack_ms:2,hold_ms:80,release_ms:120};settings.deesser??={enabled:false,hz:6000,threshold_db:-24,ratio:4,max_reduction_db:9,attack_ms:1,release_ms:50};
  const commit=()=>edit([track===null?{op:"set_master_audio",settings}:{op:"set_track_audio",track,settings}]);
  const reset=button("Reset selected effects",()=>{edit([track===null?{op:"set_master_audio",settings:{}}:{op:"set_track_audio",track,settings:{}}]);});root.append(reset);
  const field=(parent,obj,key,label,min,max,step)=>{
    const l=document.createElement("label");l.className="field";l.textContent=label;const input=document.createElement("input");input.type="number";input.min=min;input.max=max;input.step=step;input.value=obj[key];input.onchange=()=>{obj[key]=Number(input.value);try{commit();}catch(e){status(String(e));refresh();}};l.append(input);parent.append(l);
  };
  const toggle=(parent,obj,label)=>{const l=document.createElement("label");l.className="field";l.textContent=label;const input=document.createElement("input");input.type="checkbox";input.checked=obj.enabled;input.onchange=()=>{obj.enabled=input.checked;commit();};l.append(input);parent.append(l);};
+ field(root,settings.filters,"highpass_hz","High-pass (Hz; 0 = bypass)",0,20000,1);field(root,settings.filters,"lowpass_hz","Low-pass (Hz; 0 = bypass)",0,20000,1);
  settings.eq.forEach((b,i)=>{const panel=document.createElement("div");panel.className="field";panel.append("EQ band "+(i+1));field(panel,b,"hz","Frequency (Hz)",20,20000,1);field(panel,b,"q","Q",0.1,12,0.1);field(panel,b,"gain_db","Gain (dB)",-24,24,0.1);panel.append(button("Remove EQ band",()=>{settings.eq.splice(i,1);commit();}));root.append(panel);});
  const add=button("Add EQ band",()=>{settings.eq.push({hz:1000,q:1,gain_db:0});commit();});add.disabled=settings.eq.length>=8;root.append(add);
+ const g=settings.gate,d=settings.deesser;
+ toggle(root,g,"Enable noise gate");
+ for(const [k,n,lo,hi,step] of [["threshold_db","Gate threshold (dBFS)",-100,0,0.1],["hysteresis_db","Gate hysteresis (dB)",0,24,0.1],["range_db","Gate attenuation (dB)",0,100,1],["attack_ms","Gate attack (ms)",0.1,500,0.1],["hold_ms","Gate hold (ms)",0,2000,1],["release_ms","Gate release (ms)",1,5000,1]])field(root,g,k,n,lo,hi,step);
+ toggle(root,d,"Enable de-esser");
+ for(const [k,n,lo,hi,step] of [["hz","De-esser cutoff (Hz)",2000,16000,1],["threshold_db","De-esser threshold (dBFS)",-80,0,0.1],["ratio","De-esser ratio",1,20,0.1],["max_reduction_db","Maximum reduction (dB)",0,24,0.1],["attack_ms","De-esser attack (ms)",0.1,500,0.1],["release_ms","De-esser release (ms)",1,5000,1]])field(root,d,k,n,lo,hi,step);
  const c=settings.compressor,l=settings.limiter;
  toggle(root,c,"Enable compressor");for(const [k,n,lo,hi,step] of [["threshold_db","Threshold (dBFS)",-80,0,0.1],["ratio","Ratio",1,20,0.1],["attack_ms","Attack (ms)",0.1,500,0.1],["release_ms","Release (ms)",1,5000,1],["makeup_db","Makeup (dB)",-24,24,0.1]])field(root,c,k,n,lo,hi,step);
  toggle(root,l,"Enable sample-peak limiter");field(root,l,"ceiling_db","Ceiling (dBFS)",-24,0,0.1);field(root,l,"release_ms","Limiter release (ms)",1,5000,1);
