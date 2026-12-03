@@ -3,13 +3,13 @@
   "type": "module",
   "scripts": {
     "test": "node smoke.mjs",
-    "bundle": "esbuild mp4-entry.mjs --bundle --minify --format=esm --outfile=mp4-mux.js"
+    "stage-ffmpeg": "node stage-ffmpeg.mjs"
   },
   "devDependencies": {
-    "playwright": "1.65.2",
-    "esbuild": "0.25.12"
+    "playwright": "1.65.2"
   },
   "dependencies": {
-    "mediabunny": "1.66.5"
+    "@ffmpeg/ffmpeg": "0.12.15",
+    "@ffmpeg/core": "0.12.10"
   }
 }
