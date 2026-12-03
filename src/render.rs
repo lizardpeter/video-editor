@@ -68,6 +68,7 @@ fn execute(p:&Project,project_path:&Path,output:&Path,frame:Option<u64>)->Result
         for (ci,cap) in p.captions.iter().enumerate(){
             if cap.style.word_pop!=0.0{bail!("Animated captions require the native-media build")}
             let raster=crate::text::CaptionRaster::new(cap,&library,p.width,p.height)?;
+            let (x,y)=cap.style.position(p.width,p.height,raster.width,raster.height);
             let mut states=Vec::new();
             for (wi,w) in cap.words.iter().enumerate(){
                 states.push((Some(wi),w.start,w.end));
@@ -79,7 +80,7 @@ fn execute(p:&Project,project_path:&Path,output:&Path,frame:Option<u64>)->Result
                 cmd.args(["-loop","1","-framerate",&fps,"-i",&name]);
                 let label=format!("caption{index}");
                 filters.push(format!("[{index}:v]format=rgba,trim=duration={},setpts=PTS-STARTPTS+{}/TB[cv{index}]",s(end-start),s(start)));
-                filters.push(format!("[{last}][cv{index}]overlay=x=(W-w)/2:y=H-h-H/12:eof_action=pass:repeatlast=0:enable='gte(t,{})*lt(t,{})'[{label}]",s(start),s(end)));
+                filters.push(format!("[{last}][cv{index}]overlay=x={x}:y={y}:eof_action=pass:repeatlast=0:enable='gte(t,{})*lt(t,{})'[{label}]",s(start),s(end)));
                 last=label;index+=1;
             }
         }
