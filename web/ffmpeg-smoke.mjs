@@ -10,16 +10,39 @@ try{
    let workers=0;
    const Original=window.Worker;window.Worker=new Proxy(Original,{construct(){workers++;throw Error("Worker not permitted in local export test");}});
    try{
-     const {exportFFmpeg}=await import("/web/ffmpeg-export.js");
+     const {exportFFmpeg,exportAudioFFmpeg}=await import("/web/ffmpeg-export.js");
      const pcm=new Float32Array(48000*2);for(let i=0;i<48000;i++)pcm[i*2]=pcm[i*2+1]=0.1*Math.sin(i*Math.PI*440/24000);
      const options={width:160,height:90,fpsNum:30,fpsDen:1,frames:30,pcm,render:async i=>{const a=new Uint8Array(160*90*4);for(let p=0;p<a.length;p+=4){a[p+(i<15?0:1)]=255;a[p+3]=255;}return a;}};
      const files={};for(const format of ["mp4","mov"]){const r=await exportFFmpeg({...options,format,preset:"ultrafast"});files[format]=Array.from(new Uint8Array(await r.blob.arrayBuffer()));}
-     return {files,workers};
+     const audioFiles={};
+     for(const format of ["m4a","flac","mp3","opus"]){
+       const r=await exportAudioFFmpeg({pcm,format,bitrate:192000});
+       audioFiles[format]=Array.from(new Uint8Array(await r.blob.arrayBuffer()));
+     }
+     return {files,audioFiles,workers};
    }finally{window.Worker=Original;}
  });
  assert.equal(result.workers,0);
  for(const [format,bytes] of Object.entries(result.files)){const file=Buffer.from(bytes);assert.equal(file.toString("ascii",4,8),"ftyp");await fs.writeFile("web-ffmpeg."+format,file);}
+ for(const [format,bytes] of Object.entries(result.audioFiles)){
+   const file=Buffer.from(bytes);assert.ok(file.length>500);
+   if(format==="m4a")assert.equal(file.toString("ascii",4,8),"ftyp");
+   if(format==="flac")assert.equal(file.toString("ascii",0,4),"fLaC");
+   if(format==="opus")assert.equal(file.toString("ascii",0,4),"OggS");
+   if(format==="mp3")assert.ok(file.toString("ascii",0,3)==="ID3"||(file[0]===255&&(file[1]&224)===224));
+   await fs.writeFile("web-audio-only."+format,file);
+ }
  await page.locator("#page-deliver").click();
+ assert.equal(await page.locator("#out-format").inputValue(),"mp4");
+ assert.equal(await page.locator("#out-codec").inputValue(),"h264");
+ assert.match(await page.locator("#out-audio-codec").textContent(),/AAC-LC/);
+ await page.locator("#out-format").selectOption("webm");
+ assert.match(await page.locator("#out-audio-codec").textContent(),/Opus/);
+ await page.locator("#out-format").selectOption("mp4");
+ await page.locator("#audio-format").selectOption("flac");
+ assert.equal(await page.locator("#audio-bitrate").isDisabled(),true);
+ await page.locator("#audio-format").selectOption("m4a");
+ assert.equal(await page.locator("#audio-bitrate").isDisabled(),false);
  await page.locator("#out-backend").selectOption("ffmpeg");
  await page.locator("#out-format").selectOption("mp4");
  assert.equal(await page.locator("#out-codec").isDisabled(),true);
