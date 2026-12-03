@@ -177,3 +177,14 @@ These are illustrative settings, not automatic mastering. Use an empty settings 
 ### Independent track processing
 
 The project can specify up to 32 independent track audio chains, each with its own eight-band parametric EQ, compressor and sample-peak limiter. The browser project panel selects the master or a track; the native inspector exposes individual track sections. An agent can apply `[{"op":"set_track_audio","track":1,"settings":{"eq":[{"hz":1000,"q":1,"gain_db":-3}]}}]` and reset with an empty settings object. Locked tracks reject effect edits. The shared timeline mixer sums clips with gain, fades, pan and ducking into the affected track, processes its effects, then sums processed tracks into the mix before master DSP. Unprocessed tracks retain their existing accumulation path. Track effects are stateful, consume silence through gaps, and never leak tails from muted or non-solo tracks. Selected-range processing pre-rolls from timeline zero. Existing projects without active track effects retain their previous mix. Tests cover track isolation, mute/solo, lock validation, block partition independence and real browser range export. No separate audio buses, sends or per-clip effects are introduced yet.
+
+
+### Dialogue cleanup and cutoff filters
+
+Every track or master chain now offers optional second-order Butterworth high-pass and low-pass filters (12 dB/octave; cutoff 20–20,000 Hz or 0 for bypass), a stereo-linked noise gate with hysteresis, attack, hold, release and adjustable attenuation, and a frequency-selective de-esser with cutoff, threshold, ratio, maximum reduction, attack and release. The fixed processing order is cutoff filters → peaking EQ → gate → de-esser → compressor → sample-peak limiter. De-essing attenuates a high-pass component by subtraction rather than compressing the entire signal. These are conventional DSP tools, not ML-based voice isolation or broadband noise restoration. All new fields default to bypass; they retain state across blocks and range pre-roll.
+
+Agent example (illustrative, not automatic settings):
+```json
+[{"op":"set_track_audio","track":1,"settings":{"filters":{"highpass_hz":80},"gate":{"enabled":true,"threshold_db":-45,"hysteresis_db":6,"range_db":24},"deesser":{"enabled":true,"hz":6000,"threshold_db":-24,"max_reduction_db":6}}}]
+```
+Both native and browser project inspectors expose the controls. Regression tests measure filter attenuation at low/high frequencies, passband gain, gate attenuation, high-frequency de-essing, and block partition invariance. Browser integration exercises real imported audio. True-peak limiting, per-clip effects, sends and spectral noise reduction remain outstanding.
