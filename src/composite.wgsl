@@ -14,7 +14,7 @@ fn blend_channel(s:u32,d:u32)->u32{
         default:{return s;}
     }
 }
-const SRGB_LINEAR:array<u32,256>=array<u32,256>(
+const SRGB_LINEAR:array<u32,256> = array<u32,256>(
     0u,20u,40u,60u,80u,99u,119u,139u,159u,179u,199u,219u,241u,264u,288u,313u,
     340u,367u,396u,427u,458u,491u,526u,562u,599u,637u,677u,718u,761u,805u,851u,898u,
     947u,997u,1048u,1101u,1156u,1212u,1270u,1330u,1391u,1453u,1517u,1583u,1651u,1720u,1790u,1863u,
