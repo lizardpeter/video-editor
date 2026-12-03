@@ -19,7 +19,7 @@ const U=(id,n)=>element(id,uint(n)),S=(id,s)=>element(id,textEncoder.encode(s)),
 function F(id,n){const b=new Uint8Array(8);new DataView(b.buffer).setFloat64(0,n,false);return element(id,b);}
 export function muxWebM(chunks,{width,height,fpsNum,fpsDen,codec,durationUs,audio=null}){
  if(!chunks.length||!chunks[0].key)throw Error("WebM requires initial keyframe");
- if(!["V_VP8","V_VP9"].includes(codec))throw Error("Unsupported WebM codec");
+ if(!["V_VP8","V_VP9","V_AV1"].includes(codec))throw Error("Unsupported WebM codec");
  const ebml=M("1a45dfa3",[U("4286",1),U("42f7",1),U("42f2",4),U("42f3",8),S("4282","webm"),U("4287",4),U("4285",2)]);
  const info=M("1549a966",[U("2ad7b1",1000000),S("4d80","Video Editor"),S("5741","Video Editor"),F("4489",durationUs/1000)]);
  const tracks=[M("ae",[U("d7",1),U("73c5",1),U("83",1),U("9c",0),S("86",codec),U("23e383",Math.round(1e9*fpsDen/fpsNum)),M("e0",[U("b0",width),U("ba",height)])])];
