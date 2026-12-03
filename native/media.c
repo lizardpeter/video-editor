@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <errno.h>
 #include <limits.h>
+#include <string.h>
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
 #include <libavutil/avutil.h>
@@ -11,6 +12,7 @@
 #include <libavutil/dict.h>
 #include <libavutil/common.h>
 #include <libavutil/hwcontext.h>
+#include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
 
 typedef struct {
@@ -150,6 +152,30 @@ int ve_decoder_next(VEDecoder *d,VEFrame *out){
             if(!data)return AVERROR(ENOMEM);
             d->sws=sws_getCachedContext(d->sws,w,h,f->format,w,h,AV_PIX_FMT_RGBA,SWS_BILINEAR,NULL,NULL,NULL);
             if(!d->sws){av_free(data);return AVERROR(ENOMEM);}
+            /* RGBA is always full range. Apply decoded YUV matrix/range
+             * on each frame, since metadata can change without a size change.
+             * RGB inputs already carry full-range component values. */
+            const AVPixFmtDescriptor *desc=av_pix_fmt_desc_get(f->format);
+            if(desc && !(desc->flags & AV_PIX_FMT_FLAG_RGB) && desc->nb_components>=3){
+                enum AVColorSpace matrix=f->colorspace;
+                if(matrix==AVCOL_SPC_UNSPECIFIED)matrix=d->codec->colorspace;
+                int cs=SWS_CS_DEFAULT;
+                switch(matrix){
+                    case AVCOL_SPC_BT709:cs=SWS_CS_ITU709;break;
+                    case AVCOL_SPC_BT470BG:case AVCOL_SPC_SMPTE170M:cs=SWS_CS_ITU601;break;
+                    case AVCOL_SPC_FCC:cs=SWS_CS_FCC;break;
+                    case AVCOL_SPC_SMPTE240M:cs=SWS_CS_SMPTE240M;break;
+                    case AVCOL_SPC_BT2020_NCL:cs=SWS_CS_BT2020;break;
+                    default:cs=h>=720?SWS_CS_ITU709:SWS_CS_ITU601;break;
+                }
+                enum AVColorRange range=f->color_range;
+                if(range==AVCOL_RANGE_UNSPECIFIED)range=d->codec->color_range;
+                int full=range==AVCOL_RANGE_JPEG;
+                if(range==AVCOL_RANGE_UNSPECIFIED && desc->name && !strncmp(desc->name,"yuvj",4))full=1;
+                const int *coeff=sws_getCoefficients(cs);
+                r=sws_setColorspaceDetails(d->sws,coeff,full,coeff,1,0,1<<16,1<<16);
+                if(r<0){av_free(data);return r;}
+            }
             uint8_t *dst[4]={data,NULL,NULL,NULL}; int lines[4]={stride,0,0,0};
             r=sws_scale(d->sws,(const uint8_t *const*)f->data,f->linesize,0,h,dst,lines);
             if(r!=h){av_free(data);return r<0?r:AVERROR(EINVAL);}
