@@ -51,6 +51,7 @@ try{
  await page.getByText("red.png · linked",{exact:false}).waitFor();
  await page.selectOption("#mode","cpu");
  await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
+ await page.locator("#page-deliver").click();await page.locator("#out-format").selectOption("webm");
  await page.getByRole("button",{name:"Export video"}).click();
  await page.locator("#export-result[open]").waitFor({timeout:90000});
  const download=page.waitForEvent("download",{timeout:90000});
