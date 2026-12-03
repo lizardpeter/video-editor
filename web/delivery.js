@@ -17,3 +17,20 @@ export function fitGeometry(sourceWidth,sourceHeight,width,height){
  const w=Math.max(1,Math.round(sourceWidth*ratio)),h=Math.max(1,Math.round(sourceHeight*ratio));
  return {x:Math.floor((width-w)/2),y:Math.floor((height-h)/2),width:w,height:h};
 }
+
+
+// Shared with WebCodecs; estimates must use the same default as the encoder.
+export function defaultVideoBitrate(width,height,fps){return Math.max(250000,Math.min(60000000,Math.round(width*height*fps*0.12)));}
+export function deliveryEstimate(q,settings,hasAudio){
+ const duration=q.frames*q.fpsDen/q.fpsNum;
+ const rawBytes=q.width*q.height*4*q.frames;
+ const fixed=settings.backend==="ffmpeg"&&(settings.format==="mov"||settings.bitrate===null);
+ const videoBitrate=fixed?null:settings.bitrate??defaultVideoBitrate(q.width,q.height,q.fpsNum/q.fpsDen);
+ const audioBitrate=hasAudio?(settings.format==="mov"?48000*2*16:settings.audioBitrate):0;
+ if(videoBitrate!==null&&(!Number.isFinite(videoBitrate)||videoBitrate<100000||videoBitrate>200000000))throw Error("Invalid video bitrate");
+ if(!Number.isFinite(audioBitrate)||audioBitrate<0)throw Error("Invalid audio bitrate");
+ return {duration,rawBytes,videoBitrate,audioBitrate,estimatedBytes:videoBitrate===null?null:Math.round(duration*(videoBitrate+audioBitrate)/8)};
+}
+export function hasDeliveryAudio(p,q,settings,audible){
+ return settings.includeAudio&&p.clips.some(c=>c.start<q.end&&c.start+c.duration>q.start&&audible.has(c.track)&&c.gain>0&&(p.assets[c.asset].has_audio||p.assets[c.asset].kind==="audio"));
+}
