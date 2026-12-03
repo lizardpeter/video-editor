@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import {deliveryPlan,fitGeometry,deliveryEstimate,defaultVideoBitrate,hasDeliveryAudio} from "./delivery.js";
+import {deliveryPlan,fitGeometry,renderFitGeometry,deliveryEstimate,defaultVideoBitrate,hasDeliveryAudio} from "./delivery.js";
 import {builtins,defaults,validateProfile,sanitizeProfiles} from "./delivery-profiles.js";
 const project={width:1280,height:720,fps:{num:30,den:1},duration:2400000,clips:[{start:240000,duration:240000,track:1,asset:"voice",gain:1}],assets:{voice:{kind:"audio",has_audio:true}}};
 const q=deliveryPlan(project,{size:"vertical1080",range:"custom",from:1,to:2});
 assert.deepEqual([q.width,q.height,q.frames],[1080,1920,30]);
 assert.deepEqual(fitGeometry(1280,720,1080,1920),{x:0,y:656,width:1080,height:608});
 assert.deepEqual(fitGeometry(1280,720,1080,1920,"fill"),{x:-1167,y:0,width:3413,height:1920});
+assert.deepEqual(renderFitGeometry(1280,720,1080,1920,"fill"),{x:-1167,y:0,width:3414,height:1920});
+assert.deepEqual(renderFitGeometry(1280,720,1080,1920),{x:0,y:656,width:1080,height:608});
 assert.deepEqual(fitGeometry(1920,1080,1920,1080,"fill"),{x:0,y:0,width:1920,height:1080});
 assert.throws(()=>fitGeometry(16384,2,1080,1920,"fill"),/geometry limit/);
 const settings={backend:"webcodecs",format:"mp4",bitrate:12000000,audioBitrate:192000,includeAudio:true};
