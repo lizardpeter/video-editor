@@ -65,15 +65,17 @@ pub struct Title{
  /// Opt-in word wrapping; false retains exact layout of existing projects.
  pub wrap_words:bool,
  pub fill:[u8;4],pub outline:[u8;4],pub outline_px:u32,pub shadow:[u8;4],pub shadow_x:i32,pub shadow_y:i32,pub reveal:Reveal,
+ /// Approximate Gaussian standard deviations in source pixels. Zero is an exact hard mask.
+ pub shadow_blur:u32,pub glow:[u8;4],pub glow_blur:u32,pub glow_strength:u32,
 }
-impl Default for Title{fn default()->Self{Self{text:"YOUR TITLE".into(),font_id:String::new(),font_px:88.0,tracking_em:0.0,line_height:1.2,padding:16,align:Align::Center,vertical:VerticalAlign::Center,wrap_words:false,fill:[255,255,255,255],outline:[0,0,0,255],outline_px:0,shadow:[0,0,0,0],shadow_x:2,shadow_y:4,reveal:Reveal::default()}}}
+impl Default for Title{fn default()->Self{Self{text:"YOUR TITLE".into(),font_id:String::new(),font_px:88.0,tracking_em:0.0,line_height:1.2,padding:16,align:Align::Center,vertical:VerticalAlign::Center,wrap_words:false,fill:[255,255,255,255],outline:[0,0,0,255],outline_px:0,shadow:[0,0,0,0],shadow_x:2,shadow_y:4,reveal:Reveal::default(),shadow_blur:0,glow:[80,160,255,0],glow_blur:12,glow_strength:150}}}
 impl Title{
  pub fn validate(&self,width:u32,height:u32)->Result<()>{
    ensure!((1..=4096).contains(&width)&&(1..=4096).contains(&height),"Invalid title dimensions");
    ensure!(!self.text.trim().is_empty()&&self.text.len()<=2048&&self.text.split('\n').count()<=32&&self.text.chars().count()<=512&&self.text.chars().all(|c|!c.is_control()||c=='\n'),"Title must be 1..512 characters, at most 32 lines; use explicit line breaks");
    ensure!(self.font_id.len()==64&&self.font_id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)),"Title requires an exact font ID");
    ensure!((4.0..=512.0).contains(&self.font_px)&&(-0.1..=0.5).contains(&self.tracking_em)&&(0.8..=3.0).contains(&self.line_height),"Invalid typography");
-   ensure!(self.padding<=256&&self.padding.saturating_mul(2)<width.min(height)&&self.outline_px<=8&&(-64..=64).contains(&self.shadow_x)&&(-64..=64).contains(&self.shadow_y)&&self.reveal.valid(),"Invalid title style");
+   ensure!(self.padding<=256&&self.padding.saturating_mul(2)<width.min(height)&&self.outline_px<=8&&(-64..=64).contains(&self.shadow_x)&&(-64..=64).contains(&self.shadow_y)&&self.reveal.valid()&&self.shadow_blur<=32&&self.glow_blur<=32&&self.glow_strength<=400,"Invalid title style");
    Ok(())
  }
 }
@@ -133,6 +135,65 @@ fn stamp_transformed(mask:&mut [u8],width:usize,height:usize,alpha:&[u8],w:usize
    let coverage=((a*(1.0-fy)+b*fy)*f64::from(opacity)/255.0).round() as u8;
    let d=&mut mask[yy*width+xx];*d=(*d).max(coverage);
  }}
+}
+// Three separable box filters approximate a Gaussian. Rolling sums make each
+// pass O(pixels), independent of radius. Q8 intermediates retain faint halos.
+fn blur_radii(sigma:u32)->[usize;3]{
+ let r=sigma.min(32) as usize;
+ [r.saturating_sub(1),r,r]
+}
+fn blur_support(sigma:u32)->usize{blur_radii(sigma).iter().sum()}
+fn box_horizontal(src:&[u16],dst:&mut [u16],w:usize,h:usize,r:usize){
+ let div=(2*r+1) as u32;
+ for y in 0..h{
+   let row=y*w;let mut sum:u32=src[row..row+(r+1).min(w)].iter().map(|&a|u32::from(a)).sum();
+   for x in 0..w{
+     dst[row+x]=((sum+div/2)/div) as u16;
+     if x>=r{sum-=u32::from(src[row+x-r]);}
+     if x+r+1<w{sum+=u32::from(src[row+x+r+1]);}
+   }
+ }
+}
+fn box_vertical(src:&[u16],dst:&mut [u16],w:usize,h:usize,r:usize){
+ let div=(2*r+1) as u32;let mut sums=vec![0u32;w];
+ for y in 0..(r+1).min(h){for x in 0..w{sums[x]+=u32::from(src[y*w+x]);}}
+ for y in 0..h{
+   for x in 0..w{
+     dst[y*w+x]=((sums[x]+div/2)/div) as u16;
+     if y>=r{sums[x]-=u32::from(src[(y-r)*w+x]);}
+     if y+r+1<h{sums[x]+=u32::from(src[(y+r+1)*w+x]);}
+   }
+ }
+}
+// Restrict allocation and convolution to the actual glyph bounds plus the
+// finite filter support. Transparent extension at canvas edges is deliberate.
+struct SoftMask{x:usize,y:usize,w:usize,h:usize,values:Vec<u16>}
+impl SoftMask{
+ fn new(mask:&[u8],w:usize,h:usize,sigma:u32)->Self{
+   let(mut l,mut t,mut r,mut b)=(w,h,0usize,0usize);
+   for (y,row) in mask.chunks_exact(w).enumerate(){
+     if let Some(first)=row.iter().position(|&v|v!=0){
+       let last=row.iter().rposition(|&v|v!=0).unwrap();
+       l=l.min(first);r=r.max(last+1);t=t.min(y);b=b.max(y+1);
+     }
+   }
+   if r<=l||b<=t{return Self{x:0,y:0,w:0,h:0,values:vec![]}}
+   let pad=blur_support(sigma);l=l.saturating_sub(pad);t=t.saturating_sub(pad);r=(r+pad).min(w);b=(b+pad).min(h);
+   let cw=r-l;let ch=b-t;
+   let mut values=Vec::with_capacity(cw*ch);
+   for y in t..b{values.extend(mask[y*w+l..y*w+r].iter().map(|&v|u16::from(v)*256));}
+   if sigma>0{
+     let mut tmp=vec![0u16;values.len()];
+     for radius in blur_radii(sigma){if radius>0{box_horizontal(&values,&mut tmp,cw,ch,radius);box_vertical(&tmp,&mut values,cw,ch,radius);}}
+   }
+   Self{x:l,y:t,w:cw,h:ch,values}
+ }
+ fn coverage(&self,x:i64,y:i64,strength:u32)->u8{
+   if x<self.x as i64||y<self.y as i64{return 0}
+   let x=(x-self.x as i64) as usize;let y=(y-self.y as i64) as usize;
+   if x>=self.w||y>=self.h{return 0}
+   ((u32::from(self.values[y*self.w+x])*strength+12800)/25600).min(255) as u8
+ }
 }
 fn paint(dst:&mut Rgba<u8>,color:[u8;4],coverage:u8){
  let a=((u16::from(color[3])*u16::from(coverage)+127)/255) as u8;
@@ -198,7 +259,10 @@ impl TitleRaster{
    let metrics=font.horizontal_line_metrics(px).context("Font has no horizontal line metrics")?;
    let ascent=f64::from(metrics.ascent);let descent=f64::from(metrics.descent);let line_step=spec.font_px*spec.line_height;
    let mut drafts=vec![];let mut bitmaps:BTreeMap<u16,Bitmap>=BTreeMap::new();let mut bytes_used=0usize;let mut clusters=BTreeSet::new();let mut words=BTreeSet::new();
-   let pad=f64::from(spec.padding);let margin=f64::from(spec.outline_px)+if spec.shadow[3]>0{f64::from(spec.shadow_x.abs().max(spec.shadow_y.abs()))}else{0.0};
+   let pad=f64::from(spec.padding);
+   let shadow_margin=if spec.shadow[3]>0{spec.shadow_x.abs().max(spec.shadow_y.abs()) as usize+blur_support(spec.shadow_blur)}else{0};
+   let glow_margin=if spec.glow[3]>0&&spec.glow_strength>0{blur_support(spec.glow_blur)}else{0};
+   let margin=f64::from(spec.outline_px)+shadow_margin.max(glow_margin) as f64;
    let safe=pad+margin;let lines=layout_lines(spec,&face,&font,width as f64-2.0*safe)?;let block_height=ascent-descent+(lines.len()-1) as f64*line_step;
    ensure!(block_height.is_finite()&&block_height+2.0*safe<=height as f64,"Title is too tall for its canvas");
    let block_top=match spec.vertical{VerticalAlign::Top=>safe,VerticalAlign::Center=>(height as f64-block_height)*0.5,VerticalAlign::Bottom=>height as f64-safe-block_height};
@@ -275,9 +339,16 @@ impl TitleRaster{
        if !outline.is_empty()&&!m.outline.is_empty(){stamp_transformed(&mut outline,w,h,&m.outline,m.w+2*r,m.h+2*r,g.x-r as i32,g.y-r as i32,a,&t);}
      }
    }
+   let shadow=if self.spec.shadow[3]>0&&self.spec.shadow_blur>0{Some(SoftMask::new(&fill,w,h,self.spec.shadow_blur))}else{None};
+   let glow=if self.spec.glow[3]>0&&self.spec.glow_strength>0{Some(SoftMask::new(&fill,w,h,self.spec.glow_blur))}else{None};
    let mut img=RgbaImage::new(self.width,self.height);
    for (x,y,dst) in img.enumerate_pixels_mut(){
-     if self.spec.shadow[3]>0{let sx=i64::from(x)-i64::from(self.spec.shadow_x);let sy=i64::from(y)-i64::from(self.spec.shadow_y);if sx>=0&&sy>=0&&sx<w as i64&&sy<h as i64{paint(dst,self.spec.shadow,fill[sy as usize*w+sx as usize]);}}
+     if self.spec.shadow[3]>0{
+       let sx=i64::from(x)-i64::from(self.spec.shadow_x);let sy=i64::from(y)-i64::from(self.spec.shadow_y);
+       let a=if let Some(m)=&shadow{m.coverage(sx,sy,100)}else if sx>=0&&sy>=0&&sx<w as i64&&sy<h as i64{fill[sy as usize*w+sx as usize]}else{0};
+       paint(dst,self.spec.shadow,a);
+     }
+     if let Some(m)=&glow{paint(dst,self.spec.glow,m.coverage(i64::from(x),i64::from(y),self.spec.glow_strength));}
      let i=y as usize*w+x as usize;
      if !outline.is_empty(){paint(dst,self.spec.outline,outline[i]);}
      paint(dst,self.spec.fill,fill[i]);
@@ -288,6 +359,28 @@ impl TitleRaster{
 #[cfg(test)]mod tests{
  use super::*;
  fn font()->(&'static [u8],String){let b=crate::fonts::BUNDLED_FONTS.iter().find(|(n,_)|n.contains("Futura")).unwrap().1;(b,crate::fonts::info(b).unwrap().id)}
+ #[test]fn soft_mask_is_symmetric_bounded_and_preserves_zero_radius(){
+   let mut mask=vec![0;41*41];mask[20*41+20]=255;
+   let hard=SoftMask::new(&mask,41,41,0);assert_eq!(hard.coverage(20,20,100),255);assert_eq!(hard.coverage(21,20,100),0);
+   let soft=SoftMask::new(&mask,41,41,3);
+   assert!(soft.coverage(20,20,100)>soft.coverage(24,20,100));
+   assert!(soft.coverage(23,20,100)>0);assert_eq!(soft.coverage(23,20,100),soft.coverage(17,20,100));assert_eq!(soft.coverage(23,20,100),soft.coverage(20,23,100));
+   assert_eq!(soft.coverage(40,40,400),0);
+   let empty=SoftMask::new(&vec![0;41*41],41,41,32);assert!(empty.values.is_empty());assert_eq!(empty.coverage(0,0,400),0);
+   // A tiny canvas still uses transparent extension rather than edge replication.
+   let tiny=SoftMask::new(&[255],1,1,1);assert!(tiny.coverage(0,0,100)<255);assert_eq!(tiny.coverage(-1,0,400),0);
+ }
+ #[test]fn glow_and_soft_shadow_follow_animated_coverage(){
+   let (bytes,id)=font();let mut spec=Title{text:"GLOW".into(),font_id:id,font_px:48.0,reveal:Reveal{mode:RevealMode::Character,..Default::default()},..Default::default()};
+   let bare=TitleRaster::new(&spec,480,240,bytes).unwrap().render_at(144000);
+   spec.glow=[0,160,255,255];spec.glow_blur=5;spec.glow_strength=250;spec.shadow=[0,0,0,180];spec.shadow_blur=4;
+   let r=TitleRaster::new(&spec,480,240,bytes).unwrap();let end=r.render_at(144000);
+   assert!(end.pixels().zip(bare.pixels()).any(|(a,b)|b[3]==0&&a[3]>0&&a[2]>a[0]));
+   assert!(end.pixels().any(|p|p.0==[255,255,255,255]));
+   assert!(r.render_at(0).pixels().all(|p|p[3]==0));
+   let mid=r.render_at(72000);assert_ne!(mid,end);assert_eq!(r.render_at(72000),mid);
+   spec.glow_blur=33;assert!(TitleRaster::new(&spec,480,240,bytes).is_err());
+ }
  #[test]fn title_alpha_and_deterministic_reveal(){
    let (font,id)=font();let spec=Title{text:"MOTION\nDESIGN".into(),font_id:id,font_px:42.0,outline_px:2,shadow:[0,0,0,160],reveal:Reveal{mode:RevealMode::Character,..Default::default()},..Default::default()};
    let r=TitleRaster::new(&spec,480,180,font).unwrap();let first=r.render_at(0);let mid=r.render_at(72000);let end=r.render_at(144000);
