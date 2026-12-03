@@ -1,12 +1,13 @@
 // Reusable delivery profiles intentionally exclude filenames and timeline ranges.
-export const defaults=Object.freeze({size:"project",fit:"fit",width:1920,height:1080,rate:"project",backend:"webcodecs",format:"webm",codec:"auto",bitrate:0,rateMode:"variable",latency:"quality",accel:"auto",keyframe:2,crf:18,preset:"fast",audioBitrate:192,audio:true});
+export const defaults=Object.freeze({size:"project",fit:"fit",width:1920,height:1080,rate:"project",backend:"webcodecs",format:"mp4",codec:"h264",bitrate:0,rateMode:"variable",latency:"quality",accel:"auto",keyframe:2,crf:18,preset:"fast",audioBitrate:192,audio:true});
 const make=(id,name,fields)=>({id,name,settings:{...defaults,...fields}});
 export const builtins=Object.freeze([
- make("match","Match project · automatic WebM",{}),
+ make("match","Match project · H.264 MP4",{}),
  make("mp4-hd","MP4 H.264 · 1080p", {size:"1080p",format:"mp4",codec:"h264",bitrate:12}),
  make("mp4-vertical","MP4 H.264 · vertical 1080p",{size:"vertical1080",format:"mp4",codec:"h264",bitrate:12}),
  make("mp4-uhd","MP4 HEVC · 4K",{size:"4k",format:"mp4",codec:"hevc",bitrate:40}),
- make("webm-av1","WebM AV1 · 1080p",{size:"1080p",codec:"av1",bitrate:8}),
+ make("webm-av1","WebM AV1 · 1080p",{size:"1080p",format:"webm",codec:"av1",bitrate:8}),
+ make("webm-match","Match project · automatic WebM",{format:"webm",codec:"auto"}),
  make("software-mp4","FFmpeg H.264 · match project",{backend:"ffmpeg",format:"mp4"}),
  make("prores","FFmpeg ProRes · match project",{backend:"ffmpeg",format:"mov"})
 ]);
