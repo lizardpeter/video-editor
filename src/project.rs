@@ -230,6 +230,7 @@ pub struct Project {
     #[serde(default)]pub clips:Vec<Clip>,
     #[serde(default)]pub tracks:BTreeMap<i32,TrackSettings>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]pub ducking:Vec<DuckingRule>,
+    #[serde(default,skip_serializing_if="crate::master_audio::Settings::is_default")]pub master_audio:crate::master_audio::Settings,
     #[serde(default)]pub captions:Vec<Caption>,
     #[serde(default,skip_serializing_if="BTreeMap::is_empty")]pub caption_links:BTreeMap<String,CaptionLink>,
 }
@@ -268,6 +269,7 @@ pub enum Edit {
     SetMotionBlur {settings:crate::temporal::MotionBlur},
     SetTrack {track:i32,settings:TrackSettings},
     SetDucking {rules:Vec<DuckingRule>},
+    SetMasterAudio {settings:crate::master_audio::Settings},
     SetGain {id:String,gain:f64},
     SetAudioFades {id:String,fade_in:i64,fade_out:i64},
     SetAnchor {id:String,x:f64,y:f64},
@@ -298,13 +300,14 @@ pub enum Edit {
     RemoveCaption {id:String},
 }
 impl Project {
-    pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,transparent:false,motion_blur:Default::default(),assets:BTreeMap::new(),clips:vec![],tracks:BTreeMap::new(),ducking:vec![],captions:vec![],caption_links:BTreeMap::new()}}
+    pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,transparent:false,motion_blur:Default::default(),assets:BTreeMap::new(),clips:vec![],tracks:BTreeMap::new(),ducking:vec![],master_audio:Default::default(),captions:vec![],caption_links:BTreeMap::new()}}
     pub fn validate(&self)->Result<()> {
         if self.version!=1 {bail!("Unsupported project version {}",self.version)}
         if self.width==0 || self.height==0 || self.width%2!=0 || self.height%2!=0 || self.width>16384 || self.height>16384 {bail!("Canvas must have positive even dimensions at most 16384")}
         if self.fps.num==0 || self.fps.den==0 || self.fps.num as f64/self.fps.den as f64>240.0 || self.duration<=0 {bail!("Invalid frame rate or duration")}
         self.motion_blur.validate(self.width,self.height)?;
         if self.transparent&&self.motion_blur.enabled()&&u64::from(self.width)*u64::from(self.height)>8*1024*1024{bail!("Transparent motion blur exceeds 8 Mi pixels")}
+        self.master_audio.validate()?;
         if self.ducking.len()>32||self.ducking.iter().any(|r|!r.valid()){bail!("Invalid audio ducking rules")}
         let targets:BTreeSet<_>=self.ducking.iter().map(|r|r.target_track).collect();
         if targets.len()!=self.ducking.len(){bail!("Only one ducking rule per target track")}
@@ -406,6 +409,7 @@ impl Project {
                 Edit::SetCanvas{width,height,fps}=>{p.width=*width;p.height=*height;p.fps=*fps;},
                 Edit::SetMotionBlur{settings}=>p.motion_blur=*settings,
                 Edit::SetDucking{rules}=>p.ducking=rules.clone(),
+                Edit::SetMasterAudio{settings}=>p.master_audio=settings.clone(),
                 Edit::SetTrack{track,settings}=>{if *settings==TrackSettings::default(){p.tracks.remove(track);}else{p.tracks.insert(*track,settings.clone());}},
                 Edit::SetGain{id,gain}=>p.clip_mut(id)?.gain=*gain,
                 Edit::SetAudioFades{id,fade_in,fade_out}=>{let c=p.clip_mut(id)?;c.fade_in=*fade_in;c.fade_out=*fade_out;c.fade_window=None;},
