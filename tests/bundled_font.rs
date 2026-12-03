@@ -91,3 +91,23 @@ fn bundled_futura_identity_import_shape_and_raster(){
     assert_eq!(first.dimensions(),settled.dimensions());assert_eq!(mid,r.render_at(8000));
     assert!(r.render_at(240000).pixels().all(|p|p[3]==0));
 }
+
+#[test]fn gaming_red_thick_outline_and_keyword_colors(){
+    let bytes=BUNDLED_FONTS.iter().find(|(name,_)|name.ends_with("Futura Condensed Extra Bold.otf")).unwrap().1;
+    let mut cap=Caption{id:"gaming".into(),font_id:None,style:video_editor::CaptionPreset::GamingRed.style(),words:vec![
+        Word{text:"Zombies".into(),start:0,end:120000},Word{text:"RETURN".into(),start:120000,end:240000}
+    ]};
+    cap.style.word_colors.insert("RETURN".into(),[0,220,255]);
+    cap.style.outline_em=0.2;
+    let r=CaptionRaster::from_bytes(&cap,bytes,1080,1920).unwrap();
+    let a=r.render_at(0);let b=r.render_at(120000);
+    assert_eq!(a,b,"keyword override is independent of active-word timing");
+    assert!(a.pixels().any(|p|p.0==[255,0,0,255]));
+    assert!(a.pixels().any(|p|p.0==[0,220,255,255]));
+    let black=a.pixels().filter(|p|p.0==[0,0,0,255]).count();
+    assert!(black>1000);
+    for x in 0..a.width(){assert_eq!(a.get_pixel(x,0)[3],0);assert_eq!(a.get_pixel(x,a.height()-1)[3],0);}
+    for y in 0..a.height(){assert_eq!(a.get_pixel(0,y)[3],0);assert_eq!(a.get_pixel(a.width()-1,y)[3],0);}
+    cap.style.outline_em=0.0;let bare=CaptionRaster::from_bytes(&cap,bytes,1080,1920).unwrap().render_at(0);
+    assert_eq!(bare.pixels().filter(|p|p.0==[0,0,0,255]).count(),0);
+}
