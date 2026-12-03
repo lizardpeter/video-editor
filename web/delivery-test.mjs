@@ -24,3 +24,42 @@ assert.throws(()=>validateProfile({...defaults,width:911}),/dimensions/);
 const valid={id:"custom-abc",name:"Personal",settings:{...defaults,fit:"fill"}};
 assert.deepEqual(sanitizeProfiles([valid,valid,{...valid,id:"invalid"},null]),[valid]);
 console.log("Delivery sizing, centered framing, estimate arithmetic and profile validation passed");
+
+{
+
+ // Verify front-loaded WebM Cues and actual relative cluster offsets.
+ const {muxWebM}=await import("./webm.js");
+ const blob=muxWebM([0,1,2].map(i=>({timestamp:i*1000000,key:true,data:Uint8Array.of(i)})),{width:16,height:16,fpsNum:1,fpsDen:1,codec:"V_VP9",durationUs:3000000});
+ const data=Buffer.from(await blob.arrayBuffer());
+ function elements(start,end){
+   const list=[];
+   function vint(at,isSize){
+     assert.ok(at<end);let n=1,mask=128;
+     while(!(data[at]&mask)){n++;mask>>=1;assert.ok(n<=8);}
+     assert.ok(at+n<=end);
+     let value=BigInt(isSize?data[at]& (mask-1):data[at]);
+     for(let k=1;k<n;k++)value=(value<<8n)|BigInt(data[at+k]);
+     return [Number(value),n];
+   }
+   while(start<end){const [id,i]=vint(start,false),[size,s]=vint(start+i,true),payload=start+i+s;assert.ok(payload+size<=end);list.push({id,start,payload,end:payload+size});start=payload+size;}
+   return list;
+ }
+ const segment=elements(0,data.length).find(e=>e.id===0x18538067);
+ const children=elements(segment.payload,segment.end);
+ const cues=children.find(e=>e.id===0x1c53bb6b),clusters=children.filter(e=>e.id===0x1f43b675);
+ assert.equal(clusters.length,3);assert.ok(cues.end<=clusters[0].start);
+ const points=elements(cues.payload,cues.end);
+ assert.equal(points.length,3);
+ for(let i=0;i<points.length;i++){
+   const track=elements(points[i].payload,points[i].end).find(e=>e.id===0xb7);
+   const pos=elements(track.payload,track.end).find(e=>e.id===0xf1);
+   assert.equal(Number(data.readBigUInt64BE(pos.payload)),clusters[i].start-segment.payload);
+ }
+ const seek=children.find(e=>e.id===0x114d9b74);
+ for(const entry of elements(seek.payload,seek.end)){
+   const fields=elements(entry.payload,entry.end),id=fields.find(e=>e.id===0x53ab),pos=fields.find(e=>e.id===0x53ac);
+   const target=children.find(e=>e.start-segment.payload===Number(data.readBigUInt64BE(pos.payload)));
+   assert.ok(target);assert.equal(target.id,parseInt(data.subarray(id.payload,id.end).toString("hex"),16));
+ }
+ console.log("WebM front metadata and cue/seek offsets passed");
+}
