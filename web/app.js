@@ -52,10 +52,10 @@ function restoreHistory(from,to){
 }
 function saveDraft(){if(!library)return;const json=engine.json();saveChain=saveChain.catch(()=>{}).then(()=>library.set("draft",json)).catch(e=>status("Draft not saved: "+e));}
 function titleContext(){return {getFonts:()=>[...fontMetadata.values()],getDefault:()=>defaultFont,getFontBytes:id=>fonts.get(id),getCatalog:()=>animationPanel?.catalog,status};}
-function generatedBytes(id,asset,tick){
- const t=asset.generator.title;if(!t)return engine.generated_rgba(id,tick);
+function generatedBytes(id,asset,tick,rasterEngine=engine){
+ const t=asset.generator.title;if(!t)return rasterEngine.generated_rgba(id,tick);
  const font=fonts.get(t.font_id);if(!font)throw Error("Missing title font "+t.font_id);
- return engine.generated_title_rgba(id,tick,font);
+ return rasterEngine.generated_title_rgba(id,tick,font);
 }
 function drawFonts(){
   $("fonts").replaceChildren();titleCreator?.refreshFonts();
@@ -355,14 +355,14 @@ async function framePixelsAt(tick,generation,p,signal,captionEngine=engine){
     if(asset.generator){
       const g=asset.generator,animated=g.title?(g.title.reveal.mode!=="none"&&clip.source_tick<g.title.reveal.delay_ticks+g.title.reveal.duration_ticks):["angle","radius","ring_width","gradient_shift"].some(k=>g[k]?.keys?.length||g[k]?.layers?.length);
       if(g.title&&!fonts.has(g.title.font_id))throw Error("Missing title font "+g.title.font_id);
-      const signature=JSON.stringify(g);const cached=generatedCache.get(clip.asset);
+      const signature=JSON.stringify([g,p.width,p.height]);const cached=generatedCache.get(clip.asset);
       if(!animated&&cached?.signature===signature)pixels=cached.pixels;
-      else{const bytes=generatedBytes(clip.asset,asset,clip.source_tick);const dv=new DataView(bytes.buffer,bytes.byteOffset,8);pixels={src_width:dv.getUint32(0,true),src_height:dv.getUint32(4,true),rgba:bytes.subarray(8)};
+      else{const bytes=generatedBytes(clip.asset,asset,clip.source_tick,captionEngine);const dv=new DataView(bytes.buffer,bytes.byteOffset,8);pixels={src_width:dv.getUint32(0,true),src_height:dv.getUint32(4,true),rgba:bytes.subarray(8)};
         if(!animated){let size=pixels.rgba.byteLength;for(const entry of generatedCache.values())size+=entry.pixels.rgba.byteLength;if(size>64*1024*1024)generatedCache.clear();generatedCache.set(clip.asset,{signature,pixels});}
       }
     }else{if(!media.has(clip.asset))throw Error("Relink "+asset.path+" before preview");pixels=await read(media.get(clip.asset),clip.source_tick);}
     if(generation!==projectGeneration)throw Error("Project changed during frame rendering");
-    signal?.throwIfAborted();const geometry=JSON.parse(engine.geometry_at_size(tick,clip.clip,pixels.src_width,pixels.src_height,p.width,p.height));
+    signal?.throwIfAborted();const geometry=JSON.parse(engine.geometry_at_size(tick,clip.clip,asset.generator?.width??pixels.src_width,asset.generator?.height??pixels.src_height,p.width,p.height));
     if(geometry)layers.push({...pixels,...geometry});
   }
   for(let i=0;i<p.captions.length;i++){
@@ -437,7 +437,7 @@ function createDeliveryRenderer(p,q,fitMode){
   if(p.transparent&&p.motion_blur?.samples>1&&fit.width*fit.height>8388608)throw Error("Transparent motion blur exceeds 8 Mi pixels");
   const canvasProject={...p,width:fit.width,height:fit.height};
   const owns=fit.width!==p.width||fit.height!==p.height;
-  const captions=owns&&p.captions.length?new BrowserProject(JSON.stringify(canvasProject)):engine;
+  const captions=owns?engine.delivery_variant(fit.width,fit.height):engine;
   return {project:canvasProject,fit,captions,free(){if(captions!==engine)captions.free();}};
 }
 async function deliveryPixels(f,generation,p,q,signal,renderer){
