@@ -22,8 +22,11 @@ pub(crate) fn validate(w:u32,h:u32,layers:&[Layer<'_>])->Result<()>{
     Ok(())
 }
 pub fn cpu(w:u32,h:u32,layers:&[Layer<'_>])->Result<RgbaImage>{
+    cpu_with_alpha(w,h,layers,false)
+}
+pub fn cpu_with_alpha(w:u32,h:u32,layers:&[Layer<'_>],transparent:bool)->Result<RgbaImage>{
     validate(w,h,layers)?;
-    let mut img=RgbaImage::from_pixel(w,h,Rgba([0,0,0,255]));
+    let mut img=RgbaImage::from_pixel(w,h,Rgba([0,0,0,if transparent{0}else{255}]));
     for l in layers{
         let process=|(y,row):(usize,&mut [u8])|{
             let dy=y as i32-l.y;
@@ -55,7 +58,18 @@ pub fn cpu(w:u32,h:u32,layers:&[Layer<'_>])->Result<RgbaImage>{
                 let coverage=l.raster.coverage(u,v,l.width,l.height);
                 if coverage==0{continue}
                 let p=crate::raster::sample(l.image,u,v,l.width,l.height,l.raster.sampling_code);let a=(((u32::from(p[3])*u32::from(l.opacity)+127)/255)*coverage+127)/255;let d=&mut row[x as usize*4..x as usize*4+4];let rgb=l.color.apply([p[0],p[1],p[2]]);
-                for k in 0..3{d[k]=l.blend.composite(u32::from(rgb[k]),u32::from(d[k]),a) as u8;}
+                if a==0{continue}
+                let da=u32::from(d[3]);
+                if da==255{for k in 0..3{d[k]=l.blend.composite(u32::from(rgb[k]),u32::from(d[k]),a) as u8;}}
+                else{
+                    let den=a*255+da*(255-a);
+                    for k in 0..3{
+                        let src=u32::from(rgb[k]);let dst=u32::from(d[k]);
+                        let n=src*a*(255-da)+l.blend.channel(src,dst)*a*da+dst*da*(255-a);
+                        d[k]=((n+den/2)/den) as u8;
+                    }
+                    d[3]=((den+127)/255) as u8;
+                }
             }
         };
         #[cfg(not(target_arch="wasm32"))]
@@ -85,15 +99,18 @@ impl Compositor{
     }
     pub fn backend(&self)->&Backend{&self.backend}
     pub fn compose(&mut self,w:u32,h:u32,layers:&[Layer<'_>])->Result<RgbaImage>{
+        self.compose_with_alpha(w,h,layers,false)
+    }
+    pub fn compose_with_alpha(&mut self,w:u32,h:u32,layers:&[Layer<'_>],transparent:bool)->Result<RgbaImage>{
         validate(w,h,layers)?;
         #[cfg(all(feature="gpu",not(target_arch="wasm32")))]
         if let Some(g)=&self.gpu{
-            match g.compose(w,h,layers){
+            match g.compose_with_alpha(w,h,layers,transparent){
                 Ok(out)=>return Ok(out),
                 Err(e)=>{if self.mode==Acceleration::Gpu{return Err(e)}self.gpu=None;self.backend=Backend{name:"cpu".into(),adapter:None,fallback_reason:Some(format!("{e:#}"))};}
             }
         }
-        cpu(w,h,layers)
+        cpu_with_alpha(w,h,layers,transparent)
     }
 }
 #[cfg(all(feature="gpu",not(target_arch="wasm32")))]
@@ -137,21 +154,24 @@ mod gpu{
             let l=self.device.limits();ensure!(size<=u64::from(l.max_storage_buffer_binding_size)&&size<=l.max_buffer_size,"Frame exceeds Graphics storage limits");Ok(())
         }
         pub fn compose(&self,w:u32,h:u32,layers:&[Layer<'_>])->Result<RgbaImage>{
+            self.compose_with_alpha(w,h,layers,false)
+        }
+        pub fn compose_with_alpha(&self,w:u32,h:u32,layers:&[Layer<'_>],transparent:bool)->Result<RgbaImage>{
             ensure!(!self.lost.load(Ordering::Relaxed),"Graphics device lost");
             let size=u64::from(w)*u64::from(h)*4;self.check_size(size)?;
             for l in layers{self.check_size(l.image.as_raw().len() as u64)?;}
-            if layers.is_empty(){return cpu(w,h,layers)}
+            if layers.is_empty(){return cpu_with_alpha(w,h,layers,transparent)}
             self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
             self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let result=self.dispatch(w,h,size,layers);
+            let result=self.dispatch(w,h,size,layers,transparent);
             let validation=pollster::block_on(self.device.pop_error_scope());
             let oom=pollster::block_on(self.device.pop_error_scope());
             if let Some(e)=validation.or(oom){bail!("GPU composition: {e}")}
             result
         }
-        fn dispatch(&self,w:u32,h:u32,size:u64,layers:&[Layer<'_>])->Result<RgbaImage>{
+        fn dispatch(&self,w:u32,h:u32,size:u64,layers:&[Layer<'_>],transparent:bool)->Result<RgbaImage>{
             let d=&self.device;
-            let initial=vec![0xff000000u32;(w*h) as usize];
+            let initial=vec![if transparent{0u32}else{0xff000000u32};(w*h) as usize];
             let canvas=d.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Canvas"),contents:bytemuck::cast_slice(&initial),usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_SRC});
             let read=d.create_buffer(&wgpu::BufferDescriptor{label:Some("Readback"),size,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
             let mut encoder=d.create_command_encoder(&wgpu::CommandEncoderDescriptor{label:Some("Composite")});
@@ -188,6 +208,7 @@ mod gpu{
         let b=RgbaImage::from_fn(4,3,|x,y|Rgba([x as u8*60,y as u8*80,70,190]));
         let layers=[Layer{image:&a,x:-2,y:1,width:6,height:4,opacity:173,cos_q:11585,sin_q:11585,color:crate::color::Matrix([1024,0,0,4096,0,512,512,-512,0,0,2048,0]),blend:crate::color::BlendMode::Screen,raster:crate::raster::Raster{offset_x_q8:64,offset_y_q8:-32,mask:[1,0,0,0,32768,32768,2048,0],..Default::default()}},Layer{image:&b,x:3,y:-1,width:5,height:6,opacity:255,cos_q:ROT_Q,sin_q:0,color:Default::default(),blend:crate::color::BlendMode::Overlay,raster:Default::default()},Layer{image:&a,x:0,y:0,width:8,height:6,opacity:93,cos_q:ROT_Q,sin_q:0,color:Default::default(),blend:crate::color::BlendMode::LinearAdd,raster:Default::default()}];
         assert_eq!(gpu.compose(19,11,&layers).unwrap(),cpu(19,11,&layers).unwrap());
+        assert_eq!(gpu.compose_with_alpha(19,11,&layers,true).unwrap(),cpu_with_alpha(19,11,&layers,true).unwrap());
     }
 }
 #[cfg(test)]mod tests{
