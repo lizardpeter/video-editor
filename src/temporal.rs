@@ -37,26 +37,46 @@ pub fn export_ticks(p:&Project,frame:u64,rate:crate::Rate,start:i64,end:i64)->Re
   (i128::from(tick)+offset).clamp(i128::from(start),i128::from(end-1)) as i64
  }).collect())
 }
-/// All completed compositor frames are opaque RGBA8. Average complete frames in
-/// encoded SDR space; true linear-light/HDR accumulation is a future color pipeline.
-pub struct Accumulator{sum:Vec<u16>,expected:u8,count:u8}
+/// Average in encoded SDR space. Transparent frames accumulate premultiplied RGB
+/// and alpha separately, then convert back to straight alpha.
+pub struct Accumulator{sum:Vec<u16>,premul:Option<Vec<u32>>,expected:u8,count:u8}
 impl Accumulator{
  pub fn new(w:u32,h:u32,expected:u8)->Result<Self>{
+  Self::new_with_alpha(w,h,expected,false)
+ }
+ pub fn new_with_alpha(w:u32,h:u32,expected:u8,transparent:bool)->Result<Self>{
   ensure!(w>0&&h>0&&u64::from(w)*u64::from(h)<=MAX_PIXELS,"Invalid temporal canvas");
   ensure!((2..=MAX_SAMPLES).contains(&expected),"Invalid temporal sample count");
   let len=usize::try_from(u64::from(w)*u64::from(h)*4)?;
   let mut sum=Vec::new();sum.try_reserve_exact(len).context("Allocate temporal accumulator")?;sum.resize(len,0);
-  Ok(Self{sum,expected,count:0})
+  let premul=if transparent{ensure!(len<=8*1024*1024*4,"Transparent temporal canvas exceeds 8 Mi pixels");let mut v=Vec::new();v.try_reserve_exact(len/4*3).context("Allocate premultiplied accumulator")?;v.resize(len/4*3,0);Some(v)}else{None};
+  Ok(Self{sum,premul,expected,count:0})
  }
  pub fn add(&mut self,rgba:&[u8])->Result<()>{
   ensure!(rgba.len()==self.sum.len()&&self.count<self.expected,"Invalid temporal frame");
+  if let Some(premul)=&mut self.premul{
+   for ((dst,acc),px) in self.sum.chunks_exact_mut(4).zip(premul.chunks_exact_mut(3)).zip(rgba.chunks_exact(4)){
+    dst[3]+=u16::from(px[3]);
+    for k in 0..3{acc[k]+=u32::from(px[k])*u32::from(px[3]);}
+   }
+   self.count+=1;return Ok(())
+  }
   #[cfg(not(target_arch="wasm32"))]{use rayon::prelude::*;self.sum.par_iter_mut().zip(rgba.par_iter()).for_each(|(d,&v)|*d+=u16::from(v));}
   #[cfg(target_arch="wasm32")]for(d,&v)in self.sum.iter_mut().zip(rgba){*d+=u16::from(v);}
   self.count+=1;Ok(())
  }
  pub fn finish(self)->Result<Vec<u8>>{
   if self.count!=self.expected{bail!("Incomplete temporal frame")}
-  let n=u16::from(self.count);Ok(self.sum.into_iter().map(|v|((v+n/2)/n) as u8).collect())
+  let n=u16::from(self.count);
+  if let Some(premul)=self.premul{
+   let mut out=vec![0;self.sum.len()];
+   for ((dst,acc),s) in out.chunks_exact_mut(4).zip(premul.chunks_exact(3)).zip(self.sum.chunks_exact(4)){
+    let a=u32::from(s[3]);dst[3]=((s[3]+n/2)/n) as u8;
+    if a>0&&dst[3]>0{for k in 0..3{dst[k]=((acc[k]+a/2)/a) as u8;}}
+   }
+   return Ok(out)
+  }
+  Ok(self.sum.into_iter().map(|v|((v+n/2)/n) as u8).collect())
  }
 }
 #[cfg(test)]mod tests{
@@ -76,6 +96,14 @@ impl Accumulator{
   assert_eq!(export_ticks(&p,0,Rate{num:60,den:1},120000,180000).unwrap(),vec![120000,120000,120250,120750]);
   assert!(export_ticks(&p,15,Rate{num:60,den:1},120000,180000).is_err());
   assert_eq!(p.fps.num,30);assert_eq!(p.duration,240000);
+ }
+ #[test]fn transparent_motion_blur_has_no_black_fringe(){
+  let mut a=Accumulator::new_with_alpha(1,1,2,true).unwrap();
+  a.add(&[255,0,0,255]).unwrap();a.add(&[0,255,0,0]).unwrap();
+  assert_eq!(a.finish().unwrap(),[255,0,0,128]);
+  let mut a=Accumulator::new_with_alpha(1,1,2,true).unwrap();
+  a.add(&[255,0,0,128]).unwrap();a.add(&[0,0,255,128]).unwrap();
+  assert_eq!(a.finish().unwrap(),[128,0,128,128]);
  }
  #[test]fn rounded_accumulation(){
   let mut a=Accumulator::new(1,1,4).unwrap();for v in [0,0,16,48]{a.add(&[v,0,0,255]).unwrap();}
