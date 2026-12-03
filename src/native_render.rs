@@ -120,17 +120,25 @@ pub fn render(p:&Project,path:&Path,out:&Path,mode:Acceleration)->Result<()>{
     p.validate()?;
     anyhow::ensure!(!p.transparent,"H.264 MP4 cannot preserve alpha; use PNG frame sequence or disable transparent canvas");
     let encoder=crate::encoder::select(p,mode);
-    match render_attempt(p,path,out,mode,&encoder){
+    match render_attempt(p,path,out,mode,&encoder,None){
         Ok(())=>Ok(()),
         Err(ExportError::Pipeline(e))=>Err(e),
         Err(ExportError::Encoder(e)) if encoder.name!="libx264"=>{
             eprintln!("Hardware encoder {} failed: {e:#}; restarting export with CPU encoder",encoder.name);
-            render_attempt(p,path,out,mode,&crate::encoder::Encoder::cpu()).map_err(|e|match e{ExportError::Pipeline(e)|ExportError::Encoder(e)=>e})
+            render_attempt(p,path,out,mode,&crate::encoder::Encoder::cpu(),None).map_err(|e|match e{ExportError::Pipeline(e)|ExportError::Encoder(e)=>e})
         }
         Err(ExportError::Encoder(e))=>Err(e),
     }
 }
-fn render_attempt(p:&Project,path:&Path,out:&Path,mode:Acceleration,encoder:&crate::encoder::Encoder)->std::result::Result<(),ExportError>{
+/// Explicit SDR YUV range conversion uses software H.264 encoding; GPU
+/// compositing is still available. Automatic hardware delivery remains separate.
+pub fn render_range(p:&Project,path:&Path,out:&Path,mode:Acceleration,full:bool)->Result<()>{
+    p.validate()?;
+    anyhow::ensure!(!out.exists(),"Output already exists");
+    anyhow::ensure!(!p.transparent,"H.264 MP4 cannot preserve alpha");
+    render_attempt(p,path,out,mode,&crate::encoder::Encoder::cpu(),Some(full)).map_err(|e|match e{ExportError::Pipeline(e)|ExportError::Encoder(e)=>e})
+}
+fn render_attempt(p:&Project,path:&Path,out:&Path,mode:Acceleration,encoder:&crate::encoder::Encoder,full_range:Option<bool>)->std::result::Result<(),ExportError>{
     let mut session=Session::new(p,path,mode)?;
     let temp=tempfile::tempdir_in(project_root(out)).context("Create export staging directory")?;
     let tmp=temp.path().canonicalize().context("Resolve export directory")?.join("export.mp4");
@@ -141,7 +149,13 @@ fn render_attempt(p:&Project,path:&Path,out:&Path,mode:Acceleration,encoder:&cra
     let pcm=temp.path().join("mix.f32");
     crate::native_audio::raw_mix(p,path,&pcm)?;
     cmd.args(["-f","f32le","-ar","48000","-ac","2","-i"]).arg(&pcm);
-    cmd.args(["-map","0:v","-map","1:a","-t",&format!("{:.9}",seconds(p.duration))]);encoder.apply_video(&mut cmd);cmd.args(["-c:a","aac","-b:a","192k","-movflags","+faststart","-f","mp4"]).arg(&tmp).stdin(Stdio::piped()).stderr(Stdio::inherit()).stdout(Stdio::null());
+    cmd.args(["-map","0:v","-map","1:a","-t",&format!("{:.9}",seconds(p.duration))]);encoder.apply_video(&mut cmd);
+    if let Some(full)=full_range{
+        let range=if full{"pc"}else{"tv"};
+        let filter=format!("scale=in_range=pc:out_range={range}:out_color_matrix=bt709");
+        cmd.args(["-vf",&filter,"-color_range",range,"-colorspace","bt709","-color_primaries","bt709","-color_trc","iec61966-2-1"]);
+    }
+    cmd.args(["-c:a","aac","-b:a","192k","-movflags","+faststart","-f","mp4"]).arg(&tmp).stdin(Stdio::piped()).stderr(Stdio::inherit()).stdout(Stdio::null());
     let mut child=cmd.spawn().map_err(|e|ExportError::Encoder(e.into()))?;
     let result=(||->std::result::Result<(),ExportError>{
         let mut writer=BufWriter::new(child.stdin.take().ok_or_else(||ExportError::Encoder(anyhow::anyhow!("Encoder stdin")))?);
