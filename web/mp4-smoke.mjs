@@ -1,3 +1,4 @@
+import {assertFastStart} from "./container-check.mjs";
 import {chromium} from "playwright";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -37,7 +38,7 @@ try{
  });
  console.log("WebCodecs MP4 capability",result.support);
  assert.equal(result.workers,0);assert.ok(Object.keys(result.files).length>0,"CI needs at least one working WebCodecs MP4 encoder");
- for(const [name,bytes] of Object.entries(result.files)){const file=Buffer.from(bytes);assert.equal(file.toString("ascii",4,8),"ftyp");await fs.writeFile("web-codecs-"+name+".mp4",file);}
+ for(const [name,bytes] of Object.entries(result.files)){const file=Buffer.from(bytes);assert.equal(file.toString("ascii",4,8),"ftyp");assertFastStart(file);await fs.writeFile("web-codecs-"+name+".mp4",file);}
  await page.locator("#page-deliver").click();await page.locator("#out-format").selectOption("mp4");
  await page.locator("#out-probe").click();await page.waitForFunction(()=>document.getElementById("out-capabilities").textContent.includes("Audio:"));
  assert.equal(await page.locator("#out-codec option[value=h264]").isDisabled(),false);
