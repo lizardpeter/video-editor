@@ -385,7 +385,7 @@ function publishVideoExport(result,name,hasAudio,q){
   const video=$("export-result-video"),previous=lastVideoExport;
   video.pause();video.removeAttribute("src");video.load();
   const url=URL.createObjectURL(result.blob);
-  lastVideoExport={url,name};
+  lastVideoExport={url,name,width:q.width,height:q.height};
   $("export-result-info").textContent=name+" · "+q.width+" × "+q.height+" · "+Number((q.fpsNum/q.fpsDen).toFixed(3))+" fps · "+(result.blob.size/1048576).toFixed(2)+" MiB · "+result.codec+(hasAudio?" · audio":" · silent");
   $("export-result-status").textContent="Loading video preview…";
   const save=$("export-result-download");save.href=url;save.download=name;
@@ -420,7 +420,10 @@ async function boot(){
   $("last-export").onclick=showExportResult;
   $("export-result-close").onclick=()=>$("export-result").close();
   $("export-result").addEventListener("close",()=>$("export-result-video").pause());
-  $("export-result-video").addEventListener("loadedmetadata",()=>{$("export-result-status").textContent="Ready to play. Download is available independently of preview.";});
+  $("export-result-video").addEventListener("loadedmetadata",()=>{const v=$("export-result-video"),expected=lastVideoExport;
+    if(expected&&(v.videoWidth!==expected.width||v.videoHeight!==expected.height)){
+      $("export-result-status").textContent="Resolution mismatch: requested "+expected.width+" × "+expected.height+", player reports "+v.videoWidth+" × "+v.videoHeight+".";
+    }else $("export-result-status").textContent="Verified playback resolution: "+v.videoWidth+" × "+v.videoHeight+". Download saves the encoded file.";});
   $("export-result-video").addEventListener("error",()=>{const v=$("export-result-video");if(v.getAttribute("src"))$("export-result-status").textContent="This browser could not preview the encoded video (media error "+(v.error?.code??"unknown")+"). You can still download the original file.";});
 
   await init();engine=BrowserProject.empty(1280,720,30,10);await restoreLocal();
