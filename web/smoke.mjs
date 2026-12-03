@@ -52,7 +52,7 @@ try{
  await page.selectOption("#mode","cpu");
  await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
  const download=page.waitForEvent("download",{timeout:90000});
- await page.getByRole("button",{name:"Export WebM"}).click();
+ await page.getByRole("button",{name:"Export video"}).click();
  const file=await download;await file.saveAs("web-project-export.webm");
  assert.ok((await fs.stat("web-project-export.webm")).size>100);
  console.log("WASM project transaction, CPU pixels and local media preview passed");
