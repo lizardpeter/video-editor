@@ -66,3 +66,16 @@ Native compositor selects Vulkan on Linux, Vulkan or D3D12 on Windows, Metal on 
 See [Build downloadable editor](https://github.com/lizardpeter/video-editor/actions/workflows/distribution.yml) for Windows x86-64, Linux x86-64 and web archives. See [distribution instructions](docs/distribution.md) for dependencies and hosting.
 
 The [web build and deployment](https://github.com/lizardpeter/video-editor/actions/workflows/web-deploy.yml) runs independently of the native package jobs.
+
+## Studio motion example
+
+Open [examples/studio-motion.json](examples/studio-motion.json) in the native editor or import the JSON project in the browser. This four-second, 960×540 composition uses only generated media and the bundled Futura font, so no external footage needs relinking. Inspect the headline's independent entrance, drift, emphasis and exit layers, the staggered character/word reveals, the animated accent and the shared typography controls.
+
+With a native-media build:
+```sh
+video-editor validate examples/studio-motion.json
+video-editor preview examples/studio-motion.json studio-frame.png --frame 60
+video-editor render examples/studio-motion.json studio-motion.mp4
+```
+
+See [animation documentation](docs/animation.md) for reusable motion stacks, editing and capture.
