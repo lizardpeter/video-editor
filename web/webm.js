@@ -45,14 +45,18 @@ export function muxWebM(chunks,{width,height,fpsNum,fpsDen,codec,durationUs,audi
  const seekEntry=(id,position)=>M("4dbb",[element("53ab",hex(id)),fixedPosition("53ac",position)]);
  const seekHead=(infoPos,tracksPos,cuesPos)=>M("114d9b74",[seekEntry("1549a966",infoPos),seekEntry("1654ae6b",tracksPos),seekEntry("1c53bb6b",cuesPos)]);
  const infoPos=seekHead(0,0,0).length,tracksPos=infoPos+info.length;
- let position=tracksPos+track.length;
- const points=[];
- for(const cluster of clusters){
-   if(cluster.cueTime!==null)points.push(M("bb",[U("b3",cluster.cueTime),M("b7",[U("f7",1),U("f1",position)])]));
-   position+=cluster.data.length;
- }
- const cues=M("1c53bb6b",points);
- const head=seekHead(infoPos,tracksPos,position);
- const parts=[head,info,track,...clusters.map(c=>c.data),cues],length=parts.reduce((n,p)=>n+p.length,0);
+ const cuesPos=tracksPos+track.length;
+ // Put the seek index ahead of media. Fixed-width offsets prevent a
+ // circular dependency between index size and the cluster positions.
+ const makeCues=(first)=>{let position=first;const points=[];
+   for(const cluster of clusters){
+     if(cluster.cueTime!==null)points.push(M("bb",[U("b3",cluster.cueTime),M("b7",[U("f7",1),fixedPosition("f1",position)])]));
+     position+=cluster.data.length;
+   }
+   return M("1c53bb6b",points);
+ };
+ const cues=makeCues(cuesPos+makeCues(0).length);
+ const head=seekHead(infoPos,tracksPos,cuesPos);
+ const parts=[head,info,track,cues,...clusters.map(c=>c.data)],length=parts.reduce((n,p)=>n+p.length,0);
  return new Blob([ebml,hex("18538067"),size(length),...parts],{type:"video/webm"});
 }
