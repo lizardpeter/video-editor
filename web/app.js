@@ -152,6 +152,7 @@ function refresh(){
   drawCaptionFonts();
   if(workspaceMode==="color"){const detail=[...$("inspect").querySelectorAll("details")].find(d=>d.querySelector("summary")?.textContent==="Color correction");if(detail)detail.open=true;}
 }
+function roundSigned(n){return Math.sign(n)*Math.round(Math.abs(n));}
 function drawCaptionFonts(){
   for(const cap of model().captions){
     const label=document.createElement("label");label.className="field";label.textContent=cap.id+" font";
@@ -162,7 +163,8 @@ function drawCaptionFonts(){
     select.value=fontMetadata.has(current)?current:"";
     select.onchange=()=>{if(select.value)edit([{op:"set_caption_font",id:cap.id,font_id:select.value}]);};label.append(select);$("inspect").append(label);
     const change=(key,value)=>edit([{op:"set_caption_style",id:cap.id,style:{...cap.style,[key]:value}}]);
-    for(const [key,name,min,max,step] of [["size_ratio","Font size",0.01,0.15,0.005],["word_pop","Word pop",0,0.5,0.025],["outline_em","Outline",0,0.15,0.005],["shadow_opacity","Shadow",0,255,1]]){const field=document.createElement("label");field.className="field";field.textContent=name;const slider=document.createElement("input");slider.type="range";slider.min=min;slider.max=max;slider.step=step;slider.value=cap.style[key];slider.onchange=()=>change(key,Number(slider.value));field.append(slider);$("inspect").append(field);}
+    const words=document.createElement("textarea");words.rows=4;words.setAttribute("aria-label",cap.id+" word timings");words.value=JSON.stringify(cap.words,null,2);$("inspect").append(words,button("Apply "+cap.id+" words",()=>{try{edit([{op:"set_caption_words",id:cap.id,words:JSON.parse(words.value)}]);}catch(e){status(String(e));}}),button("Remove "+cap.id,()=>{try{edit([{op:"remove_caption",id:cap.id}]);}catch(e){status(String(e));}}));
+    for(const [key,name,min,max,step] of [["size_ratio","Font size",0.01,0.15,0.005],["word_pop","Word pop",0,0.5,0.025],["outline_em","Outline",0,0.15,0.005],["shadow_opacity","Shadow",0,255,1],["offset_x","Horizontal position",-1,1,.01],["offset_y","Vertical position",-1,1,.01],["pop_ticks","Pop duration (ticks)",1,240000,1000]]){const field=document.createElement("label");field.className="field";field.textContent=name;const slider=document.createElement("input");slider.type="range";slider.min=min;slider.max=max;slider.step=step;slider.value=cap.style[key];slider.onchange=()=>change(key,Number(slider.value));field.append(slider);$("inspect").append(field);}
     for(const [key,name] of [["fill","Fill"],["highlight","Highlight"]]){const field=document.createElement("label");field.className="field";field.textContent=name;const color=document.createElement("input");color.type="color";color.value="#"+cap.style[key].map(n=>n.toString(16).padStart(2,"0")).join("");color.onchange=()=>change(key,[1,3,5].map(i=>parseInt(color.value.slice(i,i+2),16)));field.append(color);$("inspect").append(field);}
   }
 }
@@ -228,7 +230,7 @@ async function framePixelsAt(tick,generation,p,signal){
     if(!font)throw Error("Import caption font "+(c.font_id||"(default)"));
     const bytes=engine.caption_at(i,tick,font);if(!bytes.length)continue;
     const dv=new DataView(bytes.buffer,bytes.byteOffset,8),w=dv.getUint32(0,true),h=dv.getUint32(4,true);
-    layers.push({src_width:w,src_height:h,rgba:bytes.subarray(8),x:Math.floor((p.width-w)/2),y:p.height-h-Math.floor(p.height/12),width:w,height:h,opacity:255});
+    layers.push({src_width:w,src_height:h,rgba:bytes.subarray(8),x:Math.max(0,Math.min(p.width-w,Math.floor((p.width-w)/2)+roundSigned(c.style.offset_x*p.width))),y:Math.max(0,Math.min(p.height-h,p.height-h-Math.floor(p.height/12)+roundSigned(c.style.offset_y*p.height))),width:w,height:h,opacity:255});
   }
   const rgba=await comp.compose(p.width,p.height,layers);
   if(generation!==projectGeneration)throw Error("Project changed during frame rendering");
