@@ -51,5 +51,12 @@ try{
  await page.evaluate(()=>{const e=window.editorTest,c=e.getProject().captions[0];e.apply([{op:"set_caption_words",id:c.id,words:[{text:"Zombies",start:0,end:240000}]},{op:"set_caption_style",id:c.id,style:{...c.style,offset_y:-0.35}}]);});
  await page.waitForFunction(()=>{const c=document.getElementById("view"),d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;let red=0;for(let i=0;i<d.length;i+=4)if(d[i]===255&&d[i+1]===0&&d[i+2]===0)red++;return red>500;});
  await page.screenshot({path:"web-caption-gaming.png"});
+ await page.getByLabel("Letter spacing",{exact:true}).first().fill("0.12");
+ await page.waitForFunction(()=>window.editorTest.getProject().captions[0].style.tracking_em===0.12);
+ await page.getByLabel("Word spacing",{exact:true}).first().fill("0.55");
+ await page.waitForFunction(()=>window.editorTest.getProject().captions[0].style.word_spacing_em===0.55);
+ await page.waitForFunction(()=>{const c=document.getElementById("view"),d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;let red=0;for(let i=0;i<d.length;i+=4)if(d[i]===255&&d[i+1]===0&&d[i+2]===0)red++;return red>500;});
+ await page.screenshot({path:"web-caption-gaming-spaced.png"});
+
  console.log("Automatic bundled Futura discovery, exact hash, CFF caption rendering and persistence passed");
 }finally{await browser.close();}
