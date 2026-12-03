@@ -1,5 +1,5 @@
 //! Deterministic shaped title graphics. Font bytes are explicit, and glyph bitmaps are reused.
-use anyhow::{bail,ensure,Context,Result};
+use anyhow::{ensure,Context,Result};
 use image::{Rgba,RgbaImage};
 use serde::{Serialize,Deserialize};
 use std::collections::{BTreeMap,BTreeSet};
@@ -30,6 +30,7 @@ impl Reveal{
    if self.mode==RevealMode::Typewriter{return (if index<((t*count as f64).floor() as usize){1.0}else{0.0},0.0)}
    let stagger=if count<=1{0.0}else{self.stagger*index as f64/(count-1) as f64};
    let span=if count<=1{1.0}else{1.0-self.stagger};
+   if t<stagger{return (0.0,self.offset_y)}
    let local=((t-stagger)/span).clamp(0.0,1.0);
    let e=self.easing.sample(local);let e=if e.is_finite(){e.clamp(-2.0,3.0)}else{local};
    (e.clamp(0.0,1.0),self.offset_y*(1.0-e))
@@ -45,7 +46,7 @@ impl Default for Title{fn default()->Self{Self{text:"YOUR TITLE".into(),font_id:
 impl Title{
  pub fn validate(&self,width:u32,height:u32)->Result<()>{
    ensure!((1..=4096).contains(&width)&&(1..=4096).contains(&height),"Invalid title dimensions");
-   ensure!(!self.text.trim().is_empty()&&self.text.len()<=2048&&self.text.lines().count()<=32&&self.text.chars().count()<=512&&self.text.chars().all(|c|!c.is_control()||c=='\n'),"Title must be 1..512 characters, at most 32 lines; use explicit line breaks");
+   ensure!(!self.text.trim().is_empty()&&self.text.len()<=2048&&self.text.split('\n').count()<=32&&self.text.chars().count()<=512&&self.text.chars().all(|c|!c.is_control()||c=='\n'),"Title must be 1..512 characters, at most 32 lines; use explicit line breaks");
    ensure!(self.font_id.len()==64&&self.font_id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)),"Title requires an exact font ID");
    ensure!((4.0..=512.0).contains(&self.font_px)&&(-0.1..=0.5).contains(&self.tracking_em)&&(0.8..=3.0).contains(&self.line_height),"Invalid typography");
    ensure!(self.padding<=256&&self.padding.saturating_mul(2)<width.min(height)&&self.outline_px<=8&&(-64..=64).contains(&self.shadow_x)&&(-64..=64).contains(&self.shadow_y)&&self.reveal.valid(),"Invalid title style");
@@ -90,7 +91,7 @@ impl TitleRaster{
    let metrics=font.horizontal_line_metrics(px).context("Font has no horizontal line metrics")?;
    let ascent=f64::from(metrics.ascent);let descent=f64::from(metrics.descent);let line_step=spec.font_px*spec.line_height;
    let lines:Vec<&str>=spec.text.split('\n').collect();let mut drafts=vec![];let mut bitmaps:BTreeMap<u16,Bitmap>=BTreeMap::new();let mut bytes_used=0usize;let mut clusters=BTreeSet::new();let mut words=BTreeSet::new();
-   let pad=f64::from(spec.padding);let margin=f64::from(spec.outline_px)+f64::from(spec.shadow_x.abs().max(spec.shadow_y.abs()));
+   let pad=f64::from(spec.padding);let margin=f64::from(spec.outline_px)+if spec.shadow[3]>0{f64::from(spec.shadow_x.abs().max(spec.shadow_y.abs()))}else{0.0};
    let safe=pad+margin;let block_height=ascent-descent+(lines.len()-1) as f64*line_step;
    ensure!(block_height.is_finite()&&block_height+2.0*safe<=height as f64,"Title is too tall for its canvas");
    let block_top=match spec.vertical{VerticalAlign::Top=>safe,VerticalAlign::Center=>(height as f64-block_height)*0.5,VerticalAlign::Bottom=>height as f64-safe-block_height};
@@ -142,6 +143,7 @@ impl TitleRaster{
  }
  pub fn memory_bytes(&self)->usize{self.bytes+self.glyphs.len()*std::mem::size_of::<Glyph>()}
  pub fn render_at(&self,tick:i64)->RgbaImage{
+   if self.spec.reveal.mode!=RevealMode::None&&tick<self.spec.reveal.delay_ticks{return RgbaImage::new(self.width,self.height)}
    let w=self.width as usize;let h=self.height as usize;let mut fill=vec![0u8;w*h];let mut outline=if self.spec.outline_px>0{vec![0u8;w*h]}else{vec![]};
    for g in &self.glyphs{
      let (alpha,offset)=self.spec.reveal.progress(tick,g.unit,self.units);let a=(alpha*255.0).round() as u8;if a==0{continue}

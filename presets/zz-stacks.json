@@ -1,0 +1,770 @@
+{
+  "version": 1,
+  "stacks": {
+    "studio.title-sequence": {
+      "name": "Title sequence",
+      "category": "Studio sequences",
+      "duration_ms": 2400,
+      "layers": [
+        {
+          "at": 0,
+          "end": 0.24,
+          "settings": {
+            "name": "Entrance",
+            "enabled": true,
+            "weight": 1,
+            "hold_before": false,
+            "hold_after": false
+          },
+          "tracks": [
+            {
+              "property": "y",
+              "mode": "canvas_fraction",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 0.075,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 0,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            },
+            {
+              "property": "opacity",
+              "mode": "absolute",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 0,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 1,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "at": 0.18,
+          "end": 0.85,
+          "settings": {
+            "name": "Gentle drift",
+            "enabled": true,
+            "weight": 1,
+            "hold_before": false,
+            "hold_after": false
+          },
+          "tracks": [
+            {
+              "property": "x",
+              "mode": "canvas_fraction",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 0,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 0.5,
+                  "value": 0.018,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 0,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "at": 0.39,
+          "end": 0.62,
+          "settings": {
+            "name": "Emphasis",
+            "enabled": true,
+            "weight": 1,
+            "hold_before": false,
+            "hold_after": false
+          },
+          "tracks": [
+            {
+              "property": "scale_x",
+              "mode": "multiply",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 1,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 0.36,
+                  "value": 1.045,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 1,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            },
+            {
+              "property": "scale_y",
+              "mode": "multiply",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 1,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 0.36,
+                  "value": 1.045,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 1,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "at": 0.78,
+          "end": 1,
+          "settings": {
+            "name": "Exit",
+            "enabled": true,
+            "weight": 1,
+            "hold_before": false,
+            "hold_after": true
+          },
+          "tracks": [
+            {
+              "property": "y",
+              "mode": "canvas_fraction",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 0,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": -0.055,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            },
+            {
+              "property": "opacity",
+              "mode": "absolute",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 1,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 0,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "studio.card-sequence": {
+      "name": "Card sequence",
+      "category": "Studio sequences",
+      "duration_ms": 3000,
+      "layers": [
+        {
+          "at": 0,
+          "end": 0.22,
+          "settings": {
+            "name": "Slide in",
+            "enabled": true,
+            "weight": 1,
+            "hold_before": false,
+            "hold_after": false
+          },
+          "tracks": [
+            {
+              "property": "x",
+              "mode": "canvas_fraction",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": -0.14,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 0,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            },
+            {
+              "property": "opacity",
+              "mode": "absolute",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 0,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 1,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "at": 0.34,
+          "end": 0.56,
+          "settings": {
+            "name": "Card focus",
+            "enabled": true,
+            "weight": 1,
+            "hold_before": false,
+            "hold_after": false
+          },
+          "tracks": [
+            {
+              "property": "scale_x",
+              "mode": "multiply",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 1,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 0.36,
+                  "value": 1.065,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 1,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            },
+            {
+              "property": "scale_y",
+              "mode": "multiply",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 1,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 0.36,
+                  "value": 1.065,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 1,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "at": 0.82,
+          "end": 1,
+          "settings": {
+            "name": "Slide out",
+            "enabled": true,
+            "weight": 1,
+            "hold_before": false,
+            "hold_after": true
+          },
+          "tracks": [
+            {
+              "property": "x",
+              "mode": "canvas_fraction",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 0,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 0.14,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            },
+            {
+              "property": "opacity",
+              "mode": "absolute",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 1,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 0,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "studio.logo-sequence": {
+      "name": "Logo sequence",
+      "category": "Studio sequences",
+      "duration_ms": 2200,
+      "layers": [
+        {
+          "at": 0,
+          "end": 0.3,
+          "settings": {
+            "name": "Logo resolve",
+            "enabled": true,
+            "weight": 1,
+            "hold_before": false,
+            "hold_after": false
+          },
+          "tracks": [
+            {
+              "property": "scale_x",
+              "mode": "multiply",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 0.8,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 1,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            },
+            {
+              "property": "scale_y",
+              "mode": "multiply",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 0.8,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 1,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            },
+            {
+              "property": "opacity",
+              "mode": "absolute",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 0,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 1,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "at": 0.42,
+          "end": 0.7,
+          "settings": {
+            "name": "Logo breathe",
+            "enabled": true,
+            "weight": 1,
+            "hold_before": false,
+            "hold_after": false
+          },
+          "tracks": [
+            {
+              "property": "scale_x",
+              "mode": "multiply",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 1,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 0.36,
+                  "value": 1.025,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 1,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            },
+            {
+              "property": "scale_y",
+              "mode": "multiply",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 1,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 0.36,
+                  "value": 1.025,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 1,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "at": 0.8,
+          "end": 1,
+          "settings": {
+            "name": "Fade out",
+            "enabled": true,
+            "weight": 1,
+            "hold_before": false,
+            "hold_after": true
+          },
+          "tracks": [
+            {
+              "property": "opacity",
+              "mode": "absolute",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 1,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 0,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "studio.audio-envelope": {
+      "name": "Audio bed envelope",
+      "category": "Studio sequences",
+      "duration_ms": 4000,
+      "layers": [
+        {
+          "at": 0,
+          "end": 0.15,
+          "settings": {
+            "name": "Fade in",
+            "enabled": true,
+            "weight": 1,
+            "hold_before": false,
+            "hold_after": false
+          },
+          "tracks": [
+            {
+              "property": "volume",
+              "mode": "multiply",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 0,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 1,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "at": 0.8,
+          "end": 1,
+          "settings": {
+            "name": "Fade out",
+            "enabled": true,
+            "weight": 1,
+            "hold_before": false,
+            "hold_after": true
+          },
+          "tracks": [
+            {
+              "property": "volume",
+              "mode": "multiply",
+              "keys": [
+                {
+                  "at": 0,
+                  "value": 1,
+                  "easing": {
+                    "type": "temporal_bezier",
+                    "outgoing_influence": 0.12,
+                    "incoming_influence": 0.85,
+                    "outgoing_velocity": 0,
+                    "incoming_velocity": 0
+                  }
+                },
+                {
+                  "at": 1,
+                  "value": 0,
+                  "easing": {
+                    "type": "linear"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

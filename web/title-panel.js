@@ -6,7 +6,7 @@ const option=(id,label)=>{const o=node("option",label);o.value=id;return o;};
 export function mountTitle(parent,{generator,getFonts,getDefault,getFontBytes,getCatalog,save,status,action="Create title asset"}){
  const draft=structuredClone(generator),t=draft.title;
  const root=node("section");root.className="title-editor";parent.append(root);
- const field=(label,input)=>{const el=node("label",label);el.className="field";el.append(input);root.append(el);return input;};
+ const field=(label,input)=>{const el=node("label",label);el.className="field";input.setAttribute("aria-label",label);el.append(input);root.append(el);return input;};
  const text=node("textarea");text.rows=3;text.maxLength=512;text.value=t.text;field("Title text",text);text.oninput=()=>t.text=text.value;
  const font=node("select");field("Title font",font);font.onchange=()=>t.font_id=font.value;
  function refreshFonts(){
