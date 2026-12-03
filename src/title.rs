@@ -22,6 +22,8 @@ impl RevealMode{pub const ALL:[Self;5]=[Self::None,Self::Typewriter,Self::Charac
 pub struct Reveal{pub mode:RevealMode,pub delay_ticks:i64,pub duration_ticks:i64,pub stagger:f64,pub offset_y:f64,pub easing:Easing}
 impl Default for Reveal{fn default()->Self{Self{mode:RevealMode::None,delay_ticks:0,duration_ticks:144000,stagger:0.65,offset_y:24.0,easing:Easing::TemporalBezier{outgoing_influence:0.12,incoming_influence:0.85,outgoing_velocity:0.0,incoming_velocity:0.0}}}}
 impl Reveal{
+ /// Once settled, the title source is immutable regardless of later clip transforms.
+ pub fn settled_at(&self,tick:i64)->bool{self.mode==RevealMode::None||tick>=self.delay_ticks.saturating_add(self.duration_ticks)}
  pub fn valid(&self)->bool{(0..=144000000).contains(&self.delay_ticks)&&(1..=144000000).contains(&self.duration_ticks)&&(0.0..=0.95).contains(&self.stagger)&&(-512.0..=512.0).contains(&self.offset_y)&&self.easing.valid()}
  fn progress(&self,tick:i64,index:usize,count:usize)->(f64,f64){
    if self.mode==RevealMode::None{return (1.0,0.0)}
@@ -170,6 +172,10 @@ impl TitleRaster{
    assert!(first.pixels().all(|p|p[3]==0));assert_ne!(mid,first);assert_ne!(mid,end);assert_eq!(end,r.render_at(999999));assert_eq!(mid,r.render_at(72000));
    assert!(end.pixels().any(|p|p.0==[255,255,255,255]));assert_eq!(end.get_pixel(0,0).0,[0;4]);
    let mut bad=spec.clone();bad.font_id="0".repeat(64);assert!(TitleRaster::new(&bad,480,180,font).is_err());
+ }
+ #[test]fn reveal_settles_only_after_its_window(){
+   let r=Reveal{mode:RevealMode::Word,delay_ticks:100,duration_ticks:200,easing:Easing::Steps{count:4,jump_start:true},..Default::default()};
+   assert!(!r.settled_at(299));assert!(r.settled_at(300));assert_eq!(r.progress(101,3,4).0,0.0);assert_eq!(r.progress(300,3,4),(1.0,0.0));assert!(Reveal::default().settled_at(0));
  }
  #[test]fn text_alignment_moves_actual_pixels(){
    let (font,id)=font();let mut spec=Title{text:"TITLE".into(),font_id:id,font_px:48.0,align:Align::Left,..Default::default()};

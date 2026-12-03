@@ -75,9 +75,10 @@ impl Session{
                         if self.titles.values().map(|r|r.memory_bytes()).sum::<usize>()+raster.memory_bytes()>64*1024*1024{self.titles.clear();}
                         self.titles.insert(c.asset.clone(),raster);
                     }
-                    if generator.animated(){self.titles[&c.asset].render_at(c.source_in+local)}
+                    let source_tick=c.source_in+local;
+                    if !title.reveal.settled_at(source_tick){self.titles[&c.asset].render_at(source_tick)}
                     else{
-                        if !self.generated.contains_key(&c.asset){let image=self.titles[&c.asset].render_at(0);if self.generated.values().map(|v|v.as_raw().len()).sum::<usize>()+image.as_raw().len()>128*1024*1024{self.generated.clear();}self.generated.insert(c.asset.clone(),image);}
+                        if !self.generated.contains_key(&c.asset){let image=self.titles[&c.asset].render_at(source_tick);if self.generated.values().map(|v|v.as_raw().len()).sum::<usize>()+image.as_raw().len()>128*1024*1024{self.generated.clear();}self.generated.insert(c.asset.clone(),image);}
                         self.generated[&c.asset].clone()
                     }
                 }else if generator.animated(){generator.render(c.source_in+local)?}else{

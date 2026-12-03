@@ -207,7 +207,7 @@ async function framePixelsAt(tick,generation,p,signal){
   for(const clip of plan){
     const asset=p.assets[clip.asset];let pixels;
     if(asset.generator){
-      const g=asset.generator,animated=g.title?g.title.reveal.mode!=="none":["angle","radius","ring_width","gradient_shift"].some(k=>g[k]?.keys?.length||g[k]?.layers?.length);
+      const g=asset.generator,animated=g.title?(g.title.reveal.mode!=="none"&&clip.source_tick<g.title.reveal.delay_ticks+g.title.reveal.duration_ticks):["angle","radius","ring_width","gradient_shift"].some(k=>g[k]?.keys?.length||g[k]?.layers?.length);
       if(g.title&&!fonts.has(g.title.font_id))throw Error("Missing title font "+g.title.font_id);
       const signature=JSON.stringify(g);const cached=generatedCache.get(clip.asset);
       if(!animated&&cached?.signature===signature)pixels=cached.pixels;

@@ -78,3 +78,16 @@ video-editor motion-layers project.json clip-1
 Agent operations: add_motion_layer (with typed tracks), set_motion_layer (settings), retime_motion_layer (start/end), remove_motion_layer. Layers are supported by the native-media and WASM engines; the legacy FFmpeg reference renderer rejects them. At most 32 layers per scalar curve and 64 groups per clip.
 
 Layer precedence is explicit and shared across properties. Reorder via `reorder_motion_layers` with a permutation of group IDs; earlier layers evaluate first. `set_motion_layer_track` replaces one track's blend operation and ordinary editable keys while retaining group bounds and metadata. Interior keys may be added/removed, easing changed and values adjusted; move or resize the whole group with retime. The editor displays a clip-relative bar and per-track keyframe controls. The graph shows composed output in blue and the editable base in amber.
+
+## Reusable motion stacks
+
+A version-1 preset pack can also contain a `stacks` map. Each stack has a name, category, duration_ms and ordered layers. Every layer has a normalized `at` and `end` window, ordinary layer settings, and reusable property tracks. The whole stack appends in one atomic edit transaction. Captured stacks retain edited keys, weights, enable flags, endpoint hold flags and precedence, without flattening. Position offsets and absolute positions are normalized to the source canvas; scale multipliers and other values retain their units. When applied to a new duration, normalized times round to integer ticks; a collapsed window or key collision rejects the transaction. Capture deliberately does not copy base keyframes or media and rejects inherited layer windows outside the clip. The desktop and browser inspectors apply a stack at the clip start, playhead, or end, or fit it to a full clip. Both can save their motion layers as portable JSON. Four bundled stack examples cover titles, cards, logos and audio.
+
+```sh
+video-editor stack-apply project.json clip-1 studio.title-sequence my-title --length 480000
+video-editor stack-capture project.json clip-1 custom.my-title "My title sequence" presets/my-title.json
+```
+
+## Title graphics
+
+Text titles are generated image assets, not rasterized screenshots or baked video. The shared Rust engine shapes lines with Rustybuzz and rasterizes their actual font bytes, selected by SHA-256. Font size, tracking, line height, alignment, fill, outline and shadow are editable. Character-cluster, word, line and typewriter reveals use source-relative ticks, independently from clip motion layers. Reveal animation respects seeking, source in-points, splitting and export. Native and browser rendering cache glyphs and reuse the fully settled image; seeks into an active reveal bypass the settled-frame cache. The source monitor and title preview use the same rasterizer. Title edits affect all clips sharing the asset. Missing glyphs or insufficient title dimensions report errors; automatic line wrapping, font fallback and comprehensive mixed-direction layout are not implemented yet.
