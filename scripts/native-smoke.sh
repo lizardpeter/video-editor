@@ -55,6 +55,26 @@ sha256sum project.json input.mp4 > agent-before.sha256
 "$bin" timeline-report project.json --tick 120000 > agent-timeline.json
 "$bin" audit-frames project.json --start 0 --end 30 --step 15 --acceleration cpu > agent-frames.json
 "$bin" audit-audio project.json --start 0 --end 240000 --window-ms 250 > agent-audio.json
+"$bin" media-report output.mp4 --decode --loudness > agent-final-media.json
+"$bin" review-sheet project.json agent-sheet.png --start 0 --end 30 --step 10 --columns 2 --tile-width 160 --acceleration cpu > agent-sheet.json
+python3 - <<'PY'
+import hashlib,json,struct
+m=json.load(open('agent-final-media.json'))
+assert m['has_audio'] and m['has_video'] and m['decode']['all_audio_video_streams_decoded']
+assert m['file_sha256']==hashlib.sha256(open('output.mp4','rb').read()).hexdigest()
+v=next(s for s in m['streams'] if s['codec_type']=='video')
+assert v['codec_name']=='h264' and v['width']==160 and v['height']==90
+a=next(s for s in m['streams'] if s['codec_type']=='audio')
+assert a['codec_name']=='aac'
+assert -70 < m['loudness']['integrated_lufs'] < 0
+assert -70 < m['loudness']['true_peak_dbtp'] < 0
+sheet=json.load(open('agent-sheet.json'))
+assert [c['frame'] for c in sheet['cells']]==[0,10,20]
+assert sheet['width']==320 and sheet['height']==180
+assert struct.unpack('>II',open('agent-sheet.png','rb').read()[16:24])==(320,180)
+PY
+if "$bin" review-sheet project.json agent-sheet.png --start 0 --end 30; then exit 1; fi
+
 printf '%s' '[{"op":"set_gain","id":"clip","gain":64.0}]' > agent-edits.json
 "$bin" check-edits project.json agent-edits.json > agent-preflight.json
 sha256sum -c agent-before.sha256
