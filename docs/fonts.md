@@ -51,3 +51,24 @@ Caption `shadow_blur_em` (0–0.5), `glow` RGBA, `glow_blur_em` (0–0.5), and `
 Caption styles expose `tracking_em` (−0.10 to +0.50 em, default 0) and `word_spacing_em` (0 to 1.0 em, default 0.30). At 100-pixel type, +0.10 em adds 10 pixels between shaped character clusters. These distances scale with font size, including auto-fit. Tracking preserves font shaping and kerning and does not insert gaps inside a combining-character cluster or ligature. Word spacing is independently configurable. Both values participate in line measurement, centering and wrapping before rasterization, and use the existing caption preset/global-style and source-link machinery. Generated titles already have their own tracking control.
 
 For thick outlines, start with +0.05 to +0.12 em tracking and adjust by eye; +0.20 em or more can create a visibly more separated effect. Tracking is not an automatic stroke collision solver: adjacent glyph contours can still meet, especially with very thick strokes or tight kerning. Existing styles retain their prior spacing unless explicitly changed.
+
+
+### Neon captions (opt-in)
+
+Five palette presets are available in both caption inspectors and the agent transaction API:
+
+| ID | Look |
+| --- | --- |
+| `neon_cyan` | Electric blue outer halo and pale cyan core |
+| `neon_magenta` | Hot pink halo and soft pink-white text |
+| `neon_red` | Hot orange-red halo and coral text |
+| `synthwave_purple` | Violet outer halo and pink tight halo |
+| `toxic_green` | Electric green halo and lime-white core |
+
+Use `{"op":"apply_caption_preset","id":"caption-id","preset":"neon_cyan"}` or omit the ID to apply to all groups. Presets preserve font and position; all remain optional. Each preset enables auto-fit, mild tracking and a short spring word pop. No flicker is enabled by default.
+
+The existing `glow` RGBA, `glow_blur_em`, `glow_strength` represent the wide outer halo. `core_glow` RGBA, `core_glow_blur_em` (0–0.25 em) and `core_glow_strength` (0–400%) independently control the tight halo close to the glyph. Alpha zero disables either layer. Both are bounded to 32 source pixels of blur sigma. `active_glow_boost` (0–200%, default 0) adds gain only to the blurred coverage of the currently spoken word, before layer opacity. `glow_flicker` (0–0.5, default 0) smoothly modulates both halo intensities as a deterministic function of timeline time, without changing timing, text alpha or outline. No flicker is applied to existing projects. All parameters serialize with caption styles, including source-linked captions.
+
+Paint order: shadow, wide halo, tight halo, outline, glyph fill (the optional active background is behind these). Halos use cropped soft coverage masks and normal alpha compositing in the existing CPU rasterizer; this is not yet a linear-light HDR additive bloom pass over the footage. Animated previews and native exports use the same rasterizer. The static reference export backend rejects time-varying flicker just as it rejects other unsupported animations.
+
+The browser smoke test saves actual Futura engine-rendered screenshots of each neon preset as CI artifacts; native tests verify independent layer changes, real pixel coverage, word-local boost, deterministic seeking, and all five palettes.
