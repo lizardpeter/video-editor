@@ -61,6 +61,31 @@ pub fn import_words(project:&Project,json:&str,clip_id:Option<&str>,allow_experi
    }
  }
 }
+/// For TTS, group the entire source take and preserve all groups even outside the
+/// current trim. Timeline transcripts remain independent ordinary captions.
+pub fn import_edits(project:&Project,json:&str,clip_id:Option<&str>,allow_experimental:bool,opts:&GroupOptions)->Result<Vec<Edit>>{
+ let Some(id)=clip_id else{return group(project,&import_words(project,json,None,allow_experimental)?,opts)};
+ let clip=project.clips.iter().find(|c|c.id==id).ok_or_else(||anyhow::anyhow!("Unknown narration clip"))?;
+ let asset=project.assets.get(&clip.asset).ok_or_else(||anyhow::anyhow!("Missing narration asset"))?;
+ let mut full=Project::new(project.width,project.height,project.fps,asset.duration);
+ full.assets.insert(clip.asset.clone(),asset.clone());
+ full.clips.push(crate::Clip::new(id.into(),clip.asset.clone(),0,0,asset.duration,clip.track));
+ let words=import_words(&full,json,Some(id),allow_experimental)?;
+ let scratch=Project::new(project.width,project.height,project.fps,asset.duration);
+ let ops=group(&scratch,&words,opts)?.into_iter().map(|op|match op{
+   Edit::AddCaption{caption}=>Edit::AddLinkedCaption{clip_id:id.into(),caption},
+   _=>unreachable!("group only produces add_caption"),
+ }).collect::<Vec<_>>();
+ let mut check=project.clone();check.apply(&ops)?;
+ // Avoid unintentionally creating a second subtitle layer on the same range.
+ for op in &ops{if let Edit::AddLinkedCaption{caption,..}=op{
+   if let Some(c)=check.captions.iter().find(|c|c.id==caption.id){
+     let start=c.words[0].start;let end=c.words.last().unwrap().end;
+     ensure!(!project.captions.iter().any(|old|old.words[0].start<end&&old.words.last().unwrap().end>start),"Transcript overlaps an existing caption");
+   }
+ }}
+ Ok(ops)
+}
 /// Input is ordered, non-overlapping and in project ticks, never source-local seconds.
 pub fn group(project:&Project,words:&[Word],opts:&GroupOptions)->Result<Vec<Edit>>{
  ensure!(!opts.prefix.is_empty()&&opts.prefix.len()<=80&&opts.prefix.chars().all(|c|c.is_ascii_alphanumeric()||c=='-'||c=='_'||c=='.'),"Invalid caption prefix");
@@ -106,6 +131,32 @@ pub fn group(project:&Project,words:&[Word],opts:&GroupOptions)->Result<Vec<Edit
    let experimental=json.replace("qwen3-forced-aligner-0.6b-q8","drama3_attention_experimental");
    assert!(import_words(&p,&experimental,Some("narration"),false).is_err());
    assert!(import_words(&p,&experimental,Some("narration"),true).is_ok());
+ }
+ #[test]fn linked_caption_moves_trims_restores_splits_and_duplicates(){
+   let mut p=p();
+   p.assets.insert("voice".into(),crate::Asset{path:"voice.wav".into(),kind:crate::MediaKind::Audio,duration:240000,has_audio:true,generator:None});
+   p.clips.push(crate::Clip::new("narration".into(),"voice".into(),480000,60000,120000,1));
+   let json=r#"{"schema_version":1,"alignment_method":"qwen3-forced-aligner-0.6b-q8","sample_rate":44100,"duration_samples":44100,"transcript_coverage_matches":true,"words":[{"text":"A","start_sample":0,"end_sample":22050},{"text":"B","start_sample":22050,"end_sample":44100}]}"#;
+   let opts=GroupOptions{max_words:1,..Default::default()};
+   let edits=import_edits(&p,json,Some("narration"),false,&opts).unwrap();p.apply(&edits).unwrap();
+   assert_eq!(p.caption_links.len(),2);
+   p.apply(&[Edit::MoveClip{id:"narration".into(),start:720000,track:1}]).unwrap();
+   assert_eq!(p.captions[0].words[0].start,720000);
+   p.apply(&[Edit::TrimClip{id:"narration".into(),source_in:120000,duration:120000}]).unwrap();
+   assert_eq!(p.captions.len(),1);assert_eq!(p.captions[0].words[0].text,"B");
+   p.apply(&[Edit::TrimClip{id:"narration".into(),source_in:0,duration:240000}]).unwrap();
+   assert_eq!(p.captions.len(),2);assert_eq!(p.captions[0].words[0].start,720000);
+   p.apply(&[Edit::SplitClip{id:"narration".into(),new_id:"right".into(),tick:840000}]).unwrap();
+   assert_eq!(p.caption_links.len(),4);assert_eq!(p.captions.len(),2);
+   p.apply(&[Edit::MoveClip{id:"right".into(),start:1200000,track:2},Edit::DuplicateClip{id:"right".into(),new_id:"copy".into(),start:1440000,track:2}]).unwrap();
+   assert_eq!(p.captions.len(),3);
+   assert!(p.captions.iter().any(|c|c.words[0].start==1200000&&c.words[0].text=="B"));
+   assert!(p.captions.iter().any(|c|c.words[0].start==1440000&&c.words[0].text=="B"));
+   p.apply(&[Edit::RemoveClip{id:"right".into()}]).unwrap();assert_eq!(p.captions.len(),2);
+   let style=CaptionStyle{word_pop:0.3,..Default::default()};
+   p.apply(&[Edit::SetAllCaptionStyles{style:style.clone()}]).unwrap();
+   assert!(p.caption_links.values().all(|l|l.source.style==style));
+   let restored:Project=serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();restored.validate().unwrap();
  }
  #[test]fn grouping_preserves_every_word_and_tick(){
    let mut p=p();let words=vec![w("One",0,100),w("two",100,200),w("three.",200,300),w("four",300,400),w("five",200000,210000)];
