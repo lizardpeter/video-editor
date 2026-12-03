@@ -82,6 +82,10 @@ where F:FnMut(&Span)->Result<Vec<f32>>{
     Ok(mix_unclamped(p,start,frames,read)?.into_iter().map(|v|v.clamp(-1.0,1.0) as f32).collect())
 }
 /// Exact mix before final output saturation, for diagnostic measurements.
+pub fn mix_float<F>(p:&Project,start:u64,frames:usize,read:F)->Result<Vec<f32>>
+where F:FnMut(&Span)->Result<Vec<f32>>{
+    Ok(mix_unclamped(p,start,frames,read)?.into_iter().map(|v|v.clamp(-(f32::MAX as f64),f32::MAX as f64) as f32).collect())
+}
 pub fn mix_unclamped<F>(p:&Project,start:u64,frames:usize,mut read:F)->Result<Vec<f64>>
 where F:FnMut(&Span)->Result<Vec<f32>>{
     if frames>BLOCK{bail!("Audio block exceeds {BLOCK} frames")}
@@ -113,7 +117,7 @@ where F:FnMut(&Span)->Result<Vec<f32>>{
             let pan=if pan.is_finite(){pan.clamp(-1.0,1.0)}else{0.0};
             let gain=span.gain.clamp(0.0,64.0)*fade_in*fade_out*volume*duck_gain.map_or(1.0,|g|g[at/CHANNELS+i]);
             let balance=[1.0-pan.max(0.0),1.0+pan.min(0.0)];
-            for (ch,(a,&s)) in dst.iter_mut().zip(src).enumerate(){if s.is_finite(){*a+=f64::from(s.clamp(-1.0,1.0))*gain*balance[ch];}}
+            for (ch,(a,&s)) in dst.iter_mut().zip(src).enumerate(){if s.is_finite(){*a+=f64::from(s)*gain*balance[ch];}}
         }
     }
     Ok(acc)
@@ -168,6 +172,17 @@ mod tests{
         let read=|s:&Span|Ok(vec![0.5;s.frames as usize*2]);let full=mix(&p,0,20,read).unwrap();
         assert_eq!(&full[0..2],&[0.0,0.0]);assert_eq!(&full[8..10],&[0.25,0.25]);assert_eq!(&full[16..18],&[0.0,0.5]);assert_eq!(&full[38..40],&[0.0,0.5]);
         let mut split=mix(&p,0,7,read).unwrap();split.extend(mix(&p,7,13,read).unwrap());assert_eq!(full,split);
+    }
+    #[test]fn float_headroom_survives_gain_and_output(){
+        let mut p=Project::new(160,90,Rate{num:30,den:1},100);
+        let asset=Asset{path:"a.wav".into(),kind:MediaKind::Audio,duration:100,has_audio:true,generator:None};
+        let mut c=Clip::new("c".into(),"a".into(),0,0,100,0);c.gain=0.25;
+        p.apply(&[Edit::AddAsset{id:"a".into(),asset},Edit::AddClip{clip:c}]).unwrap();
+        let read=|s:&Span|Ok(vec![2.0;s.frames as usize*2]);
+        assert_eq!(mix(&p,0,20,read).unwrap(),vec![0.5;40]);
+        p.apply(&[Edit::SetGain{id:"c".into(),gain:1.0}]).unwrap();
+        assert_eq!(mix_float(&p,0,20,read).unwrap(),vec![2.0;40]);
+        assert_eq!(mix(&p,0,20,read).unwrap(),vec![1.0;40]);
     }
     #[test]fn trim_delay_overlap_and_partition(){
         let mut p=Project::new(160,90,Rate{num:30,den:1},100);
