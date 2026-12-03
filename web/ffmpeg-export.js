@@ -70,7 +70,7 @@ export async function exportFFmpeg({width,height,fpsNum,fpsDen,frames,render,pcm
    if(f.extension==="webm"){args.push("-deadline","good","-cpu-used",preset==="slow"?"1":"4");if(bitrate===null)args.push("-crf",String(quality),"-b:v","0");}
    if(bitrate!==null&&f.extension!=="mov"&&format!=="gif")args.push("-b:v",String(bitrate));
    if(pcm){args.push("-c:a",f.audio);if(f.audio==="aac")args.push("-b:a",String(audioBitrate));}
-   if(format==="mp4")args.push("-movflags","+faststart");
+   if(["mp4","mov"].includes(f.extension))args.push("-movflags","+faststart");
    const name="output."+f.extension;args.push(name);
    let last="";ff.setLogger(({message})=>{last=message;});ff.setProgress(()=>{});
    progress({phase:"Encoding locally (page may be unresponsive)"});await new Promise(r=>setTimeout(r,50));
