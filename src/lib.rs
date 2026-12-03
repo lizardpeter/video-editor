@@ -33,3 +33,5 @@ pub mod timeline;
 pub mod scopes;
 
 pub mod title;
+
+pub mod captions;
