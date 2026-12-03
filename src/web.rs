@@ -49,6 +49,14 @@ impl BrowserProject{
     pub fn plan_at(&self,tick:f64)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&frame_plan::samples_at(&self.project,tick_value(tick)?)?)?))())}
     pub fn geometry_at(&self,tick:f64,clip:&str,width:u32,height:u32)->std::result::Result<String,JsValue>{js((||{let sample=frame_plan::samples_at(&self.project,tick_value(tick)?)?.into_iter().find(|s|s.clip==clip).context("Clip is not active")?;Ok(serde_json::to_string(&sample.geometry(self.project.width,self.project.height,width,height)?)?)})())}
     /// Scale timeline-pixel translations with the fitted composition canvas.
+    /// Isolated delivery raster cache; original project and generator settings stay unchanged.
+    pub fn delivery_variant(&self,width:u32,height:u32)->std::result::Result<BrowserProject,JsValue>{js((||{
+        let mut project=self.project.clone();
+        let scale=(f64::from(width)/f64::from(project.width)).min(f64::from(height)/f64::from(project.height));
+        project.width=width;project.height=height;
+        for asset in project.assets.values_mut(){if let Some(g)=&mut asset.generator{*g=g.for_delivery_scale(scale)?;}}
+        project.validate()?;Ok(Self{project,titles:std::collections::BTreeMap::new(),caption_cache:std::collections::VecDeque::new()})
+    })())}
     pub fn geometry_at_size(&self,tick:f64,clip:&str,sw:u32,sh:u32,cw:u32,ch:u32)->std::result::Result<String,JsValue>{js((||{
         if cw==0||ch==0||cw>16384||ch>16384{bail!("Invalid delivery canvas")}
         let mut sample=frame_plan::samples_at(&self.project,tick_value(tick)?)?.into_iter().find(|s|s.clip==clip).context("Clip is not active")?;
