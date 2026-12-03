@@ -44,6 +44,8 @@ enum Commands{
     #[cfg(feature="native-media")]
     ReviewSheet{project:PathBuf,output:PathBuf,#[arg(long)]start:u64,#[arg(long)]end:u64,#[arg(long,default_value_t=30)]step:u64,#[arg(long,default_value_t=4)]columns:u32,#[arg(long,default_value_t=320)]tile_width:u32,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     #[cfg(feature="native-media")]
+    LoudnessPlan{project:PathBuf,#[arg(long,default_value_t=-16.0,allow_hyphen_values=true)]target_lufs:f64,#[arg(long,default_value_t=-1.5,allow_hyphen_values=true)]ceiling_dbtp:f64},
+    #[cfg(feature="native-media")]
     AuditAudio{project:PathBuf,#[arg(long,default_value_t=0)]start:i64,#[arg(long)]end:Option<i64>,#[arg(long,default_value_t=1000)]window_ms:u32},
     Inspect{project:PathBuf,#[arg(long)]frame:Option<u64>},
     Import{project:PathBuf,id:String,media:PathBuf},
@@ -120,6 +122,8 @@ fn main()->Result<()>{
         Commands::AuditFrames{project,start,end,step,acceleration}=>println!("{}",serde_json::to_string_pretty(&video_editor::native_render::audit_frames(&Project::load(&project)?,&project,start,end,step,acceleration)?)?),
         #[cfg(feature="native-media")]
         Commands::ReviewSheet{project,output,start,end,step,columns,tile_width,acceleration}=>println!("{}",serde_json::to_string_pretty(&video_editor::native_render::review_sheet(&Project::load(&project)?,&project,&output,start,end,step,columns,tile_width,acceleration)?)?),
+        #[cfg(feature="native-media")]
+        Commands::LoudnessPlan{project,target_lufs,ceiling_dbtp}=>println!("{}",serde_json::to_string_pretty(&video_editor::loudness_plan::plan(&project,target_lufs,ceiling_dbtp)?)?),
         #[cfg(feature="native-media")]
         Commands::AuditAudio{project,start,end,window_ms}=>{
             let p=Project::load(&project)?;println!("{}",serde_json::to_string_pretty(&video_editor::native_audio::audit(&p,&project,start,end.unwrap_or(p.duration),window_ms)?)?);
