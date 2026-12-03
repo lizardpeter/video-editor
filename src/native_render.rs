@@ -159,7 +159,7 @@ fn render_attempt(p:&Project,path:&Path,out:&Path,mode:Acceleration,encoder:&cra
     cmd.args(["-f","rawvideo","-pixel_format","rgba","-video_size",&format!("{}x{}",p.width,p.height),"-framerate",&fps,"-i","pipe:0"]);
     if format!="gif"{
         let pcm=temp.path().join("mix.f32");
-        crate::native_audio::raw_mix(p,path,&pcm)?;
+        crate::native_audio::raw_mix_mode(p,path,&pcm,format=="mov")?;
         cmd.args(["-f","f32le","-ar","48000","-ac","2","-i"]).arg(&pcm);
         cmd.args(["-map","0:v","-map","1:a"]);
     }else{cmd.args(["-map","0:v","-an"]);}
