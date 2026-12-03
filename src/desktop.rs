@@ -194,11 +194,13 @@ impl eframe::App for Editor {
                 ui.label("Linked word timings follow narration edits. Whole clip mode ducks during the entire clip.");
             });
             let effect_tracks:std::collections::BTreeSet<i32>=self.p.clips.iter().map(|c|c.track).chain(self.p.tracks.keys().copied()).chain(self.p.track_audio.keys().copied()).collect();
-            for target in std::iter::once(None).chain(effect_tracks.into_iter().map(Some)){
-            ui.push_id(("audio-effects",target),|ui|{ui.collapsing(target.map_or_else(||"Master audio effects".to_owned(),|t|format!("Track {t} audio effects")),|ui|{
-                let original=target.map_or_else(||self.p.master_audio.clone(),|t|self.p.track_audio.get(&t).cloned().unwrap_or_default());
+            let clip_targets:Vec<_>=self.p.clips.iter().filter(|c|{let a=&self.p.assets[&c.asset];a.kind==MediaKind::Audio||a.has_audio}).map(|c|c.id.clone()).collect();
+            for (target,clip_id) in std::iter::once((None,None)).chain(effect_tracks.into_iter().map(|t|(Some(t),None))).chain(clip_targets.into_iter().map(|id|(None,Some(id)))){
+            ui.push_id(("audio-effects",target,&clip_id),|ui|{ui.collapsing(if let Some(id)=&clip_id{format!("Clip {id} audio effects")}else{target.map_or_else(||"Master audio effects".to_owned(),|t|format!("Track {t} audio effects"))},|ui|{
+                let original=if let Some(id)=&clip_id{self.p.clips.iter().find(|c|&c.id==id).unwrap().audio_effects.clone()}else{target.map_or_else(||self.p.master_audio.clone(),|t|self.p.track_audio.get(&t).cloned().unwrap_or_default())};
+                let locked=target.is_some_and(|t|self.p.track_locked(t))||clip_id.as_ref().is_some_and(|id|self.p.clips.iter().find(|c|&c.id==id).is_some_and(|c|self.p.track_locked(c.track)));
                 let mut settings=original.clone();let mut remove=None;
-                ui.add_enabled_ui(idle&&!target.is_some_and(|t|self.p.track_locked(t)),|ui|{
+                ui.add_enabled_ui(idle&&!locked,|ui|{
                     ui.add(egui::DragValue::new(&mut settings.filters.highpass_hz).range(0.0..=20000.0).prefix("High-pass ").suffix(" Hz (0=bypass)"));
                     ui.add(egui::DragValue::new(&mut settings.filters.lowpass_hz).range(0.0..=20000.0).prefix("Low-pass ").suffix(" Hz (0=bypass)"));
                     for (i,b) in settings.eq.iter_mut().enumerate(){ui.push_id(("master-eq",i),|ui|{
@@ -234,7 +236,7 @@ impl eframe::App for Editor {
                     ui.add(egui::DragValue::new(&mut l.release_ms).range(1.0..=5000.0).prefix("Release ").suffix(" ms"));
                 });
                 if let Some(i)=remove{settings.eq.remove(i);}
-                if settings!=original{let op=match target{None=>Edit::SetMasterAudio{settings},Some(track)=>Edit::SetTrackAudio{track,settings}};self.edit(&[op]);}
+                if settings!=original{let op=if let Some(id)=&clip_id{Edit::SetClipAudio{id:id.clone(),settings}}else{match target{None=>Edit::SetMasterAudio{settings},Some(track)=>Edit::SetTrackAudio{track,settings}}};self.edit(&[op]);}
                 ui.label("Post-mix stereo effects. Limiter is sample-peak, not true-peak.");
             });
             });}
