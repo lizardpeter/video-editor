@@ -120,12 +120,12 @@ pub fn render(p:&Project,path:&Path,out:&Path,mode:Acceleration)->Result<()>{
     p.validate()?;
     anyhow::ensure!(!p.transparent,"H.264 MP4 cannot preserve alpha; use PNG frame sequence or disable transparent canvas");
     let encoder=crate::encoder::select(p,mode);
-    match render_attempt(p,path,out,mode,&encoder,None){
+    match render_attempt(p,path,out,mode,&encoder,None,"mp4"){
         Ok(())=>Ok(()),
         Err(ExportError::Pipeline(e))=>Err(e),
         Err(ExportError::Encoder(e)) if encoder.name!="libx264"=>{
             eprintln!("Hardware encoder {} failed: {e:#}; restarting export with CPU encoder",encoder.name);
-            render_attempt(p,path,out,mode,&crate::encoder::Encoder::cpu(),None).map_err(|e|match e{ExportError::Pipeline(e)|ExportError::Encoder(e)=>e})
+            render_attempt(p,path,out,mode,&crate::encoder::Encoder::cpu(),None,"mp4").map_err(|e|match e{ExportError::Pipeline(e)|ExportError::Encoder(e)=>e})
         }
         Err(ExportError::Encoder(e))=>Err(e),
     }
@@ -136,26 +136,42 @@ pub fn render_range(p:&Project,path:&Path,out:&Path,mode:Acceleration,full:bool)
     p.validate()?;
     anyhow::ensure!(!out.exists(),"Output already exists");
     anyhow::ensure!(!p.transparent,"H.264 MP4 cannot preserve alpha");
-    render_attempt(p,path,out,mode,&crate::encoder::Encoder::cpu(),Some(full)).map_err(|e|match e{ExportError::Pipeline(e)|ExportError::Encoder(e)=>e})
+    render_attempt(p,path,out,mode,&crate::encoder::Encoder::cpu(),Some(full),"mp4").map_err(|e|match e{ExportError::Pipeline(e)|ExportError::Encoder(e)=>e})
 }
-fn render_attempt(p:&Project,path:&Path,out:&Path,mode:Acceleration,encoder:&crate::encoder::Encoder,full_range:Option<bool>)->std::result::Result<(),ExportError>{
+pub fn render_alpha_format(p:&Project,path:&Path,out:&Path,mode:Acceleration,gif:bool)->Result<()>{
+    p.validate()?;
+    anyhow::ensure!(!out.exists(),"Output already exists");
+    let (name,options,format)=if gif{
+        ("gif",vec!["-c:v","gif","-vf","split[a][b];[a]palettegen=stats_mode=single:reserve_transparent=1[p];[b][p]paletteuse=new=1:alpha_threshold=128","-loop","0"],"gif")
+    }else{
+        ("prores_ks",vec!["-c:v","prores_ks","-profile:v","4","-pix_fmt","yuva444p10le","-alpha_bits","16"],"mov")
+    };
+    let encoder=crate::encoder::Encoder{name,init:vec![],video:options.into_iter().map(str::to_owned).collect()};
+    render_attempt(p,path,out,mode,&encoder,None,format).map_err(|e|match e{ExportError::Pipeline(e)|ExportError::Encoder(e)=>e})
+}
+fn render_attempt(p:&Project,path:&Path,out:&Path,mode:Acceleration,encoder:&crate::encoder::Encoder,full_range:Option<bool>,format:&str)->std::result::Result<(),ExportError>{
     let mut session=Session::new(p,path,mode)?;
     let temp=tempfile::tempdir_in(project_root(out)).context("Create export staging directory")?;
-    let tmp=temp.path().canonicalize().context("Resolve export directory")?.join("export.mp4");
+    let tmp=temp.path().canonicalize().context("Resolve export directory")?.join(format!("export.{format}"));
     let mut cmd=crate::media::command("ffmpeg")?;
     let fps=format!("{}/{}",p.fps.num,p.fps.den);
     cmd.args(["-hide_banner","-loglevel","error","-nostdin","-n"]);encoder.apply_init(&mut cmd);
     cmd.args(["-f","rawvideo","-pixel_format","rgba","-video_size",&format!("{}x{}",p.width,p.height),"-framerate",&fps,"-i","pipe:0"]);
-    let pcm=temp.path().join("mix.f32");
-    crate::native_audio::raw_mix(p,path,&pcm)?;
-    cmd.args(["-f","f32le","-ar","48000","-ac","2","-i"]).arg(&pcm);
-    cmd.args(["-map","0:v","-map","1:a","-t",&format!("{:.9}",seconds(p.duration))]);encoder.apply_video(&mut cmd);
+    if format!="gif"{
+        let pcm=temp.path().join("mix.f32");
+        crate::native_audio::raw_mix(p,path,&pcm)?;
+        cmd.args(["-f","f32le","-ar","48000","-ac","2","-i"]).arg(&pcm);
+        cmd.args(["-map","0:v","-map","1:a"]);
+    }else{cmd.args(["-map","0:v","-an"]);}
+    cmd.args(["-t",&format!("{:.9}",seconds(p.duration))]);encoder.apply_video(&mut cmd);
     if let Some(full)=full_range{
         let range=if full{"pc"}else{"tv"};
         let filter=format!("scale=in_range=pc:out_range={range}:out_color_matrix=bt709");
         cmd.args(["-vf",&filter,"-color_range",range,"-colorspace","bt709","-color_primaries","bt709","-color_trc","iec61966-2-1"]);
     }
-    cmd.args(["-c:a","aac","-b:a","192k","-movflags","+faststart","-f","mp4"]).arg(&tmp).stdin(Stdio::piped()).stderr(Stdio::inherit()).stdout(Stdio::null());
+    if format=="mp4"{cmd.args(["-c:a","aac","-b:a","192k","-movflags","+faststart"]);}
+    if format=="mov"{cmd.args(["-c:a","pcm_f32le"]);}
+    cmd.args(["-f",format]).arg(&tmp).stdin(Stdio::piped()).stderr(Stdio::inherit()).stdout(Stdio::null());
     let mut child=cmd.spawn().map_err(|e|ExportError::Encoder(e.into()))?;
     let result=(||->std::result::Result<(),ExportError>{
         let mut writer=BufWriter::new(child.stdin.take().ok_or_else(||ExportError::Encoder(anyhow::anyhow!("Encoder stdin")))?);
