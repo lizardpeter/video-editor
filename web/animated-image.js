@@ -1,5 +1,6 @@
 // Deterministic animated image decoding. Frame selection uses the file's
 // durations rather than the wall clock of an HTMLImageElement.
+import {PortableAnimation} from "./pkg/video_editor.js";
 const LIMIT=128*1024*1024,MAX_FRAMES=10000,T=240000;
 export async function imageType(file){
  const bytes=new Uint8Array(await file.slice(0,32).arrayBuffer()),s=(a,b)=>String.fromCharCode(...bytes.subarray(a,b));
@@ -10,7 +11,7 @@ export async function imageType(file){
 }
 export class AnimatedImage{
  static async open(file,type){
-   if(typeof ImageDecoder==="undefined"||!await ImageDecoder.isTypeSupported(type))throw Error("Deterministic "+type+" decoding is not supported by this browser; use the native editor");
+   if(typeof ImageDecoder==="undefined"||!await ImageDecoder.isTypeSupported(type))return PortableImage.open(file);
    if(file.size>LIMIT)throw Error("Animated image exceeds 128 MiB input limit");
    const decoder=new ImageDecoder({data:await file.arrayBuffer(),type,preferAnimation:true});
    try{
@@ -48,4 +49,14 @@ export class AnimatedImage{
    }finally{image.close();}
  }
  close(){this.decoder.close();this.cached=null;}
+}
+
+export class PortableImage{
+ static async open(file){
+   if(file.size>LIMIT)throw Error("Animated image exceeds 128 MiB input limit");
+   return new PortableImage(new PortableAnimation(new Uint8Array(await file.arrayBuffer())));
+ }
+ constructor(inner){this.inner=inner;this.durationTicks=inner.duration_ticks();this.width=inner.width();this.height=inner.height();}
+ async frame(tick){return {src_width:this.width,src_height:this.height,rgba:this.inner.rgba(Math.max(0,Math.round(tick)))};}
+ close(){this.inner?.free();this.inner=null;}
 }
