@@ -9,13 +9,24 @@ try{
  const create=page.locator("#generator .title-editor");
  await create.getByLabel("Title text",{exact:true}).fill("STUDIO MOTION");
  await create.getByLabel("Text reveal",{exact:true}).selectOption("character");
+ await create.getByLabel("Reveal preview %",{exact:true}).fill("40");
+ await create.getByRole("button",{name:"Preview title",exact:true}).click();
+ const digest=()=>page.locator("#generator .title-preview").evaluate(c=>{const d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;let sum=0,coverage=0;for(let i=3;i<d.length;i+=4){sum=(Math.imul(sum,31)+d[i])>>>0;coverage+=d[i];}return {sum,coverage};});
+ const original=await digest();assert.ok(original.coverage>0);
+ await create.getByLabel("Stagger order",{exact:true}).selectOption("center_out");
+ await create.getByLabel("Horizontal slide (px)",{exact:true}).fill("-36");
+ await create.getByLabel("Starting scale",{exact:true}).fill("0.6");
+ await create.getByLabel("Starting rotation (deg)",{exact:true}).fill("-25");
+ await create.getByRole("button",{name:"Preview title",exact:true}).click();
+ const animated=await digest();assert.ok(animated.coverage>0);assert.notDeepEqual(animated,original);
+ await create.getByLabel("Reveal preview %",{exact:true}).fill("100");
  await create.getByRole("button",{name:"Preview title",exact:true}).click();
  await page.waitForFunction(()=>{const c=document.querySelector("#generator .title-preview");if(!c||c.width!==1280)return false;const d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;for(let i=3;i<d.length;i+=4)if(d[i]===255)return true;return false;});
  await create.getByRole("button",{name:"Create title asset",exact:true}).click();
  await page.getByRole("tab",{name:"Media",exact:true}).click();
  const card=page.locator("#assets .asset").filter({has:page.locator(".asset-label").filter({hasText:/^Title: STUDIO MOTION · generated$/})});
  await card.waitFor();
- const created=await page.evaluate(()=>Object.values(window.editorTest.getProject().assets));assert.equal(created.length,1);assert.equal(created[0].generator.title.text,"STUDIO MOTION");assert.equal(created[0].generator.title.reveal.mode,"character");
+ const created=await page.evaluate(()=>Object.values(window.editorTest.getProject().assets));assert.equal(created.length,1);assert.equal(created[0].generator.title.text,"STUDIO MOTION");assert.equal(created[0].generator.title.reveal.mode,"character");assert.equal(created[0].generator.title.reveal.order,"center_out");assert.equal(created[0].generator.title.reveal.start_rotation,-25);assert.equal(created[0].generator.title.reveal.start_scale,0.6);
  await card.getByRole("button",{name:"Source",exact:true}).click();
  await page.waitForSelector("#source-preview canvas");
  await card.getByRole("button",{name:"Insert",exact:true}).click();
@@ -34,6 +45,6 @@ try{
  await page.waitForFunction(()=>{const a=Object.values(window.editorTest.getProject().assets)[0];return a.generator.width===400&&a.generator.title.wrap_words===true&&a.generator.title.text==="MOTION DESIGN";});
  await page.screenshot({path:"web-title.png"});
  await page.evaluate(()=>window.editorTest.flushDraft());await page.reload();await page.waitForSelector('body[data-ready="true"]');
- const restored=await page.evaluate(()=>Object.values(window.editorTest.getProject().assets)[0].generator);assert.equal(restored.title.text,"MOTION DESIGN");assert.equal(restored.title.wrap_words,true);assert.equal(restored.width,400);
+ const restored=await page.evaluate(()=>Object.values(window.editorTest.getProject().assets)[0].generator);assert.equal(restored.title.text,"MOTION DESIGN");assert.equal(restored.title.wrap_words,true);assert.equal(restored.width,400);assert.equal(restored.title.reveal.order,"center_out");assert.equal(restored.title.reveal.start_scale,0.6);assert.equal(restored.title.reveal.start_rotation,-25);
  console.log("Title generator UI, real font preview, source monitor, timeline reveal, editing and persistence passed");
 }finally{await browser.close();}
