@@ -37,7 +37,7 @@ function renderTimeline(p=model()){mountTimeline($("timeline"),p,selected,{
     preview:(id,kind,desired,track,threshold,playhead,snap)=>JSON.parse(engine.timeline_drag(id,kind,desired,track,threshold,playhead,snap)),
     commit:(op,id)=>{try{selected=id;edit([op]);}catch(e){status(String(e));refresh();}},
     select:id=>{selected=id;document.querySelector("[data-tab=inspect]")?.click();refresh();},stop:stopPlayback,playhead:()=>Math.floor(frame*T*p.fps.den/p.fps.num),snap:()=>$("snap").checked,trackEdit:(track,settings)=>{try{edit([{op:"set_track",track,settings}]);}catch(e){status(String(e));}},
-    seek:tick=>setFrame(Math.round(tick*p.fps.num/(T*p.fps.den))),zoom:Number($("timeline-zoom").value),peaks:key=>media.get(key)?.peaks,thumbnail:key=>media.get(key)?.thumb,drop:(key,tick,track)=>{try{const start=$("snap").checked?Math.floor(Math.round(tick*p.fps.num/(T*p.fps.den))*T*p.fps.den/p.fps.num):tick;insertAsset(key,0,null,Math.min(p.duration-1,start),track);}catch(e){status(String(e));}}
+    seek:tick=>setFrame(Math.round(tick*p.fps.num/(T*p.fps.den))),zoom:Number($("timeline-zoom").value),peaks:key=>media.get(key)?.peaks,thumbnail:key=>media.get(key)?.thumb,drop:(key,tick,track)=>{try{const start=$("snap").checked?Math.floor(Math.round(tick*p.fps.num/(T*p.fps.den))*T*p.fps.den/p.fps.num):tick;insertAsset(key,0,null,Math.min(p.duration,start),track);}catch(e){status(String(e));}}
     ,rangeEdit:range=>setTimelineRange(range)
   });}
 
@@ -389,7 +389,8 @@ async function render(f,generation){
 function request(){pending=true;if(busy||modeChanging||exporting)return;busy=true;(async()=>{try{while(pending&&!modeChanging&&!exporting){pending=false;try{await render(frame,projectGeneration);}catch(e){status(String(e));stopPlayback();}}}finally{busy=false;if(pending&&!modeChanging&&!exporting)request();}})();}
 function setFrame(f){const next=Math.max(0,Math.min(maxFrame(),f));if(next===frame&&playing)return;frame=next;$("scrub").value=frame;const p=model();updateTransport(p);request();}
 function setTimelineRange(range){try{edit([{op:"set_timeline_range",range}]);$("out-range").value=range?"marked":"entire";outputControls();}catch(e){status(String(e));syncTimelineRange(model());}}
-function syncTimelineRange(p){const r=p.timeline_range;for(const [id,t] of [["timeline-in-time",r?.start],["timeline-out-time",r?.end]])if(document.activeElement!==$(id))$(id).value=t===undefined?"":formatTimecode(t,p);$("timeline-range-summary").textContent=r?((r.end-r.start)/T).toFixed(3)+" s marked":"Entire timeline";$("timeline-clear-range").disabled=!r;const opt=$("out-range").querySelector('option[value="marked"]');opt.disabled=!r;if(!r&&$("out-range").value==="marked")$("out-range").value="entire";}
+let priorTimelineRange=null;
+function syncTimelineRange(p){const r=p.timeline_range;const key=r?`${r.start}:${r.end}`:null;if(key!==priorTimelineRange){$("out-range").querySelector('option[value="marked"]').disabled=!r;$("out-range").value=r?"marked":"entire";priorTimelineRange=key;}for(const [id,t] of [["timeline-in-time",r?.start],["timeline-out-time",r?.end]])if(document.activeElement!==$(id))$(id).value=t===undefined?"":formatTimecode(t,p);$("timeline-range-summary").textContent=r?((r.end-r.start)/T).toFixed(3)+" s marked":"Entire timeline";$("timeline-clear-range").disabled=!r;const opt=$("out-range").querySelector('option[value="marked"]');opt.disabled=!r;if(!r&&$("out-range").value==="marked")$("out-range").value="entire";}
 function markTimeline(which){try{const p=model(),t=which==="in"?frameTick(frame,p):Math.min(p.duration,frameTick(frame+1,p));setTimelineRange(markRange(p,which,t));}catch(e){status(String(e));}}
 function outputPlan(p=model()){
   return deliveryPlan(p,{size:$("out-size").value,width:Number($("out-width").value),height:Number($("out-height").value),rate:$("out-fps").value,range:$("out-range").value,from:Number($("out-in").value),to:Number($("out-out").value)});
@@ -620,7 +621,8 @@ async function boot(){
       const p=model(),format=quickWav?"wav":$("audio-format").value;
       const name=quickWav?"mix":($("audio-name").value.trim().replace(/[\\/:*?"<>|\x00-\x1f]/g,"_").replace(/\.(wav|m4a|flac|mp3|opus|ogg)$/i,"")||"mix");
       let range=null;
-      if(!quickWav&&$("out-range").value==="custom"){
+      if(!quickWav&&$("out-range").value==="marked"){const r=p.timeline_range;if(!r)throw Error("No marked timeline range");range={audioStart:Math.ceil(r.start/5),audioEnd:Math.ceil(r.end/5)};}
+      else if(!quickWav&&$("out-range").value==="custom"){
         const start=Math.round(Number($("out-in").value)*T),end=Math.round(Number($("out-out").value)*T);
         if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<=start||end>p.duration)throw Error("Invalid audio export range");
         range={audioStart:Math.ceil(start/5),audioEnd:Math.ceil(end/5)};
