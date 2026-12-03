@@ -55,5 +55,7 @@ try{
  assert.equal(preview.width,160);assert.equal(preview.height,90);assert.equal(preview.type,"video/mp4");assert.ok(preview.size>0);
  const save=page.waitForEvent("download");await page.locator("#export-result-download").click();assert.equal((await save).suggestedFilename(),"output.mp4");
  await page.locator("#export-result-close").click();
+ const checks=await page.evaluate(async()=>{const {assertOutputSize}=await import("/web/export.js");assertOutputSize({width:1920,height:1080},1920,1080);assertOutputSize({width:910,height:512},910,512);try{assertOutputSize({width:910,height:512},1920,1080);return false;}catch(e){return String(e).includes("910 × 512 instead of requested 1920 × 1080");}});
+ assert.equal(checks,true,"Silent resolution changes must be rejected");
  console.log("Direct WebCodecs MP4 encode/decode and device probe passed without Workers");
 }finally{await browser.close();}
