@@ -125,6 +125,7 @@ pub fn title_controls(ui:&mut egui::Ui,g:&mut video_editor::generator::Generator
  let label=fonts.iter().find(|f|f.id==t.font_id).map(|f|format!("{} {}",f.family,f.style)).unwrap_or_else(||"Select font".into());
  egui::ComboBox::from_id_salt("title-font").selected_text(label).show_ui(ui,|ui|{for f in fonts{ui.selectable_value(&mut t.font_id,f.id.clone(),format!("{} {}",f.family,f.style));}});
  ui.add(egui::DragValue::new(&mut g.width).range(1..=4096).prefix("Width "));ui.add(egui::DragValue::new(&mut g.height).range(1..=4096).prefix("Height "));
+ ui.checkbox(&mut t.wrap_words,"Wrap words to canvas");
  ui.add(egui::DragValue::new(&mut t.font_px).range(4.0..=512.0).suffix(" px size"));
  ui.add(egui::Slider::new(&mut t.tracking_em,-0.1..=0.5).text("Tracking em"));ui.add(egui::Slider::new(&mut t.line_height,0.8..=3.0).text("Line height"));
  ui.add(egui::DragValue::new(&mut t.padding).range(0..=256).prefix("Padding "));
