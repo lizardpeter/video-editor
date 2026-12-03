@@ -40,7 +40,7 @@ function maxFrame(p=model()){return Math.max(0,Math.ceil(p.duration*p.fps.num/(T
 function stopPlayback(){playing=false;epoch++;audio.stop();preparing?.abort();preparing=null;$("play").textContent="Play";}
 function pushHistory(stack,json){if(json.length*2>HISTORY_LIMIT){stack.length=0;return;}stack.push(json);let size=stack.reduce((n,v)=>n+v.length*2,0);while(stack.length>64||size>HISTORY_LIMIT){size-=stack.shift().length*2;}}
 function clearHistory(){undoStack.length=0;redoStack.length=0;}
-function edit(ops){stopPlayback();ops=ops.map(op=>op.op==="add_caption"&&!op.caption.font_id&&defaultFont?{...op,caption:{...op.caption,font_id:defaultFont}}:op);const before=engine.json();engine.apply(JSON.stringify(ops));pushHistory(undoStack,before);redoStack.length=0;projectGeneration++;refresh();request();saveDraft();}
+function edit(ops){stopPlayback();ops=ops.map(op=>(op.op==="add_caption"||op.op==="add_linked_caption")&&!op.caption.font_id&&defaultFont?{...op,caption:{...op.caption,font_id:defaultFont}}:op);const before=engine.json();engine.apply(JSON.stringify(ops));pushHistory(undoStack,before);redoStack.length=0;projectGeneration++;refresh();request();saveDraft();}
 function restoreHistory(from,to){
   if(!from.length||exporting||modeChanging)return;
   const replacement=new BrowserProject(from.at(-1));stopPlayback();pushHistory(to,engine.json());from.pop();engine.free();engine=replacement;projectGeneration++;displayedFrame=null;refresh();request();saveDraft();
@@ -154,7 +154,11 @@ function refresh(){
 }
 function roundSigned(n){return Math.sign(n)*Math.round(Math.abs(n));}
 function drawCaptionFonts(){
-  for(const cap of model().captions){
+  const p=model(),links=p.caption_links??{};
+  const caps=[...p.captions,...Object.entries(links).filter(([id])=>!p.captions.some(c=>c.id===id)).map(([,l])=>l.source)];
+  for(const cap of caps){
+    const link=links[cap.id],visible=p.captions.some(c=>c.id===cap.id);
+    if(link){const info=document.createElement("p");info.className="hint";info.textContent="Linked to "+link.clip_id+(visible?" · source ticks":" · outside current trim");$("inspect").append(info);}
     const label=document.createElement("label");label.className="field";label.textContent=cap.id+" font";
     const select=document.createElement("select");
     const current=cap.font_id||defaultFont;
@@ -163,7 +167,8 @@ function drawCaptionFonts(){
     select.value=fontMetadata.has(current)?current:"";
     select.onchange=()=>{if(select.value)edit([{op:"set_caption_font",id:cap.id,font_id:select.value}]);};label.append(select);$("inspect").append(label);
     const change=(key,value)=>edit([{op:"set_caption_style",id:cap.id,style:{...cap.style,[key]:value}}]);
-    const words=document.createElement("textarea");words.rows=4;words.setAttribute("aria-label",cap.id+" word timings");words.value=JSON.stringify(cap.words,null,2);$("inspect").append(words,button("Apply "+cap.id+" words",()=>{try{edit([{op:"set_caption_words",id:cap.id,words:JSON.parse(words.value)}]);}catch(e){status(String(e));}}),button("Remove "+cap.id,()=>{try{edit([{op:"remove_caption",id:cap.id}]);}catch(e){status(String(e));}}));
+    $("inspect").append(button("Apply this style to all captions",()=>{try{edit([{op:"set_all_caption_styles",style:cap.style}]);}catch(e){status(String(e));}}));
+    const words=document.createElement("textarea");words.rows=4;words.setAttribute("aria-label",cap.id+" word timings");words.value=JSON.stringify(link?link.source.words:cap.words,null,2);$("inspect").append(words,button("Apply "+cap.id+" words",()=>{try{edit([{op:link?"set_linked_caption_words":"set_caption_words",id:cap.id,words:JSON.parse(words.value)}]);}catch(e){status(String(e));}}),button("Remove "+cap.id,()=>{try{edit([{op:"remove_caption",id:cap.id}]);}catch(e){status(String(e));}}));
     for(const [key,name,min,max,step] of [["size_ratio","Font size",0.01,0.15,0.005],["word_pop","Word pop",0,0.5,0.025],["outline_em","Outline",0,0.15,0.005],["shadow_opacity","Shadow",0,255,1],["offset_x","Horizontal position",-1,1,.01],["offset_y","Vertical position",-1,1,.01],["pop_ticks","Pop duration (ticks)",1,240000,1000]]){const field=document.createElement("label");field.className="field";field.textContent=name;const slider=document.createElement("input");slider.type="range";slider.min=min;slider.max=max;slider.step=step;slider.value=cap.style[key];slider.onchange=()=>change(key,Number(slider.value));field.append(slider);$("inspect").append(field);}
     for(const [key,name] of [["fill","Fill"],["highlight","Highlight"]]){const field=document.createElement("label");field.className="field";field.textContent=name;const color=document.createElement("input");color.type="color";color.value="#"+cap.style[key].map(n=>n.toString(16).padStart(2,"0")).join("");color.onchange=()=>change(key,[1,3,5].map(i=>parseInt(color.value.slice(i,i+2),16)));field.append(color);$("inspect").append(field);}
   }
