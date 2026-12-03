@@ -46,3 +46,5 @@ pub mod media_report;
 pub mod animated_image;
 
 pub mod webp_animation;
+
+pub mod master_audio;
