@@ -6,6 +6,7 @@ try{
  const page=await browser.newPage();
  await page.goto("http://127.0.0.1:8080/web/");
  await page.waitForSelector('body[data-ready="true"]',{timeout:60000});
+ page.on("console",m=>console.log("browser:",m.text()));
  const result=await page.evaluate(async()=>{
    let workers=0;
    const Original=window.Worker;window.Worker=new Proxy(Original,{construct(){workers++;throw Error("Worker not permitted in local export test");}});
@@ -13,10 +14,12 @@ try{
      const {exportFFmpeg,exportAudioFFmpeg}=await import("/web/ffmpeg-export.js");
      const pcm=new Float32Array(48000*2);for(let i=0;i<48000;i++)pcm[i*2]=pcm[i*2+1]=0.1*Math.sin(i*Math.PI*440/24000);
      const options={width:160,height:90,fpsNum:30,fpsDen:1,frames:30,pcm,render:async i=>{const a=new Uint8Array(160*90*4);for(let p=0;p<a.length;p+=4){a[p+(i<15?0:1)]=255;a[p+3]=255;}return a;}};
-     const files={};for(const format of ["mp4","mov"]){const r=await exportFFmpeg({...options,format,preset:"ultrafast"});files[format]=Array.from(new Uint8Array(await r.blob.arrayBuffer()));}
+     const files={};for(const format of ["mp4","mov"]){console.log("Starting FFmpeg video "+format);const r=await exportFFmpeg({...options,format,preset:"ultrafast"});console.log("Completed FFmpeg video "+format);files[format]=Array.from(new Uint8Array(await r.blob.arrayBuffer()));}
      const audioFiles={};
      for(const format of ["m4a","flac","mp3","opus"]){
+       console.log("Starting FFmpeg audio "+format);
        const r=await exportAudioFFmpeg({pcm,format,bitrate:192000});
+       console.log("Completed FFmpeg audio "+format);
        audioFiles[format]=Array.from(new Uint8Array(await r.blob.arrayBuffer()));
      }
      return {files,audioFiles,workers};
