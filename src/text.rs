@@ -4,8 +4,36 @@ use image::{Rgba,RgbaImage};
 use crate::{Caption,CaptionStyle,Word};
 #[cfg(not(target_arch="wasm32"))]
 use crate::fonts::Library;
-struct Glyph{word:usize,x:i32,y:i32,w:usize,h:usize,alpha:Vec<u8>}
+struct Glyph{word:usize,x:i32,y:i32,w:usize,h:usize,alpha:Vec<u8>,stroke:Vec<u8>}
 pub struct CaptionRaster{glyphs:Vec<Glyph>,pub width:u32,pub height:u32,px:f32,style:CaptionStyle,words:Vec<Word>,centers:Vec<(f64,f64)>,bounds:Vec<(i32,i32,i32,i32)>}
+/// Exact circular maximum filter on coverage, with a sliding row maximum
+/// rather than stamping a disk around every nonzero pixel.
+pub(crate) fn dilate_disk(alpha:&[u8],w:usize,h:usize,r:usize)->Vec<u8>{
+    if r==0||w==0||h==0{return vec![]}
+    let ow=w+2*r;let oh=h+2*r;let mut dst=vec![0u8;ow*oh];
+    let mut queue=std::collections::VecDeque::<usize>::with_capacity(w);
+    for dy in 0..=r{
+        let dx=((r*r-dy*dy) as f64).sqrt().floor() as isize;
+        for y in 0..h{
+            let row=&alpha[y*w..(y+1)*w];queue.clear();let mut next=0usize;
+            for ox in 0..ow{
+                let center=ox as isize-r as isize;
+                let right=center+dx;let left=center-dx;
+                while next<w&&next as isize<=right{
+                    while queue.back().is_some_and(|&i|row[i]<=row[next]){queue.pop_back();}
+                    queue.push_back(next);next+=1;
+                }
+                while queue.front().is_some_and(|&i|(i as isize)<left){queue.pop_front();}
+                if let Some(&i)=queue.front(){
+                    let value=row[i];let lo=(y+r-dy)*ow+ox;let hi=(y+r+dy)*ow+ox;
+                    dst[lo]=dst[lo].max(value);dst[hi]=dst[hi].max(value);
+                }
+            }
+        }
+    }
+    dst
+}
+fn stroke_radius(px:f32,em:f64)->usize{if em==0.0{0}else{(f64::from(px)*em).round().clamp(1.0,96.0) as usize}}
 fn width_for_line(x:f32,px:f32)->f32{(x-px*0.3).max(0.0)}
 pub(crate) fn over(dst:&mut Rgba<u8>,rgb:[u8;3],a:u8){
     let a=a as f32/255.0;let b=dst[3] as f32/255.0;let out=a+b*(1.0-a);
@@ -39,7 +67,7 @@ impl CaptionRaster {
         }
     }
     fn layout(cap:&Caption,face:&rustybuzz::Face<'_>,font:&fontdue::Font,canvas_w:u32,canvas_h:u32,px:f32)->Result<Option<Self>>{
-        let scale=px/face.units_per_em() as f32;
+        let scale=px/face.units_per_em() as f32;let radius=stroke_radius(px,cap.style.outline_em);
         let mut glyphs=vec![];let mut x=0.0_f32;let mut y=0.0_f32;let mut width=0.0_f32;let mut lines=vec![];let mut line_start=0usize;let mut glyph_bytes=0usize;
         let max_width=canvas_w as f32*0.86;
         for (word,w) in cap.words.iter().enumerate(){
@@ -51,8 +79,10 @@ impl CaptionRaster {
             for (g,p) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()){
                 if g.glyph_id==0{bail!("Missing glyph in caption word {}",w.text)}
                 let (m,alpha)=font.rasterize_indexed(u16::try_from(g.glyph_id)?,px);
-                glyph_bytes=glyph_bytes.checked_add(alpha.len()).context("Caption bitmap memory overflow")?;ensure!(glyph_bytes<=32*1024*1024,"Caption glyph cache exceeds 32 MiB");
-                glyphs.push(Glyph{word,x:(px*0.4+x+p.x_offset as f32*scale).round() as i32+m.xmin,y:(px*1.1+y-p.y_offset as f32*scale).round() as i32-m.ymin-m.height as i32,w:m.width,h:m.height,alpha});
+                let stroke_bytes=if radius>0&&m.width>0&&m.height>0{(m.width+2*radius)*(m.height+2*radius)}else{0};
+                glyph_bytes=glyph_bytes.checked_add(alpha.len()+stroke_bytes).context("Caption bitmap memory overflow")?;if glyph_bytes>32*1024*1024{return Ok(None)}
+                let stroke=dilate_disk(&alpha,m.width,m.height,radius);
+                glyphs.push(Glyph{word,x:(px*0.4+x+p.x_offset as f32*scale).round() as i32+m.xmin,y:(px*1.1+y-p.y_offset as f32*scale).round() as i32-m.ymin-m.height as i32,w:m.width,h:m.height,alpha,stroke});
                 x+=p.x_advance as f32*scale;
             }
             width=width.max(x);x+=px*0.3;
@@ -67,7 +97,7 @@ impl CaptionRaster {
         let pad=if extra{
             let max_word=bounds.iter().filter(|b|b.0!=i32::MAX).map(|b|(b.2-b.0).max(b.3-b.1)).max().unwrap_or(0) as f64;
             let bg=if cap.style.active_background[3]>0{cap.style.background_pad_em*(1.0+cap.style.word_pop)}else{0.0};
-            (max_word*cap.style.word_pop/2.0+f64::from(px)*(cap.style.outline_em+cap.style.shadow_x_em.abs().max(cap.style.shadow_y_em.abs())+bg+cap.style.transition_slide_em.abs())+2.0).ceil() as i32
+            (max_word*cap.style.word_pop/2.0+f64::from(px)*(cap.style.outline_em*(1.0+cap.style.word_pop)+cap.style.shadow_x_em.abs().max(cap.style.shadow_y_em.abs())+bg+cap.style.transition_slide_em.abs())+2.0).ceil() as i32
         }else{0};
         for g in &mut glyphs{g.x+=pad;g.y+=pad;}
         let centers=centers.into_iter().map(|(x,y)|(x+f64::from(pad),y+f64::from(pad))).collect();
@@ -111,32 +141,47 @@ impl CaptionRaster {
                 }}
             }
         }}
-        let radius=if self.style.outline_em==0.0{0}else{(f64::from(self.px)*self.style.outline_em).round().clamp(1.0,12.0) as i32};
+        let radius=stroke_radius(self.px,self.style.outline_em);
         let shadow_x=(f64::from(self.px)*self.style.shadow_x_em).round() as i32;
         let shadow_y=(f64::from(self.px)*self.style.shadow_y_em).round() as i32;
         for pass in 0..3{
             if pass==0&&self.style.shadow_opacity==0{continue}
             if pass==1&&radius==0{continue}
-            let (r,ox,oy,opacity)=match pass{0=>(0,shadow_x,shadow_y,self.style.shadow_opacity),1=>(radius,0,0,255),_=>(0,0,0,255)};
+            let (ox,oy,opacity)=match pass{0=>(shadow_x,shadow_y,self.style.shadow_opacity),_=>(0,0,255)};
+            let mut stroke_mask=if pass==1{vec![0u8;self.width as usize*self.height as usize]}else{vec![]};
             for g in &self.glyphs{
                 if g.w==0||g.h==0{continue}
-                let color=match pass{0=>self.style.shadow,1=>self.style.outline,_=>if Some(g.word)==highlight{self.style.highlight}else{self.style.fill}};
+                let color=match pass{0=>self.style.shadow,1=>self.style.outline,_=>self.style.word_color(&self.words[g.word].text,Some(g.word)==highlight)};
                 let s=if Some(g.word)==highlight{scale}else{1.0};
                 let (cx,cy)=self.centers[g.word];
-                let x=(cx+(f64::from(g.x)-cx)*s).round() as i32;
-                let y=(cy+(f64::from(g.y)-cy)*s).round() as i32;
-                let w=(g.w as f64*s).round().max(1.0) as usize;
-                let h=(g.h as f64*s).round().max(1.0) as usize;
-                for dy in -r..=r{for dx in -r..=r{
-                    if dx*dx+dy*dy>r*r{continue}
-                    for row in 0..h{for col in 0..w{
-                        let a=(u32::from(g.alpha[(row*g.h/h)*g.w+col*g.w/w])*u32::from(opacity)+127)/255;
-                        let xx=x+col as i32+dx+ox;let yy=y+row as i32+dy+oy;
-                        if a!=0&&xx>=0&&yy>=0&&xx<self.width as i32&&yy<self.height as i32{over(img.get_pixel_mut(xx as u32,yy as u32),color,a as u8);}
-                    }}
+                let (alpha,sw,sh,gx,gy)=if pass==1{(&g.stroke,g.w+2*radius,g.h+2*radius,g.x-radius as i32,g.y-radius as i32)}else{(&g.alpha,g.w,g.h,g.x,g.y)};
+                let x=(cx+(f64::from(gx)-cx)*s).round() as i32;
+                let y=(cy+(f64::from(gy)-cy)*s).round() as i32;
+                let w=(sw as f64*s).round().max(1.0) as usize;
+                let h=(sh as f64*s).round().max(1.0) as usize;
+                for row in 0..h{for col in 0..w{
+                    let a=(u32::from(alpha[(row*sh/h)*sw+col*sw/w])*u32::from(opacity)+127)/255;
+                    let xx=x+col as i32+ox;let yy=y+row as i32+oy;
+                    if a!=0&&xx>=0&&yy>=0&&xx<self.width as i32&&yy<self.height as i32{
+                        if pass==1{let d=&mut stroke_mask[yy as usize*self.width as usize+xx as usize];*d=(*d).max(a as u8);}
+                        else{over(img.get_pixel_mut(xx as u32,yy as u32),color,a as u8);}
+                    }
                 }}
             }
+            if pass==1{for (p,a) in img.pixels_mut().zip(stroke_mask){if a>0{over(p,self.style.outline,a);}}}
         }
         img
     }
+}
+
+#[cfg(test)]mod stroke_tests{
+ use super::*;
+ #[test]fn disk_filter_matches_naive_coverage(){
+   let a=[0,13,255,80,22,0,17,89,190,0,41,13];let (w,h)=(4,3);
+   for r in 1..=5{let ow=w+2*r;let oh=h+2*r;let mut expected=vec![0;ow*oh];
+    for y in 0..h{for x in 0..w{for dy in -(r as i32)..=r as i32{for dx in -(r as i32)..=r as i32{
+      if dx*dx+dy*dy<=(r*r) as i32{let i=((y+r) as i32+dy) as usize*ow+((x+r) as i32+dx) as usize;expected[i]=expected[i].max(a[y*w+x]);}
+    }}}}assert_eq!(dilate_disk(&a,w,h,r),expected);
+   }
+ }
 }
