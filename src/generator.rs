@@ -18,17 +18,20 @@ fn constant(v:f64)->Curve{Curve::constant(v)}
 pub struct Generator{
  pub width:u32,pub height:u32,pub shape:Shape,pub fill:FillKind,pub color_a:[u8;4],pub color_b:[u8;4],
  pub angle:Curve,pub radius:Curve,pub ring_width:Curve,pub gradient_shift:Curve,pub checker_size:u32,
+ #[serde(skip_serializing_if="Option::is_none")]pub title:Option<crate::title::Title>,
 }
-impl Default for Generator{fn default()->Self{Self{width:640,height:360,shape:Shape::Rectangle,fill:FillKind::Solid,color_a:[66,140,250,255],color_b:[140,80,240,255],angle:constant(0.0),radius:constant(0.15),ring_width:constant(0.15),gradient_shift:constant(0.0),checker_size:32}}}
+impl Default for Generator{fn default()->Self{Self{width:640,height:360,shape:Shape::Rectangle,fill:FillKind::Solid,color_a:[66,140,250,255],color_b:[140,80,240,255],angle:constant(0.0),radius:constant(0.15),ring_width:constant(0.15),gradient_shift:constant(0.0),checker_size:32,title:None}}}
 impl Generator{
  pub fn validate(&self)->Result<()>{
   ensure!((1..=4096).contains(&self.width)&&(1..=4096).contains(&self.height),"Generated image dimensions must be 1..4096");
+  if let Some(t)=&self.title{t.validate(self.width,self.height)?;}
   ensure!((1..=4096).contains(&self.checker_size),"Invalid checker size");
   ensure!([&self.angle,&self.radius,&self.ring_width,&self.gradient_shift].iter().all(|c|c.valid()),"Invalid generator curves");Ok(())
  }
- pub fn animated(&self)->bool{[&self.angle,&self.radius,&self.ring_width,&self.gradient_shift].iter().any(|c|c.animated())}
+ pub fn animated(&self)->bool{if let Some(t)=&self.title{return t.reveal.mode!=crate::title::RevealMode::None}[&self.angle,&self.radius,&self.ring_width,&self.gradient_shift].iter().any(|c|c.animated())}
  pub fn render(&self,tick:i64)->Result<RgbaImage>{
   self.validate()?;ensure!(tick>=0,"Invalid generator time");
+  ensure!(self.title.is_none(),"Title rendering requires explicit font bytes");
   let w=f64::from(self.width);let h=f64::from(self.height);let half=w.min(h)*0.5;
   let finite=|v:f64,d:f64,lo:f64,hi:f64|if v.is_finite(){v.clamp(lo,hi)}else{d};
   let angle=finite(self.angle.sample(tick),0.0,-36000.0,36000.0).to_radians();let (sin,cos)=angle.sin_cos();

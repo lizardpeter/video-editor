@@ -31,7 +31,7 @@ impl Source{
 }
 pub struct Session{
     project:Project,root:PathBuf,compositor:Compositor,mode:Acceleration,sources:BTreeMap<String,Source>,
-    captions:Vec<CaptionRaster>,generated:BTreeMap<String,RgbaImage>,
+    captions:Vec<CaptionRaster>,generated:BTreeMap<String,RgbaImage>,titles:BTreeMap<String,crate::title::TitleRaster>,
 }
 impl Session{
     pub fn new(project:&Project,path:&Path,mode:Acceleration)->Result<Self>{
@@ -41,7 +41,7 @@ impl Session{
             let library=crate::fonts::Library::portable()?;
             for c in &project.captions{captions.push(CaptionRaster::new(c,&library,project.width,project.height)?);}
         }
-        Ok(Self{project:project.clone(),root:project_root(path).canonicalize()?,compositor:Compositor::new(mode)?,mode,sources:BTreeMap::new(),captions,generated:BTreeMap::new()})
+        Ok(Self{project:project.clone(),root:project_root(path).canonicalize()?,compositor:Compositor::new(mode)?,mode,sources:BTreeMap::new(),captions,generated:BTreeMap::new(),titles:BTreeMap::new()})
     }
     pub fn backend(&self)->&Backend{self.compositor.backend()}
     pub fn frame(&mut self,frame:u64)->Result<RgbaImage>{
@@ -62,13 +62,25 @@ impl Session{
         let active=p.active_clips(tick);
         let ids:BTreeSet<_>=active.iter().map(|c|c.id.as_str()).collect();
         self.sources.retain(|id,_|ids.contains(id.as_str()));
-        let active_assets:BTreeSet<_>=active.iter().map(|c|c.asset.as_str()).collect();self.generated.retain(|id,_|active_assets.contains(id.as_str()));
+        let active_assets:BTreeSet<_>=active.iter().map(|c|c.asset.as_str()).collect();self.generated.retain(|id,_|active_assets.contains(id.as_str()));self.titles.retain(|id,_|active_assets.contains(id.as_str()));
         let mut images:Vec<(RgbaImage,i32,i32,u32,u32,u8,i32,i32,crate::color::Matrix,crate::color::BlendMode,crate::raster::Raster)>=vec![];
         for c in active{
             let a=&p.assets[&c.asset];if a.kind==MediaKind::Audio||!p.track_visible(c.track){continue}
             let local=tick-c.start;
             let img=if let Some(generator)=&a.generator{
-                if generator.animated(){generator.render(c.source_in+local)?}else{
+                if let Some(title)=&generator.title{
+                    if !self.titles.contains_key(&c.asset){
+                        let bytes=crate::fonts::Library::portable()?.load(&title.font_id)?;
+                        let raster=crate::title::TitleRaster::new(title,generator.width,generator.height,&bytes)?;
+                        if self.titles.values().map(|r|r.memory_bytes()).sum::<usize>()+raster.memory_bytes()>64*1024*1024{self.titles.clear();}
+                        self.titles.insert(c.asset.clone(),raster);
+                    }
+                    if generator.animated(){self.titles[&c.asset].render_at(c.source_in+local)}
+                    else{
+                        if !self.generated.contains_key(&c.asset){let image=self.titles[&c.asset].render_at(0);if self.generated.values().map(|v|v.as_raw().len()).sum::<usize>()+image.as_raw().len()>128*1024*1024{self.generated.clear();}self.generated.insert(c.asset.clone(),image);}
+                        self.generated[&c.asset].clone()
+                    }
+                }else if generator.animated(){generator.render(c.source_in+local)?}else{
                     if !self.generated.contains_key(&c.asset){let image=generator.render(0)?;if self.generated.values().map(|v|v.as_raw().len()).sum::<usize>()+image.as_raw().len()>128*1024*1024{self.generated.clear();}self.generated.insert(c.asset.clone(),image);}
                     self.generated[&c.asset].clone()
                 }

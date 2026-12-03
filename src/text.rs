@@ -6,7 +6,7 @@ use crate::{Caption,CaptionStyle,Word};
 use crate::fonts::Library;
 struct Glyph{word:usize,x:i32,y:i32,w:usize,h:usize,alpha:Vec<u8>}
 pub struct CaptionRaster{glyphs:Vec<Glyph>,pub width:u32,pub height:u32,px:f32,style:CaptionStyle,words:Vec<Word>,centers:Vec<(f64,f64)>}
-fn over(dst:&mut Rgba<u8>,rgb:[u8;3],a:u8){
+pub(crate) fn over(dst:&mut Rgba<u8>,rgb:[u8;3],a:u8){
     let a=a as f32/255.0;let b=dst[3] as f32/255.0;let out=a+b*(1.0-a);
     if out==0.0{return}
     for i in 0..3{dst[i]=((rgb[i] as f32*a+dst[i] as f32*b*(1.0-a))/out).round() as u8;}

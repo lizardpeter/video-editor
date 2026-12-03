@@ -31,3 +31,5 @@ pub mod generator;
 pub mod temporal;
 pub mod timeline;
 pub mod scopes;
+
+pub mod title;
