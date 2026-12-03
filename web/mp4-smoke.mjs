@@ -22,7 +22,13 @@ try{
          video.src=url;await loaded;
          if(Math.abs(video.duration-1)>0.1||video.videoWidth!==160||video.videoHeight!==90)throw Error("Incorrect MP4 duration or dimensions");
          const canvas=document.createElement("canvas");canvas.width=160;canvas.height=90;const ctx=canvas.getContext("2d");ctx.drawImage(video,0,0);
-         const pixel=ctx.getImageData(80,45,1,1).data;if(pixel[0]<180||pixel[1]>60)throw Error("Unexpected decoded MP4 pixel");
+         for(const [at,channel] of [[0.25,0],[0.75,1]]){
+           const sought=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error("MP4 seek timeout")),15000);video.addEventListener("seeked",()=>{clearTimeout(timer);resolve();},{once:true});});
+           video.currentTime=at;await sought;
+           const presented=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error("MP4 presentation timeout")),15000);const cb=(_,m)=>{if(m.mediaTime>=at-0.05){clearTimeout(timer);video.pause();ctx.drawImage(video,0,0);resolve(Array.from(ctx.getImageData(80,45,1,1).data));}else video.requestVideoFrameCallback(cb);};video.requestVideoFrameCallback(cb);});
+           await video.play();const pixel=await presented;
+           if(pixel[channel]<180||pixel[1-channel]>60||pixel[2]>60)throw Error("Unexpected decoded MP4 pixel: "+JSON.stringify({codecChoice,at,pixel}));
+         }
          files[codecChoice]=Array.from(new Uint8Array(await result.blob.arrayBuffer()));
        }finally{video.remove();URL.revokeObjectURL(url);}
      }
