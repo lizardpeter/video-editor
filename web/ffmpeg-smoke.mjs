@@ -1,3 +1,4 @@
+import {assertFastStart} from "./container-check.mjs";
 import {chromium} from "playwright";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -38,12 +39,12 @@ try{
  });
  assert.equal(result.workers,0);
  assert.equal(Buffer.from(result.alphaFiles.gif).toString("ascii",0,3),"GIF");assert.equal(result.gifPixels[3],255);assert.equal(result.gifPixels[16*4+3],0);
- assert.equal(Buffer.from(result.alphaFiles.mov4444).toString("ascii",4,8),"ftyp");
+ assert.equal(Buffer.from(result.alphaFiles.mov4444).toString("ascii",4,8),"ftyp");assertFastStart(result.alphaFiles.mov4444);
  await fs.writeFile("web-alpha.gif",Buffer.from(result.alphaFiles.gif));await fs.writeFile("web-alpha.mov",Buffer.from(result.alphaFiles.mov4444));
- for(const [format,bytes] of Object.entries(result.files)){const file=Buffer.from(bytes);assert.equal(file.toString("ascii",4,8),"ftyp");await fs.writeFile("web-ffmpeg."+format,file);}
+ for(const [format,bytes] of Object.entries(result.files)){const file=Buffer.from(bytes);assert.equal(file.toString("ascii",4,8),"ftyp");assertFastStart(file);await fs.writeFile("web-ffmpeg."+format,file);}
  for(const [format,bytes] of Object.entries(result.audioFiles)){
    const file=Buffer.from(bytes);assert.ok(file.length>500);
-   if(format==="m4a")assert.equal(file.toString("ascii",4,8),"ftyp");
+   if(format==="m4a"){assert.equal(file.toString("ascii",4,8),"ftyp");assertFastStart(file);}
    if(format==="flac")assert.equal(file.toString("ascii",0,4),"fLaC");
    if(format==="opus"){assert.equal(file.toString("ascii",0,4),"OggS");let p=0,seq=0,granule=0n,skip=0;while(p<file.length){assert.equal(file.toString("ascii",p,p+4),"OggS");const n=file[p+26],size=27+n+file.subarray(p+27,p+27+n).reduce((a,b)=>a+b,0);assert.equal(file.readUInt32LE(p+18),seq++);if(p===0)skip=file.readUInt16LE(p+27+n+10);granule=file.readBigUInt64LE(p+6);if(p+size===file.length)assert.equal(file[p+5]&4,4);p+=size;}assert.equal(granule,48000n+BigInt(skip));}
    if(format==="mp3")assert.ok(file.toString("ascii",0,3)==="ID3"||(file[0]===255&&(file[1]&224)===224));
