@@ -42,8 +42,8 @@ jobs:
           p = pathlib.Path(os.environ["RUNNER_TEMP"]) / "kaggle-probe"
           (p / "kernel-metadata.json").write_text(json.dumps({
               "id": slug, "title": "H3 GPU probe " + os.environ["GITHUB_RUN_ID"],
-              "code_file": "probe.py", "language": "python", "kernel_type": "script",
-              "is_private": True, "enable_gpu": True, "enable_internet": False,
+              "code_file": "probe.ipynb", "language": "python", "kernel_type": "notebook",
+              "is_private": "true", "enable_gpu": "true", "enable_internet": "false",
               "machine_shape": "NvidiaTeslaT4", "dataset_sources": [], "competition_sources": [], "kernel_sources": []
           }, indent=2))
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
@@ -52,8 +52,18 @@ jobs:
           cat > "$RUNNER_TEMP/kaggle-probe/probe.py" <<'PY'
           import json, pathlib, subprocess, time, torch, shutil
           r = {"torch": torch.__version__, "cuda": torch.version.cuda, "device_count": torch.cuda.device_count(), "devices": [], "disk": shutil.disk_usage("/kaggle/working")._asdict()}
-          assert torch.cuda.is_available(), "No CUDA device allocated"
-          for i in range(torch.cuda.device_count()):
+          import os
+          r["cuda_available"] = torch.cuda.is_available()
+          r["cuda_visible_devices"] = os.environ.get("CUDA_VISIBLE_DEVICES")
+          r["nvidia_devices"] = [str(p) for p in pathlib.Path("/dev").glob("nvidia*")]
+          try:
+              smi = subprocess.run(["nvidia-smi"], capture_output=True, text=True, timeout=20)
+              r["nvidia_smi"] = smi.stdout + smi.stderr
+              r["nvidia_smi_rc"] = smi.returncode
+          except Exception as e:
+              r["nvidia_smi"] = str(e)
+          pathlib.Path("/kaggle/working/gpu-probe.json").write_text(json.dumps(r, indent=2))
+          for i in range(torch.cuda.device_count() if torch.cuda.is_available() else 0):
               d = torch.device(f"cuda:{i}")
               prop = torch.cuda.get_device_properties(i)
               a = torch.randn(2048, 2048, device=d, dtype=torch.float16)
@@ -67,10 +77,16 @@ jobs:
               assert torch.isfinite(c).all().item()
               r["devices"].append({"name": prop.name, "vram_bytes": prop.total_memory, "capability": [prop.major, prop.minor], "fp16_matmul_tflops": 10 * 2 * 2048**3 / elapsed / 1e12})
               del a,b,c
-          r["nvidia_smi"] = subprocess.check_output(["nvidia-smi"], text=True)
           print(json.dumps(r, indent=2))
           pathlib.Path("/kaggle/working/gpu-probe.json").write_text(json.dumps(r, indent=2))
           PY
+          python - <<'PY'
+          import os, pathlib, nbformat
+          p = pathlib.Path(os.environ["RUNNER_TEMP"]) / "kaggle-probe"
+          nb = nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell((p / "probe.py").read_text())], metadata={"kernelspec":{"display_name":"Python 3","language":"python","name":"python3"}})
+          nbformat.write(nb, p / "probe.ipynb")
+          PY
+          kaggle quota || true
           kaggle kernels push -p "$RUNNER_TEMP/kaggle-probe" --accelerator NvidiaTeslaT4 --timeout 600
           echo "Submitted private Kaggle GPU probe." >> "$GITHUB_STEP_SUMMARY"
       - name: Retrieve GPU diagnostics
@@ -85,7 +101,7 @@ jobs:
             status="$(kaggle kernels status "$KERNEL")"
             printf '%s\n' "$status"
             case "${status,,}" in
-              *complete*) kaggle kernels output "$KERNEL" -p "$RUNNER_TEMP/kaggle-results" -o; test -s "$RUNNER_TEMP/kaggle-results/gpu-probe.json"; cat "$RUNNER_TEMP/kaggle-results/gpu-probe.json"; exit 0;;
+              *complete*) kaggle kernels output "$KERNEL" -p "$RUNNER_TEMP/kaggle-results" -o; test -s "$RUNNER_TEMP/kaggle-results/gpu-probe.json"; cat "$RUNNER_TEMP/kaggle-results/gpu-probe.json"; python -c 'import json,os; r=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"kaggle-results","gpu-probe.json"))); assert r["cuda_available"] and r["device_count"]>0, "CUDA not available"' ; exit 0;;
               *error*|*cancel*|*failed*) kaggle kernels output "$KERNEL" -p "$RUNNER_TEMP/kaggle-results" -o || true; exit 1;;
             esac
             sleep 30
