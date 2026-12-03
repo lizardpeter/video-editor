@@ -13,6 +13,13 @@ jobs:
   submit:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        mode: [metadata, generic]
+    env:
+      PROBE_MODE: ${{ matrix.mode }}
     steps:
       - name: Install official Kaggle client
         run: |
@@ -38,13 +45,14 @@ jobs:
           owner = os.environ.get("KAGGLE_USERNAME_OVERRIDE") or api.get_config_value("username")
           if not owner or not re.fullmatch(r"[a-zA-Z0-9_-]+", owner):
               raise SystemExit("Unable to resolve Kaggle username; set repository variable KAGGLE_USERNAME.")
-          slug = owner + "/h3-gpu-probe-" + os.environ["GITHUB_RUN_ID"]
+          suffix = os.environ["GITHUB_RUN_ID"] + "-" + os.environ["PROBE_MODE"]
+          slug = owner + "/h3-gpu-probe-" + suffix
           p = pathlib.Path(os.environ["RUNNER_TEMP"]) / "kaggle-probe"
           (p / "kernel-metadata.json").write_text(json.dumps({
-              "id": slug, "title": "H3 GPU probe " + os.environ["GITHUB_RUN_ID"],
+              "id": slug, "title": "H3 GPU probe " + suffix,
               "code_file": "probe.ipynb", "language": "python", "kernel_type": "notebook",
-              "is_private": "true", "enable_gpu": "true", "enable_internet": "false",
-              "machine_shape": "NvidiaTeslaT4", "dataset_sources": [], "competition_sources": [], "kernel_sources": []
+              "is_private": True, "enable_gpu": True, "enable_internet": False,
+              **({"machine_shape": "NvidiaTeslaT4"} if os.environ["PROBE_MODE"] == "metadata" else {}), "dataset_sources": [], "competition_sources": [], "kernel_sources": []
           }, indent=2))
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               print("kernel=" + slug, file=out)
@@ -87,7 +95,13 @@ jobs:
           nbformat.write(nb, p / "probe.ipynb")
           PY
           kaggle quota || true
-          kaggle kernels push -p "$RUNNER_TEMP/kaggle-probe" --accelerator NvidiaTeslaT4 --timeout 600
+          mkdir -p "$RUNNER_TEMP/kaggle-results"
+          cp "$RUNNER_TEMP/kaggle-probe/kernel-metadata.json" "$RUNNER_TEMP/kaggle-results/requested-metadata.json"
+          if [ "$PROBE_MODE" = metadata ]; then
+            kaggle kernels push -p "$RUNNER_TEMP/kaggle-probe" --timeout 600
+          else
+            kaggle kernels push -p "$RUNNER_TEMP/kaggle-probe" --accelerator gpu --timeout 600
+          fi
           echo "Submitted private Kaggle GPU probe." >> "$GITHUB_STEP_SUMMARY"
       - name: Retrieve GPU diagnostics
         env:
@@ -97,6 +111,17 @@ jobs:
           set -euo pipefail
           unset VERBOSE VERBOSE_OUTPUT
           mkdir -p "$RUNNER_TEMP/kaggle-results"
+          mkdir -p "$RUNNER_TEMP/kaggle-returned"
+          if kaggle kernels pull "$KERNEL" -p "$RUNNER_TEMP/kaggle-returned" -m; then
+            python - <<'PY'
+          import json, os, pathlib
+          p = pathlib.Path(os.environ["RUNNER_TEMP"])
+          m = json.loads((p / "kaggle-returned/kernel-metadata.json").read_text())
+          r = {k:m.get(k) for k in ("id","enable_gpu","machine_shape","docker_image","kernel_type","is_private")}
+          print("Persisted Kaggle settings:",json.dumps(r))
+          (p / "kaggle-results/returned-metadata.json").write_text(json.dumps(r,indent=2))
+          PY
+          fi
           for i in $(seq 1 40); do
             status="$(kaggle kernels status "$KERNEL")"
             printf '%s\n' "$status"
@@ -112,7 +137,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kaggle-gpu-probe
+          name: kaggle-gpu-probe-${{ matrix.mode }}
           path: ${{ runner.temp }}/kaggle-results
           if-no-files-found: ignore
           retention-days: 7
