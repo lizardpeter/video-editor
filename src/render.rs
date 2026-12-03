@@ -112,13 +112,13 @@ pub fn render_with(p:&Project,path:&Path,out:&Path,mode:Acceleration)->Result<()
     #[cfg(feature="native-media")]
     {crate::native_render::render(p,path,out,mode)}
     #[cfg(not(feature="native-media"))]
-    {if mode==Acceleration::Gpu{bail!("GPU rendering requires the native-media build")}execute(p,path,out,None)}
+    {if p.transparent{bail!("Transparent composition requires native-media build")}if mode==Acceleration::Gpu{bail!("GPU rendering requires the native-media build")}execute(p,path,out,None)}
 }
 pub fn preview_with(p:&Project,path:&Path,out:&Path,frame:u64,mode:Acceleration)->Result<()>{
     #[cfg(feature="native-media")]
     {crate::native_render::preview(p,path,out,frame,mode)}
     #[cfg(not(feature="native-media"))]
-    {if mode==Acceleration::Gpu{bail!("GPU rendering requires the native-media build")}execute(p,path,out,Some(frame))}
+    {if p.transparent{bail!("Transparent composition requires native-media build")}if mode==Acceleration::Gpu{bail!("GPU rendering requires the native-media build")}execute(p,path,out,Some(frame))}
 }
 pub fn render(p:&Project,path:&Path,out:&Path)->Result<()>{render_with(p,path,out,Acceleration::Auto)}
 pub fn preview(p:&Project,path:&Path,out:&Path,frame:u64)->Result<()>{preview_with(p,path,out,frame,Acceleration::Auto)}
