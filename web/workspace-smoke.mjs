@@ -39,12 +39,24 @@ try{
  const delivery=await page.evaluate(()=>window.editorTest.deliveryPlan());
  assert.deepEqual(delivery,{width:320,height:320,fpsNum:24,fpsDen:1,start:60000,end:180000,frames:12,audioStart:12000,audioEnd:36000});
  await page.locator("#out-audio").uncheck();await page.locator("#out-accel").selectOption("cpu");
- const download=page.waitForEvent("download",{timeout:90000});await page.locator("#deliver-video").click();const delivered=await download;
+ await page.locator("#deliver-video").click();
+ await page.locator("#export-result[open]").waitFor({timeout:90000});
+ await page.waitForFunction(()=>document.getElementById("export-result-video").readyState>=1);
+ const url=await page.locator("#export-result-download").getAttribute("href");
+ // Reproduce the old one-second URL expiry: close and reopen the result
+ // after that deadline, and verify the original blob remains readable.
+ await page.waitForTimeout(1600);
+ await page.locator("#export-result-close").click();await page.locator("#last-export").click();
+ assert.equal(await page.locator("#export-result-open").getAttribute("href"),url);
+ const preview=await page.evaluate(async()=>{const v=document.getElementById("export-result-video");await v.play();v.pause();return {w:v.videoWidth,h:v.videoHeight,bytes:(await (await fetch(v.src)).blob()).size};});
+ assert.equal(preview.w,320);assert.equal(preview.h,320);assert.ok(preview.bytes>0);
+ const download=page.waitForEvent("download",{timeout:90000});await page.locator("#export-result-download").click();const delivered=await download;
  assert.equal(delivered.suggestedFilename(),"output.webm");
  const stream=await delivered.createReadStream();const chunks=[];for await(const chunk of stream)chunks.push(chunk);
  const meta=await page.evaluate(async bytes=>{const v=document.createElement("video");const url=URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:"video/webm"}));try{const ready=new Promise((resolve,reject)=>{v.onloadedmetadata=resolve;v.onerror=()=>reject(Error("Delivery decode failed"));});v.src=url;await ready;return {w:v.videoWidth,h:v.videoHeight,duration:v.duration};}finally{URL.revokeObjectURL(url);}},Array.from(Buffer.concat(chunks)));
  assert.equal(meta.w,320);assert.equal(meta.h,320);assert.ok(Math.abs(meta.duration-0.5)<0.04);
  assert.equal(await page.evaluate(()=>JSON.stringify(window.editorTest.getProject())),beforeDelivery);
+ await page.locator("#export-result-close").click();
  await page.setViewportSize({width:390,height:844});await page.locator("#page-edit").click();assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));await page.screenshot({path:"web-workspace-mobile.png",fullPage:true});
  console.log("Workspace: source range, direct keyframe edits, transport, timeline zoom, track controls, true PCM waveform, scopes and mobile layout passed");
 }finally{await browser.close();}
