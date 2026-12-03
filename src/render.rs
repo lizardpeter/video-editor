@@ -23,7 +23,7 @@ fn expr(c:&Curve,start:i64)->Result<String>{
 fn execute(p:&Project,project_path:&Path,output:&Path,frame:Option<u64>)->Result<()> {
     p.validate()?;
     if p.motion_blur.enabled(){bail!("Temporal motion blur requires the native-media build")}
-    if frame.is_none()&&p.master_audio.active(){bail!("Master audio effects require the native-media build")}
+    if frame.is_none()&&crate::audio::effects_active(p){bail!("Track/master audio effects require the native-media build")}
     if frame.is_none()&&p.ducking.iter().any(|r|r.enabled){bail!("Audio ducking requires the native-media build")}
     if output.exists(){bail!("Output already exists; choose a new path")}
     let output=output.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new(".")).canonicalize()?.join(output.file_name().context("Invalid output path")?);
