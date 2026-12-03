@@ -334,20 +334,20 @@ async function framePixels(f,generation,signal){
   const p=model(),ticks=JSON.parse(engine.frame_ticks(f));
   return sampledPixels(ticks,generation,p,signal);
 }
-async function sampledPixels(ticks,generation,p,signal){
-  if(ticks.length===1)return framePixelsAt(ticks[0],generation,p,signal);
+async function sampledPixels(ticks,generation,p,signal,captionEngine=engine){
+  if(ticks.length===1)return framePixelsAt(ticks[0],generation,p,signal,captionEngine);
   const acc=p.transparent?BrowserAccumulator.with_alpha(p.width,p.height,ticks.length):new BrowserAccumulator(p.width,p.height,ticks.length);
   try{
     let previous=null,previousTick=null;
     for(const tick of ticks){
       signal?.throwIfAborted();if(generation!==projectGeneration)throw Error("Project changed during temporal rendering");
-      if(previousTick!==tick){previous=await framePixelsAt(tick,generation,p,signal);previousTick=tick;}
+      if(previousTick!==tick){previous=await framePixelsAt(tick,generation,p,signal,captionEngine);previousTick=tick;}
       acc.add(previous.rgba);
     }
     return {rgba:acc.finish(),width:p.width,height:p.height};
   }finally{acc.free();}
 }
-async function framePixelsAt(tick,generation,p,signal){
+async function framePixelsAt(tick,generation,p,signal,captionEngine=engine){
   signal?.throwIfAborted();if(generation!==projectGeneration)throw Error("Project changed during frame rendering");
   const plan=JSON.parse(engine.plan_at(tick)),layers=[];
   for(const clip of plan){
@@ -362,17 +362,17 @@ async function framePixelsAt(tick,generation,p,signal){
       }
     }else{if(!media.has(clip.asset))throw Error("Relink "+asset.path+" before preview");pixels=await read(media.get(clip.asset),clip.source_tick);}
     if(generation!==projectGeneration)throw Error("Project changed during frame rendering");
-    signal?.throwIfAborted();const geometry=JSON.parse(engine.geometry_at(tick,clip.clip,pixels.src_width,pixels.src_height));
+    signal?.throwIfAborted();const geometry=JSON.parse(engine.geometry_at_size(tick,clip.clip,pixels.src_width,pixels.src_height,p.width,p.height));
     if(geometry)layers.push({...pixels,...geometry});
   }
   for(let i=0;i<p.captions.length;i++){
     const c=p.captions[i];if(tick<c.words[0].start||tick>=c.words.at(-1).end)continue;
     const font=fonts.get(c.font_id||defaultFont);
     if(!font)throw Error("Import caption font "+(c.font_id||"(default)"));
-    const bytes=engine.caption_at(i,tick,font);if(!bytes.length)continue;
+    const bytes=captionEngine.caption_at(i,tick,font);if(!bytes.length)continue;
     const dv=new DataView(bytes.buffer,bytes.byteOffset,8),w=dv.getUint32(0,true),h=dv.getUint32(4,true);
     const captionLayer={src_width:w,src_height:h,rgba:bytes.subarray(8),x:Math.max(0,Math.min(p.width-w,Math.floor((p.width-w)/2)+roundSigned(c.style.offset_x*p.width))),y:Math.max(0,Math.min(p.height-h,p.height-h-Math.floor(p.height/12)+roundSigned(c.style.offset_y*p.height))),width:w,height:h,opacity:255};
-    if(c.style.spill_strength>0&&c.style.glow[3]>0){const spill=engine.caption_spill_at(i,tick,font);if(spill.length){if(spill.length!==bytes.length)throw Error("Caption emission size mismatch");layers.push({...captionLayer,rgba:spill.subarray(8),blend_code:8});}}
+    if(c.style.spill_strength>0&&c.style.glow[3]>0){const spill=captionEngine.caption_spill_at(i,tick,font);if(spill.length){if(spill.length!==bytes.length)throw Error("Caption emission size mismatch");layers.push({...captionLayer,rgba:spill.subarray(8),blend_code:8});}}
     layers.push(captionLayer);
   }
   const rgba=await comp.compose(p.width,p.height,layers,!!p.transparent);
@@ -429,12 +429,23 @@ function refreshOutputPlan(){
     $("out-estimate").textContent=details.join(" · ");
   }catch(e){$("out-plan-summary").textContent=String(e);$("out-estimate").textContent="";}
 }
-async function deliveryPixels(f,generation,p,q,signal,fitMode){
+// Render at the fitted composition resolution; crop or pad only after
+// composition. Never resize the completed project-resolution preview.
+function createDeliveryRenderer(p,q,fitMode){
+  const fit=fitGeometry(p.width,p.height,q.width,q.height,fitMode);
+  if(fit.width*fit.height>16777216)throw Error("Fitted composition exceeds 16 Mi pixels; choose Fit or a smaller delivery resolution");
+  if(p.transparent&&p.motion_blur?.samples>1&&fit.width*fit.height>8388608)throw Error("Transparent motion blur exceeds 8 Mi pixels");
+  const canvasProject={...p,width:fit.width,height:fit.height};
+  const owns=fit.width!==p.width||fit.height!==p.height;
+  const captions=owns&&p.captions.length?new BrowserProject(JSON.stringify(canvasProject)):engine;
+  return {project:canvasProject,fit,captions,free(){if(captions!==engine)captions.free();}};
+}
+async function deliveryPixels(f,generation,p,q,signal,renderer){
   const ticks=JSON.parse(engine.delivery_ticks(f,q.fpsNum,q.fpsDen,q.start,q.end));
-  const result=await sampledPixels(ticks,generation,p,signal);
-  if(q.width===p.width&&q.height===p.height)return result.rgba;
+  const result=await sampledPixels(ticks,generation,renderer.project,signal,renderer.captions);
+  if(renderer.fit.width===q.width&&renderer.fit.height===q.height)return result.rgba;
   signal?.throwIfAborted();
-  return comp.compose(q.width,q.height,[{src_width:p.width,src_height:p.height,rgba:result.rgba,...fitGeometry(p.width,p.height,q.width,q.height,fitMode),opacity:255}],!!p.transparent);
+  return comp.compose(q.width,q.height,[{src_width:result.width,src_height:result.height,rgba:result.rgba,...renderer.fit,opacity:255,raster:{sampling_code:0}}],!!p.transparent);
 }
 function outputControls(){
   const ff=$("out-backend").value==="ffmpeg",portable=$("out-backend").value==="portable";
@@ -486,7 +497,7 @@ function publishVideoExport(result,name,hasAudio,q){
 async function startExport(){
   if(exporting||modeChanging||importing)return;
   sourceViewer?.pause();stopPlayback();
-  const controller=new AbortController();exporting=controller;
+  const controller=new AbortController();exporting=controller;let renderer=null;
   $("cancel").hidden=false;
   // Lock edits and media relinking while exporting. No preview seeks compete with export.
   $("workspace").inert=true;$("toolbar").inert=true;$("export").disabled=true;$("wav").disabled=true;
@@ -494,16 +505,16 @@ async function startExport(){
     while(busy)await new Promise(r=>setTimeout(r,10));
     const p=model(),generation=projectGeneration,settings=outputSettings(),q=outputPlan(p);
     if(p.transparent&&!(settings.backend==="portable"&&settings.format==="webp")&&(settings.backend!=="ffmpeg"||!["mov4444","gif"].includes(settings.format)))throw Error("Select ProRes 4444, GIF or lossless WebP to preserve transparent pixels. Use native editor for formats not supported in the browser.");
-    fitGeometry(p.width,p.height,q.width,q.height,settings.fitMode);
+    renderer=createDeliveryRenderer(p,q,settings.fitMode);
     const hasAudio=hasDeliveryAudio(p,q,settings,deliveryAudibleTracks());
     const pcm=hasAudio?await audio.mix(engine,p,media,(n,total)=>status("Mixing audio "+Math.round(n*100/total)+"%"),controller.signal,q,settings.format==="mov4444"):null;
     const encode=settings.backend==="portable"?exportWebp:settings.backend==="ffmpeg"?exportFFmpeg:exportVideo;
     const result=await encode({...settings,transparent:!!p.transparent,pcm,width:q.width,height:q.height,fpsNum:q.fpsNum,fpsDen:q.fpsDen,frames:q.frames,signal:controller.signal,
-      render:async f=>deliveryPixels(f,generation,p,q,controller.signal,settings.fitMode),
+      render:async f=>deliveryPixels(f,generation,p,q,controller.signal,renderer),
       progress:({frame,frames,codec,preference,phase})=>status(phase?phase+(frame?" "+frame+"/"+frames:""):"Exporting "+frame+"/"+frames+" · "+codec+" · "+preference)});
     publishVideoExport(result,settings.name+"."+result.extension,hasAudio,q);status(result.extension.toUpperCase()+" export complete · "+result.frames+" frames"+(hasAudio?" · audio":" · silent"));
   }catch(e){status(controller.signal.aborted?"Export cancelled":String(e));}
-  finally{exporting=null;$("cancel").hidden=true;$("workspace").inert=false;$("toolbar").inert=false;$("export").disabled=false;$("wav").disabled=false;pending=false;}
+  finally{renderer?.free();exporting=null;$("cancel").hidden=true;$("workspace").inert=false;$("toolbar").inert=false;$("export").disabled=false;$("wav").disabled=false;pending=false;}
 }
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 async function boot(){
