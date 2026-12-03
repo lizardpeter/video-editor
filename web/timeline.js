@@ -6,7 +6,7 @@ export function updateTimelinePlayhead(parent,tick,duration){
  const line=parent.querySelector(".timeline-playhead");const body=parent.querySelector(".ruler-body");
  if(line&&body){const label=body.offsetLeft;line.style.left=(label+body.offsetWidth*Math.max(0,Math.min(1,tick/duration)))+"px";}
 }
-export function mountTimeline(parent,p,selected,{preview,commit,select,stop,playhead,snap,seek,zoom=1,drop,trackEdit,peaks,thumbnail}){
+export function mountTimeline(parent,p,selected,{preview,commit,select,stop,playhead,snap,seek,zoom=1,drop,trackEdit,peaks,thumbnail,rangeEdit}){
  const scrollLeft=parent.scrollLeft,scrollTop=parent.scrollTop;parent.replaceChildren();
  const inner=node("div","timeline-inner");const labelWidth=134;const contentWidth=Math.max(180,parent.clientWidth-labelWidth);
  inner.style.width=(labelWidth+Math.round(contentWidth*zoom))+"px";parent.append(inner);
@@ -20,6 +20,23 @@ export function mountTimeline(parent,p,selected,{preview,commit,select,stop,play
  rb.onpointerdown=e=>{if(e.button!==0)return;stop();scrubbing=e.pointerId;rb.setPointerCapture(e.pointerId);seekAt(e);};
  rb.onpointermove=e=>{if(e.pointerId===scrubbing)seekAt(e);};
  rb.onpointerup=rb.onpointercancel=e=>{if(e.pointerId===scrubbing)scrubbing=null;};
+ if(p.timeline_range&&rangeEdit){
+   const range={...p.timeline_range},band=node("div","timeline-range-band");rb.append(band);
+   const handles={},lines={};
+   const paint=()=>{band.style.left=100*range.start/p.duration+"%";band.style.width=100*(range.end-range.start)/p.duration+"%";
+     for(const [which,key] of [["in","start"],["out","end"]]){handles[which].style.left=100*range[key]/p.duration+"%";lines[which].style.left=(labelWidth+(inner.clientWidth-labelWidth)*range[key]/p.duration)+"px";}};
+   for(const [which,key] of [["in","start"],["out","end"]]){
+     const h=node("button","timeline-range-handle "+which);h.type="button";h.setAttribute("aria-label","Drag timeline "+which+" point");h.title="Drag timeline "+which+" point";rb.append(h);handles[which]=h;
+     const line=node("div","timeline-range-line");inner.append(line);lines[which]=line;
+     let drag=null;
+     h.onpointerdown=e=>{if(e.button!==0)return;e.preventDefault();e.stopPropagation();stop();drag=e.pointerId;h.setPointerCapture(e.pointerId);};
+     h.onpointermove=e=>{if(e.pointerId!==drag)return;e.stopPropagation();const b=rb.getBoundingClientRect();if(!b.width)return;const tick=Math.round(Math.max(0,Math.min(1,(e.clientX-b.left)/b.width))*p.duration);const f=Math.round(tick*p.fps.num/(T*p.fps.den)),v=Math.min(p.duration,Math.floor(f*T*p.fps.den/p.fps.num));if(which==="in"?v<range.end:v>range.start){range[key]=v;paint();}};
+     h.onpointerup=e=>{if(e.pointerId!==drag)return;e.stopPropagation();drag=null;rangeEdit(range);};
+     h.onpointercancel=e=>{if(e.pointerId!==drag)return;drag=null;Object.assign(range,p.timeline_range);paint();};
+     h.onkeydown=e=>{if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight")return;e.preventDefault();e.stopPropagation();const f=Math.round(range[key]*p.fps.num/(T*p.fps.den))+(e.key==="ArrowLeft"?-1:1),v=Math.max(0,Math.min(p.duration,Math.floor(f*T*p.fps.den/p.fps.num)));if(which==="in"?v<range.end:v>range.start){range[key]=v;rangeEdit(range);}};
+   }
+   paint();
+ }
  const tracks=[...new Set([...p.clips.map(c=>c.track),...Object.keys(p.tracks??{}).map(Number)])].sort((a,b)=>b-a),rows=new Map();
  const defaults={name:"",visible:true,muted:false,solo:false,locked:false};
  for(const track of tracks){
