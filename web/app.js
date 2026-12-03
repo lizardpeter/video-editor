@@ -6,7 +6,7 @@ import {deliveryPlan,fitGeometry,deliveryEstimate,hasDeliveryAudio} from "./deli
 import {builtins,defaults,validateProfile,sanitizeProfiles} from "./delivery-profiles.js";
 import {exportFFmpeg,exportAudioFFmpeg} from "./ffmpeg-export.js";
 import {BrowserAudio,wav} from "./audio.js";
-import {AnimatedImage,imageType} from "./animated-image.js";
+import {AnimatedImage,PortableImage,imageType} from "./animated-image.js";
 import {AnimationPanel} from "./animation-panel.js";
 import {mountGenerator} from "./generator-panel.js";
 import {mountTitle} from "./title-panel.js";
@@ -265,9 +265,9 @@ async function bind(key,file,kind,validate=()=>{}){
   let animation=null;
   try{
     const detected=await imageType(file);
-    if(detected?.animated){
+    if(detected?.animated||detected?.type==="image/jxl"){
       if(kind!=="video"&&kind!=="image")throw Error("Animated image cannot replace audio");
-      animation=await AnimatedImage.open(file,detected.type);
+      animation=detected.type==="image/jxl"?await PortableImage.open(file):await AnimatedImage.open(file,detected.type);
       const element={duration:animation.durationTicks/T};
       const first=await animation.frame(0),poster=document.createElement("canvas");poster.width=first.src_width;poster.height=first.src_height;poster.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(first.rgba),poster.width,poster.height),0,0);
       const preview=document.createElement("canvas");preview.width=160;preview.height=90;const context=preview.getContext("2d");const scale=Math.min(160/poster.width,90/poster.height);context.fillStyle="#101113";context.fillRect(0,0,160,90);context.drawImage(poster,(160-poster.width*scale)/2,(90-poster.height*scale)/2,poster.width*scale,poster.height*scale);
@@ -459,7 +459,7 @@ async function startExport(){
   try{
     while(busy)await new Promise(r=>setTimeout(r,10));
     const p=model(),generation=projectGeneration,settings=outputSettings(),q=outputPlan(p);
-    if(p.transparent&&(settings.backend!=="ffmpeg"||!["mov4444","gif"].includes(settings.format)))throw Error("Select FFmpeg ProRes 4444 or GIF to preserve transparent pixels. Native VP9 alpha is also available.");
+    if(p.transparent&&(settings.backend!=="ffmpeg"||!["mov4444","gif"].includes(settings.format)))throw Error("Select FFmpeg ProRes 4444 or GIF to preserve transparent pixels. Use native editor for formats not supported in the browser.");
     fitGeometry(p.width,p.height,q.width,q.height,settings.fitMode);
     const hasAudio=hasDeliveryAudio(p,q,settings,deliveryAudibleTracks());
     const pcm=hasAudio?await audio.mix(engine,p,media,(n,total)=>status("Mixing audio "+Math.round(n*100/total)+"%"),controller.signal,q,settings.format==="mov4444"):null;
