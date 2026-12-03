@@ -67,7 +67,11 @@
               "incoming_influence": 0.85,
               "outgoing_velocity": 0,
               "incoming_velocity": 0
-            }
+            },
+            "order": "center_out",
+            "offset_x": -14,
+            "start_scale": 0.68,
+            "start_rotation": -12
           }
         }
       }
@@ -104,7 +108,11 @@
               "incoming_influence": 0.85,
               "outgoing_velocity": 0,
               "incoming_velocity": 0
-            }
+            },
+            "order": "reverse",
+            "offset_x": 18,
+            "start_scale": 0.9,
+            "start_rotation": 0
           }
         }
       }
@@ -141,7 +149,11 @@
               "incoming_influence": 0.85,
               "outgoing_velocity": 0,
               "incoming_velocity": 0
-            }
+            },
+            "order": "outside_in",
+            "offset_x": 0,
+            "start_scale": 0.94,
+            "start_rotation": 0
           }
         }
       }
