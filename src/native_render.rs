@@ -101,7 +101,7 @@ impl Session{
             images.push((img,x,y,w,h,255,crate::compositor::ROT_Q,0,Default::default(),Default::default(),Default::default()));
         }
         let layers:Vec<_>=images.iter().map(|(image,x,y,width,height,opacity,cos_q,sin_q,color,blend,raster)|Layer{image,x:*x,y:*y,width:*width,height:*height,opacity:*opacity,cos_q:*cos_q,sin_q:*sin_q,color:*color,blend:*blend,raster:*raster}).collect();
-        self.compositor.compose(p.width,p.height,&layers)
+        self.compositor.compose_with_alpha(p.width,p.height,&layers,p.transparent)
     }
 }
 fn report(session:&Session){eprintln!("{}",serde_json::to_string(session.backend()).unwrap_or_default());}
@@ -118,6 +118,7 @@ impl From<anyhow::Error> for ExportError{fn from(e:anyhow::Error)->Self{Self::Pi
 pub fn render(p:&Project,path:&Path,out:&Path,mode:Acceleration)->Result<()>{
     if out.exists(){bail!("Output already exists")}
     p.validate()?;
+    anyhow::ensure!(!p.transparent,"H.264 MP4 cannot preserve alpha; use PNG frame sequence or disable transparent canvas");
     let encoder=crate::encoder::select(p,mode);
     match render_attempt(p,path,out,mode,&encoder){
         Ok(())=>Ok(()),
