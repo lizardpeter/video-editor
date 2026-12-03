@@ -115,6 +115,14 @@ pub fn render_with(p:&Project,path:&Path,out:&Path,mode:Acceleration)->Result<()
     #[cfg(not(feature="native-media"))]
     {if p.transparent{bail!("Transparent composition requires native-media build")}if mode==Acceleration::Gpu{bail!("GPU rendering requires the native-media build")}execute(p,path,out,None)}
 }
+/// Explicit marked-range export; legacy builds must not silently ignore it.
+pub fn render_marked(p:&Project,path:&Path,out:&Path,mode:Acceleration)->Result<()>{
+    let range=p.timeline_range.ok_or_else(||anyhow::anyhow!("No marked timeline range"))?;
+    #[cfg(feature="native-media")]
+    {crate::native_render::render_interval(p,path,out,mode,range.start,range.end)}
+    #[cfg(not(feature="native-media"))]
+    {let _=(range,path,out,mode);bail!("Marked range export requires native-media")}
+}
 pub fn preview_with(p:&Project,path:&Path,out:&Path,frame:u64,mode:Acceleration)->Result<()>{
     #[cfg(feature="native-media")]
     {crate::native_render::preview(p,path,out,frame,mode)}
