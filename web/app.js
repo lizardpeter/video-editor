@@ -341,7 +341,7 @@ function setFrame(f){const next=Math.max(0,Math.min(maxFrame(),f));if(next===fra
 function outputPlan(p=model()){
   return deliveryPlan(p,{size:$("out-size").value,width:Number($("out-width").value),height:Number($("out-height").value),rate:$("out-fps").value,range:$("out-range").value,from:Number($("out-in").value),to:Number($("out-out").value)});
 }
-const profileFields={fit:"out-fit",size:"out-size",width:"out-width",height:"out-height",rate:"out-fps",backend:"out-backend",format:"out-format",codec:"out-codec",bitrate:"out-bitrate",rateMode:"out-rate",latency:"out-latency",accel:"out-accel",keyframe:"out-keyframe",crf:"out-crf",preset:"out-preset",audioBitrate:"out-audio-bitrate",audio:"out-audio"};
+const profileFields={colorRange:"out-color-range",fit:"out-fit",size:"out-size",width:"out-width",height:"out-height",rate:"out-fps",backend:"out-backend",format:"out-format",codec:"out-codec",bitrate:"out-bitrate",rateMode:"out-rate",latency:"out-latency",accel:"out-accel",keyframe:"out-keyframe",crf:"out-crf",preset:"out-preset",audioBitrate:"out-audio-bitrate",audio:"out-audio"};
 let customDeliveryProfiles=[];
 function readDeliveryProfile(){
   const fields={};
@@ -390,6 +390,7 @@ async function deliveryPixels(f,generation,p,q,signal,fitMode){
 }
 function outputControls(){
   const ff=$("out-backend").value==="ffmpeg";
+  $("out-color-range").disabled=!ff;if(!ff)$("out-color-range").value="auto";
   for(const option of $("out-format").options)option.disabled=!ff&&option.value==="mov";
   if(!ff&&$("out-format").value==="mov")$("out-format").value="mp4";
   const mp4=$("out-format").value==="mp4";const allowed=mp4?["auto","h264","hevc","av1"]:["auto","vp8","vp9","av1"];
@@ -409,7 +410,7 @@ function outputSettings(){
   const backend=$("out-backend").value,format=$("out-format").value;
   const bitrate=Number($("out-bitrate").value),audioBitrate=Math.round(Number($("out-audio-bitrate").value)*1000);
   const name=$("out-name").value.trim().replace(/[\\/:*?"<>|\x00-\x1f]/g,"_").replace(/\.(mp4|mov|webm)$/i,"")||"output";
-  return {backend,format,name,fitMode:$("out-fit").value,includeAudio:$("out-audio").checked,bitrate:bitrate===0?null:Math.round(bitrate*1000000),audioBitrate,codecChoice:$("out-codec").value,bitrateMode:$("out-rate").value,latencyMode:$("out-latency").value,mode:$("out-accel").value,keyframeSeconds:Number($("out-keyframe").value),quality:Number($("out-crf").value),preset:$("out-preset").value};
+  return {backend,format,name,colorRange:$("out-color-range").value,fitMode:$("out-fit").value,includeAudio:$("out-audio").checked,bitrate:bitrate===0?null:Math.round(bitrate*1000000),audioBitrate,codecChoice:$("out-codec").value,bitrateMode:$("out-rate").value,latencyMode:$("out-latency").value,mode:$("out-accel").value,keyframeSeconds:Number($("out-keyframe").value),quality:Number($("out-crf").value),preset:$("out-preset").value};
 }
 let lastVideoExport=null;
 function showExportResult(){
@@ -500,7 +501,7 @@ async function boot(){
     try{const next=customDeliveryProfiles.filter(p=>p.id!==id);if(next.length===customDeliveryProfiles.length)return;if(library)await library.set("deliveryProfiles",next);customDeliveryProfiles=next;refreshDeliveryProfiles();$("out-profile-status").textContent="Saved preset deleted.";}
     catch(e){$("out-profile-status").textContent=String(e);control.disabled=false;}
   };
-  for(const key of ["out-backend","out-format","out-audio","out-size","out-width","out-height","out-fit","out-fps","out-range","out-in","out-out","out-bitrate","out-audio-bitrate","out-codec","out-rate","out-latency","out-accel","out-keyframe","out-crf","out-preset"])$(key).onchange=outputControls;
+  for(const key of ["out-backend","out-format","out-color-range","out-audio","out-size","out-width","out-height","out-fit","out-fps","out-range","out-in","out-out","out-bitrate","out-audio-bitrate","out-codec","out-rate","out-latency","out-accel","out-keyframe","out-crf","out-preset"])$(key).onchange=outputControls;
   for(const [key,target] of [["out-mark-in","out-in"],["out-mark-out","out-out"]])$(key).onclick=()=>{$(target).value=(Math.floor(frame*T*model().fps.den/model().fps.num)/T).toFixed(6);outputControls();};outputControls();
   $("out-probe").onclick=async()=>{const p=model(),settings=outputSettings();$("out-probe").disabled=true;try{const q=outputPlan(p);const result=await probeOutput({...settings,width:q.width,height:q.height,fpsNum:q.fpsNum,fpsDen:q.fpsDen});$("out-capabilities").textContent=Object.entries(result.video).map(([key,ok])=>key.toUpperCase()+": "+(ok?"supported":"unavailable")).join(" · ")+" · Audio: "+(result.audio?"supported":"unavailable");}catch(e){status(String(e));}finally{$("out-probe").disabled=$("out-backend").value==="ffmpeg";}};
   mountWorkspace();scopesPanel=new ScopesPanel();scopesPanel.refresh=()=>{if(!busy&&displayedFrame===frame){scopesPanel.draw(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,true);}else request();};
