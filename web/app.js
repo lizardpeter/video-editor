@@ -400,31 +400,33 @@ async function deliveryPixels(f,generation,p,q,signal,fitMode){
   const result=await sampledPixels(ticks,generation,p,signal);
   if(q.width===p.width&&q.height===p.height)return result.rgba;
   signal?.throwIfAborted();
-  return comp.compose(q.width,q.height,[{src_width:p.width,src_height:p.height,rgba:result.rgba,...fitGeometry(p.width,p.height,q.width,q.height,fitMode),opacity:255}]);
+  return comp.compose(q.width,q.height,[{src_width:p.width,src_height:p.height,rgba:result.rgba,...fitGeometry(p.width,p.height,q.width,q.height,fitMode),opacity:255}],!!p.transparent);
 }
 function outputControls(){
   const ff=$("out-backend").value==="ffmpeg";
-  $("out-color-range").disabled=!ff;if(!ff)$("out-color-range").value="auto";
-  for(const option of $("out-format").options)option.disabled=!ff&&option.value==="mov";
-  if(!ff&&$("out-format").value==="mov")$("out-format").value="mp4";
+  for(const option of $("out-format").options)option.disabled=!ff&&!["mp4","webm"].includes(option.value);
+  if(!ff&&!["mp4","webm"].includes($("out-format").value))$("out-format").value="mp4";
+  const gif=$("out-format").value==="gif",alphaMov=$("out-format").value==="mov4444";
+  $("out-color-range").disabled=!ff||gif;if(!ff||gif)$("out-color-range").value="auto";
+  $("out-audio").disabled=gif;if(gif)$("out-audio").checked=false;
   const mp4=$("out-format").value==="mp4";const allowed=mp4?["auto","h264","hevc","av1"]:["auto","vp8","vp9","av1"];
   for(const option of $("out-codec").options)option.disabled=!allowed.includes(option.value);
   if(!allowed.includes($("out-codec").value))$("out-codec").value=mp4?"h264":"auto";
   $("out-probe").disabled=ff;$("out-capabilities").textContent="";
-  const mov=ff&&$("out-format").value==="mov";
+  const mov=ff&&["mov","mov4444"].includes($("out-format").value);
   for(const key of ["out-codec","out-rate","out-latency","out-accel","out-keyframe"])$(key).disabled=ff;
-  for(const key of ["out-crf","out-preset"])$(key).disabled=!ff||mov;
-  $("out-bitrate").disabled=mov;
+  for(const key of ["out-crf","out-preset"])$(key).disabled=!ff||mov||gif;
+  $("out-bitrate").disabled=mov||gif;
   $("out-audio-bitrate").disabled=mov||!$("out-audio").checked;
-  $("out-audio-codec").textContent=!$("out-audio").checked?"No audio track":mov?"PCM signed 16-bit · 48 kHz · stereo":mp4?"AAC-LC · 48 kHz · stereo":"Opus · 48 kHz · stereo";
+  $("out-audio-codec").textContent=!$("out-audio").checked?"No audio track":alphaMov?"PCM Float32 · 48 kHz · stereo":mov?"PCM signed 16-bit · 48 kHz · stereo":mp4?"AAC-LC · 48 kHz · stereo":"Opus · 48 kHz · stereo";
   refreshOutputPlan();
   $("out-hint").textContent=ff?"Local single-thread FFmpeg; no workers. Encoding blocks the page and cannot be cancelled during the synchronous encode. Short jobs only (256 MiB raw staging).":"Local WebCodecs; hardware when available. MP4 audio requires device AAC support. Output framing fits or center-crops the project without stretching.";
 }
 function outputSettings(){
   const backend=$("out-backend").value,format=$("out-format").value;
   const bitrate=Number($("out-bitrate").value),audioBitrate=Math.round(Number($("out-audio-bitrate").value)*1000);
-  const name=$("out-name").value.trim().replace(/[\\/:*?"<>|\x00-\x1f]/g,"_").replace(/\.(mp4|mov|webm)$/i,"")||"output";
-  return {backend,format,name,colorRange:$("out-color-range").value,fitMode:$("out-fit").value,includeAudio:$("out-audio").checked,bitrate:bitrate===0?null:Math.round(bitrate*1000000),audioBitrate,codecChoice:$("out-codec").value,bitrateMode:$("out-rate").value,latencyMode:$("out-latency").value,mode:$("out-accel").value,keyframeSeconds:Number($("out-keyframe").value),quality:Number($("out-crf").value),preset:$("out-preset").value};
+  const name=$("out-name").value.trim().replace(/[\\/:*?"<>|\x00-\x1f]/g,"_").replace(/\.(mp4|mov|webm|gif)$/i,"")||"output";
+  return {backend,format,name,colorRange:$("out-color-range").value,fitMode:$("out-fit").value,includeAudio:format!=="gif"&&$("out-audio").checked,bitrate:bitrate===0?null:Math.round(bitrate*1000000),audioBitrate,codecChoice:$("out-codec").value,bitrateMode:$("out-rate").value,latencyMode:$("out-latency").value,mode:$("out-accel").value,keyframeSeconds:Number($("out-keyframe").value),quality:Number($("out-crf").value),preset:$("out-preset").value};
 }
 let lastVideoExport=null;
 function showExportResult(){
@@ -432,15 +434,17 @@ function showExportResult(){
   const dialog=$("export-result");if(!dialog.open)dialog.showModal();
 }
 function publishVideoExport(result,name,hasAudio,q){
-  const video=$("export-result-video"),previous=lastVideoExport;
+  const video=$("export-result-video"),image=$("export-result-image"),gif=result.extension==="gif",previous=lastVideoExport;
+  image.removeAttribute("src");image.hidden=!gif;video.hidden=gif;
   video.pause();video.removeAttribute("src");video.load();
   const url=URL.createObjectURL(result.blob);
   lastVideoExport={url,name,width:q.width,height:q.height};
   $("export-result-info").textContent=name+" · "+q.width+" × "+q.height+" · "+Number((q.fpsNum/q.fpsDen).toFixed(3))+" fps · "+(result.blob.size/1048576).toFixed(2)+" MiB · "+result.codec+(hasAudio?" · audio":" · silent");
-  $("export-result-status").textContent="Loading video preview…";
+  $("export-result-status").textContent=gif?"Loading animated GIF…":"Loading video preview…";
+  $("export-result-download").textContent=gif?"Download GIF":"Download video";$("export-result-open").textContent=gif?"Open GIF":"Open video";
   const save=$("export-result-download");save.href=url;save.download=name;
   $("export-result-open").href=url;
-  video.src=url;video.load();
+  if(gif)image.src=url;else{video.src=url;video.load();}
   $("last-export").hidden=false;
   if(previous)URL.revokeObjectURL(previous.url);
   showExportResult();
@@ -455,12 +459,12 @@ async function startExport(){
   try{
     while(busy)await new Promise(r=>setTimeout(r,10));
     const p=model(),generation=projectGeneration,settings=outputSettings(),q=outputPlan(p);
-    if(p.transparent)throw Error("Video export currently requires an opaque canvas. Export transparent PNG frames instead.");
+    if(p.transparent&&(settings.backend!=="ffmpeg"||!["mov4444","webm-alpha","gif"].includes(settings.format)))throw Error("Select FFmpeg ProRes 4444, VP9 alpha or GIF to preserve transparent pixels.");
     fitGeometry(p.width,p.height,q.width,q.height,settings.fitMode);
     const hasAudio=hasDeliveryAudio(p,q,settings,deliveryAudibleTracks());
-    const pcm=hasAudio?await audio.mix(engine,p,media,(n,total)=>status("Mixing audio "+Math.round(n*100/total)+"%"),controller.signal,q):null;
+    const pcm=hasAudio?await audio.mix(engine,p,media,(n,total)=>status("Mixing audio "+Math.round(n*100/total)+"%"),controller.signal,q,settings.format==="mov4444"):null;
     const encode=settings.backend==="ffmpeg"?exportFFmpeg:exportVideo;
-    const result=await encode({...settings,pcm,width:q.width,height:q.height,fpsNum:q.fpsNum,fpsDen:q.fpsDen,frames:q.frames,signal:controller.signal,
+    const result=await encode({...settings,transparent:!!p.transparent,pcm,width:q.width,height:q.height,fpsNum:q.fpsNum,fpsDen:q.fpsDen,frames:q.frames,signal:controller.signal,
       render:async f=>deliveryPixels(f,generation,p,q,controller.signal,settings.fitMode),
       progress:({frame,frames,codec,preference,phase})=>status(phase?phase+(frame?" "+frame+"/"+frames:""):"Exporting "+frame+"/"+frames+" · "+codec+" · "+preference)});
     publishVideoExport(result,settings.name+"."+result.extension,hasAudio,q);status(result.extension.toUpperCase()+" export complete · "+result.frames+" frames"+(hasAudio?" · audio":" · silent"));
@@ -478,6 +482,8 @@ async function boot(){
     }else $("export-result-status").textContent="Verified playback resolution: "+v.videoWidth+" × "+v.videoHeight+". Download saves the encoded file.";});
   $("export-result-video").addEventListener("error",()=>{const v=$("export-result-video");if(v.getAttribute("src"))$("export-result-status").textContent="This browser could not preview the encoded video (media error "+(v.error?.code??"unknown")+"). You can still download the original file.";});
 
+  $("export-result-image").addEventListener("load",()=>{const img=$("export-result-image");$("export-result-status").textContent="GIF preview: "+img.naturalWidth+" × "+img.naturalHeight;});
+  $("export-result-image").addEventListener("error",()=>{$("export-result-status").textContent="GIF preview unavailable; original file is available for download.";});
   await init();engine=BrowserProject.empty(1280,720,30,10);await restoreLocal();
   let catalog=JSON.parse(preset_catalog());
   if(library)try{const custom=await library.get("presetCatalog");if(custom)catalog=JSON.parse(merge_presets(JSON.stringify(catalog),JSON.stringify(custom)));}catch(e){console.warn("Preset library restore failed",e);}
