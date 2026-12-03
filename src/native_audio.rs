@@ -96,3 +96,28 @@ pub fn silence_plan(p:&Project,path:&Path,id:&str,opts:&crate::silence::Options)
         Ok(bytes.chunks_exact(4).map(|b|f32::from_le_bytes(b.try_into().unwrap())).collect())
     })
 }
+
+
+/// Inspect a selected timeline interval using the real mixer, before saturation.
+/// Window reports use absolute sample positions; no audio files are written.
+pub fn audit(p:&Project,path:&Path,start:i64,end:i64,window_ms:u32)->Result<serde_json::Value>{
+    anyhow::ensure!(start>=0&&start<end&&end<=p.duration,"Invalid audio audit range");
+    anyhow::ensure!((10..=60000).contains(&window_ms),"Invalid audio audit window");
+    let first=audio::sample_ceil(start)?;let last=audio::sample_ceil(end)?;
+    let window=u64::from(window_ms)*48;
+    anyhow::ensure!(last>first&&(last-first).div_ceil(window)<=100000,"Invalid or excessive audio audit windows");
+    let mut session=Session::new(p,path)?;
+    let mut total=crate::diagnostics::AudioAccumulator::default();
+    let mut windows=vec![];let mut at=first;
+    while at<last{
+        let stop=(at+window).min(last);let begin=at;
+        let mut metrics=crate::diagnostics::AudioAccumulator::default();
+        while at<stop{
+            let n=(stop-at).min(audio::BLOCK as u64) as usize;
+            let pcm=session.block_unclamped(at,n)?;
+            total.add(&pcm)?;metrics.add(&pcm)?;at+=n as u64;
+        }
+        windows.push(serde_json::json!({"start_sample":begin,"end_sample_exclusive":stop,"metrics":metrics.report()}));
+    }
+    Ok(serde_json::json!({"report_version":crate::diagnostics::REPORT_VERSION,"sample_rate":audio::RATE,"start_sample":first,"end_sample_exclusive":last,"window_ms":window_ms,"metrics":total.report(),"windows":windows,"measurement":"sample_peak_and_output_rms_not_lufs_or_true_peak"}))
+}
