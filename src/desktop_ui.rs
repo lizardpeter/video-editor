@@ -112,3 +112,35 @@ pub fn layer_tracks(ui:&mut egui::Ui,c:&Clip,g:&video_editor::MotionLayerSummary
    });});}
  });edit
 }
+
+pub fn validate_generator(g:&video_editor::generator::Generator)->anyhow::Result<()>{
+ g.validate()?;
+ if let Some(t)=&g.title{let b=video_editor::fonts::Library::portable()?.load(&t.font_id)?;video_editor::title::TitleRaster::new(t,g.width,g.height,&b)?;}
+ Ok(())
+}
+pub fn title_controls(ui:&mut egui::Ui,g:&mut video_editor::generator::Generator,fonts:&[video_editor::fonts::FontInfo],catalog:&video_editor::presets::Catalog){
+ use video_editor::title::{Align,VerticalAlign,RevealMode};
+ let Some(t)=g.title.as_mut() else{return};
+ ui.label("Title text");ui.add(egui::TextEdit::multiline(&mut t.text).desired_rows(3));
+ let label=fonts.iter().find(|f|f.id==t.font_id).map(|f|format!("{} {}",f.family,f.style)).unwrap_or_else(||"Select font".into());
+ egui::ComboBox::from_id_salt("title-font").selected_text(label).show_ui(ui,|ui|{for f in fonts{ui.selectable_value(&mut t.font_id,f.id.clone(),format!("{} {}",f.family,f.style));}});
+ ui.add(egui::DragValue::new(&mut g.width).range(1..=4096).prefix("Width "));ui.add(egui::DragValue::new(&mut g.height).range(1..=4096).prefix("Height "));
+ ui.add(egui::DragValue::new(&mut t.font_px).range(4.0..=512.0).suffix(" px size"));
+ ui.add(egui::Slider::new(&mut t.tracking_em,-0.1..=0.5).text("Tracking em"));ui.add(egui::Slider::new(&mut t.line_height,0.8..=3.0).text("Line height"));
+ ui.add(egui::DragValue::new(&mut t.padding).range(0..=256).prefix("Padding "));
+ egui::ComboBox::from_id_salt("title-align").selected_text(format!("{:?}",t.align)).show_ui(ui,|ui|{for v in Align::ALL{ui.selectable_value(&mut t.align,v,format!("{v:?}"));}});
+ egui::ComboBox::from_id_salt("title-vertical").selected_text(format!("{:?}",t.vertical)).show_ui(ui,|ui|{for v in VerticalAlign::ALL{ui.selectable_value(&mut t.vertical,v,format!("{v:?}"));}});
+ ui.horizontal(|ui|{ui.label("Fill");ui.color_edit_button_srgba_unmultiplied(&mut t.fill);});
+ ui.horizontal(|ui|{ui.label("Outline");ui.color_edit_button_srgba_unmultiplied(&mut t.outline);});ui.add(egui::Slider::new(&mut t.outline_px,0..=8).text("Outline px"));
+ ui.horizontal(|ui|{ui.label("Shadow");ui.color_edit_button_srgba_unmultiplied(&mut t.shadow);});
+ ui.add(egui::DragValue::new(&mut t.shadow_x).range(-64..=64).prefix("Shadow X "));ui.add(egui::DragValue::new(&mut t.shadow_y).range(-64..=64).prefix("Shadow Y "));
+ egui::ComboBox::from_id_salt("title-reveal").selected_text(format!("{:?}",t.reveal.mode)).show_ui(ui,|ui|{for v in RevealMode::ALL{ui.selectable_value(&mut t.reveal.mode,v,format!("{v:?}"));}});
+ if t.reveal.mode!=RevealMode::None{
+   let mut delay=t.reveal.delay_ticks as f64/TICKS_PER_SECOND as f64;let mut duration=t.reveal.duration_ticks as f64/TICKS_PER_SECOND as f64;
+   if ui.add(egui::DragValue::new(&mut delay).range(0.0..=600.0).speed(0.01).suffix(" s delay")).changed(){t.reveal.delay_ticks=(delay*TICKS_PER_SECOND as f64).round() as i64;}
+   if ui.add(egui::DragValue::new(&mut duration).range(1.0/TICKS_PER_SECOND as f64..=600.0).speed(0.01).suffix(" s reveal")).changed(){t.reveal.duration_ticks=(duration*TICKS_PER_SECOND as f64).round() as i64;}
+   ui.add(egui::Slider::new(&mut t.reveal.stagger,0.0..=0.95).text("Stagger"));ui.add(egui::Slider::new(&mut t.reveal.offset_y,-512.0..=512.0).text("Slide px"));
+   let label=catalog.easings.values().find(|e|e.easing==t.reveal.easing).map(|e|e.name.as_str()).unwrap_or("Custom easing");
+   egui::ComboBox::from_id_salt("title-easing").selected_text(label).show_ui(ui,|ui|{for e in catalog.easings.values(){ui.selectable_value(&mut t.reveal.easing,e.easing,&e.name);}});
+ }
+}

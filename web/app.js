@@ -5,6 +5,7 @@ import {exportVideo} from "./export.js";
 import {BrowserAudio,wav} from "./audio.js";
 import {AnimationPanel} from "./animation-panel.js";
 import {mountGenerator} from "./generator-panel.js";
+import {mountTitle} from "./title-panel.js";
 import {mountTimeline,updateTimelinePlayhead} from "./timeline.js";
 import {mountWorkspace} from "./workspace.js";
 import {mountProperties,updateProperties,section} from "./property-panel.js";
@@ -12,7 +13,7 @@ import {SourceViewer,thumbnail} from "./source-viewer.js";
 import {ScopesPanel} from "./scopes-panel.js";
 import {updateValueGraph} from "./value-graph.js";
 const generatedCache=new Map();
-let animationPanel=null,sourceViewer=null,scopesPanel=null,importing=false,workspaceMode="edit";
+let animationPanel=null,sourceViewer=null,scopesPanel=null,titleCreator=null,importing=false,workspaceMode="edit";
 const audio=new BrowserAudio();let audioMix=null,audioVersion=-1,preparing=null;
 const $=id=>document.getElementById(id), T=240000, media=new Map(),fonts=new Map(),bundledIds=new Set();
 let exporting=null,displayedFrame=null;
@@ -45,8 +46,14 @@ function restoreHistory(from,to){
   const replacement=new BrowserProject(from.at(-1));stopPlayback();pushHistory(to,engine.json());from.pop();engine.free();engine=replacement;projectGeneration++;displayedFrame=null;refresh();request();saveDraft();
 }
 function saveDraft(){if(!library)return;const json=engine.json();saveChain=saveChain.catch(()=>{}).then(()=>library.set("draft",json)).catch(e=>status("Draft not saved: "+e));}
+function titleContext(){return {getFonts:()=>[...fontMetadata.values()],getDefault:()=>defaultFont,getFontBytes:id=>fonts.get(id),getCatalog:()=>animationPanel?.catalog,status};}
+function generatedBytes(id,asset,tick){
+ const t=asset.generator.title;if(!t)return engine.generated_rgba(id,tick);
+ const font=fonts.get(t.font_id);if(!font)throw Error("Missing title font "+t.font_id);
+ return engine.generated_title_rgba(id,tick,font);
+}
 function drawFonts(){
-  $("fonts").replaceChildren();
+  $("fonts").replaceChildren();titleCreator?.refreshFonts();
   for(const [key,info] of fontMetadata){
     const item=document.createElement("div");item.className="asset";
     item.textContent=info.family+" · "+info.style+" · "+key.slice(0,8)+(defaultFont===key?" · Default":"");
@@ -94,7 +101,7 @@ function refresh(){
     const d=document.createElement("div");d.className="asset";d.dataset.search=(a.path+" "+a.kind).toLowerCase();d.hidden=!d.dataset.search.includes($("asset-search").value.toLowerCase());d.textContent=a.path+" · "+(a.generator?"generated":media.has(key)?"linked":"not linked");
     d.dataset.assetId=key;d.draggable=true;d.ondragstart=e=>{e.dataTransfer.setData("application/x-video-editor-asset",key);e.dataTransfer.effectAllowed="copy";};
     const preview=document.createElement("div");preview.className="asset-preview";const thumb=media.get(key)?.thumb;
-    if(thumb){const img=document.createElement("img");img.src=thumb;img.alt="";preview.append(img);}else if(a.generator){const g=a.generator;preview.style.background=g.fill==="linear_gradient"?"linear-gradient("+g.angle.default+"deg,rgba("+g.color_a.slice(0,3).join(",")+","+g.color_a[3]/255+"),rgba("+g.color_b.slice(0,3).join(",")+","+g.color_b[3]/255+"))":"rgba("+g.color_a.slice(0,3).join(",")+","+g.color_a[3]/255+")";preview.textContent=g.shape.replaceAll("_"," ");}else{preview.textContent=a.kind==="audio"?"AUDIO":a.kind.toUpperCase();}
+    if(thumb){const img=document.createElement("img");img.src=thumb;img.alt="";preview.append(img);}else if(a.generator?.title){preview.textContent=a.generator.title.text.slice(0,80);preview.classList.add("title-asset-preview");}else if(a.generator){const g=a.generator;preview.style.background=g.fill==="linear_gradient"?"linear-gradient("+g.angle.default+"deg,rgba("+g.color_a.slice(0,3).join(",")+","+g.color_a[3]/255+"),rgba("+g.color_b.slice(0,3).join(",")+","+g.color_b[3]/255+"))":"rgba("+g.color_a.slice(0,3).join(",")+","+g.color_a[3]/255+")";preview.textContent=g.shape.replaceAll("_"," ");}else{preview.textContent=a.kind==="audio"?"AUDIO":a.kind.toUpperCase();}
     d.prepend(preview);preview.onclick=()=>sourceViewer?.select(key);preview.title="Open source monitor";
     const relink=document.createElement("input");relink.type="file";relink.hidden=true;relink.accept="video/*,image/*,audio/*";relink.onchange=async()=>{try{if(relink.files[0]){
       const file=relink.files[0];
@@ -112,6 +119,7 @@ function refresh(){
   const c=p.clips.find(c=>c.id===selected);$("selected-name").textContent=c?p.assets[c.asset].path:"No selection";$("inspect").replaceChildren();
   if(!c){$("inspect").textContent="Select a clip in the timeline to edit its properties.";drawCaptionFonts();return;}
   if(p.tracks?.[c.track]?.locked){$("inspect").textContent="This track is locked. Unlock the track in the timeline to edit clips.";drawCaptionFonts();return;}
+  if(p.assets[c.asset].generator?.title){mountTitle(section($("inspect"),"Title source",true),{generator:p.assets[c.asset].generator,...titleContext(),action:"Apply title changes",save:g=>edit([{op:"set_generator",id:c.asset,generator:g}])});}
   mountProperties($("inspect"),p,c,()=>Math.floor(frame*T*p.fps.den/p.fps.num),edit,status);
   let group=section($("inspect"),"Timing",true);
   const field=(name,value,apply)=>{const l=document.createElement("label");l.className="field";l.textContent=name;const input=document.createElement("input");input.type="number";input.step="0.01";input.value=value;input.onchange=()=>{try{apply(Number(input.value));}catch(e){status(String(e));}};l.append(input);group.append(l);};
@@ -199,10 +207,11 @@ async function framePixelsAt(tick,generation,p,signal){
   for(const clip of plan){
     const asset=p.assets[clip.asset];let pixels;
     if(asset.generator){
-      const g=asset.generator,animated=["angle","radius","ring_width","gradient_shift"].some(k=>g[k]?.keys?.length);
+      const g=asset.generator,animated=g.title?g.title.reveal.mode!=="none":["angle","radius","ring_width","gradient_shift"].some(k=>g[k]?.keys?.length||g[k]?.layers?.length);
+      if(g.title&&!fonts.has(g.title.font_id))throw Error("Missing title font "+g.title.font_id);
       const signature=JSON.stringify(g);const cached=generatedCache.get(clip.asset);
       if(!animated&&cached?.signature===signature)pixels=cached.pixels;
-      else{const bytes=engine.generated_rgba(clip.asset,clip.source_tick);const dv=new DataView(bytes.buffer,bytes.byteOffset,8);pixels={src_width:dv.getUint32(0,true),src_height:dv.getUint32(4,true),rgba:bytes.subarray(8)};
+      else{const bytes=generatedBytes(clip.asset,asset,clip.source_tick);const dv=new DataView(bytes.buffer,bytes.byteOffset,8);pixels={src_width:dv.getUint32(0,true),src_height:dv.getUint32(4,true),rgba:bytes.subarray(8)};
         if(!animated){let size=pixels.rgba.byteLength;for(const entry of generatedCache.values())size+=entry.pixels.rgba.byteLength;if(size>64*1024*1024)generatedCache.clear();generatedCache.set(clip.asset,{signature,pixels});}
       }
     }else{if(!media.has(clip.asset))throw Error("Relink "+asset.path+" before preview");pixels=await read(media.get(clip.asset),clip.source_tick);}
@@ -254,9 +263,12 @@ async function boot(){
   let catalog=JSON.parse(preset_catalog());
   if(library)try{const custom=await library.get("presetCatalog");if(custom)catalog=JSON.parse(merge_presets(JSON.stringify(catalog),JSON.stringify(custom)));}catch(e){console.warn("Preset library restore failed",e);}
   animationPanel=new AnimationPanel({catalog,engine:()=>engine,edit,status,download,saveCatalog:next=>{if(library)library.set("presetCatalog",next).catch(e=>status(String(e)));refresh();}});
-  sourceViewer=new SourceViewer({getAsset:key=>model().assets[key],getMedia:key=>media.get(key),getEngine:()=>engine,insert:insertAsset,status});
+  sourceViewer=new SourceViewer({getAsset:key=>model().assets[key],getMedia:key=>media.get(key),getEngine:()=>engine,renderGenerated:generatedBytes,insert:insertAsset,status});
   comp=new BrowserCompositor(composite_cpu,compositor_shader());await comp.init();updateBackend();refresh();request();
-  mountGenerator($("generator"),JSON.parse(generator_options()),(g,name)=>{const key=id("generated");edit([{op:"add_asset",id:key,asset:{path:name,kind:"image",duration:5*T,has_audio:false,generator:g}}]);},status);
+  const options=JSON.parse(generator_options());
+  mountGenerator($("generator"),options,(g,name)=>{const key=id("generated");edit([{op:"add_asset",id:key,asset:{path:name,kind:"image",duration:5*T,has_audio:false,generator:g}}]);},status);
+  const titleSection=section($("generator"),"Text / title generator",true);
+  titleCreator=mountTitle(titleSection,{generator:{...options.default,width:1280,height:360,title:options.title_default},...titleContext(),save:g=>{const key=id("title");edit([{op:"add_asset",id:key,asset:{path:"Title: "+g.title.text.replaceAll("\n"," ").slice(0,72),kind:"image",duration:5*T,has_audio:false,generator:g}}]);}});
   const applyShutter=()=>{try{edit([{op:"set_motion_blur",settings:{samples:Number($("shutter-samples").value),shutter_angle:Number($("shutter-angle").value)}}]);}catch(e){status(String(e));refresh();}};
   $("apply-canvas").onclick=()=>{try{edit([{op:"set_canvas",width:Number($("canvas-width").value),height:Number($("canvas-height").value),fps:{num:Number($("fps-num").value),den:Number($("fps-den").value)}},{op:"set_duration",duration:Math.round(Number($("duration-seconds").value)*T)}]);}catch(e){status(String(e));refresh();}};
   $("shutter-samples").onchange=applyShutter;$("shutter-angle").onchange=applyShutter;

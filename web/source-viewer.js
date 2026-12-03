@@ -8,8 +8,8 @@ export function thumbnail(element,kind){
  ctx.fillStyle="#101113";ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(element,(c.width-sw*scale)/2,(c.height-sh*scale)/2,sw*scale,sh*scale);return c.toDataURL("image/jpeg",.8);
 }
 export class SourceViewer{
- constructor({getAsset,getMedia,getEngine,insert,status}){
-  this.asset=getAsset;this.media=getMedia;this.engine=getEngine;this.insert=insert;this.status=status;this.id=null;this.url=null;this.element=null;this.open=false;this.key=null;this.token=0;
+ constructor({getAsset,getMedia,getEngine,renderGenerated,insert,status}){
+  this.asset=getAsset;this.media=getMedia;this.engine=getEngine;this.renderGenerated=renderGenerated;this.insert=insert;this.status=status;this.id=null;this.url=null;this.element=null;this.open=false;this.key=null;this.token=0;
   this.panel=document.getElementById("source-panel");this.container=document.getElementById("source-preview");this.toggle=document.getElementById("source-toggle");this.name=document.getElementById("source-name");this.input=document.getElementById("source-in");this.output=document.getElementById("source-out");this.ranges=new Map();
   this.toggle.onclick=()=>{this.open=!this.open;this.render();};
   const save=()=>{if(!this.id)return;const a=this.asset(this.id);if(!a)return;const start=Math.round(Number(this.input.value)*T),end=Math.round(Number(this.output.value)*T);if(Number.isSafeInteger(start)&&Number.isSafeInteger(end)&&start>=0&&end>start&&end<=a.duration)this.ranges.set(this.id,{start,end});};
@@ -32,7 +32,8 @@ export class SourceViewer{
   if(this.key===key&&this.element&&this.element.dataset.sourceUrl===(src?.url??""))return;
   this.dispose();this.key=key;const token=this.token;
   if(a.generator){try{
-    const bytes=this.engine().generated_rgba(this.id,0),dv=new DataView(bytes.buffer,bytes.byteOffset,8),w=dv.getUint32(0,true),h=dv.getUint32(4,true);
+    const t=a.generator.title,at=t?t.reveal.delay_ticks+t.reveal.duration_ticks:0;
+    const bytes=this.renderGenerated?this.renderGenerated(this.id,a,at):this.engine().generated_rgba(this.id,0),dv=new DataView(bytes.buffer,bytes.byteOffset,8),w=dv.getUint32(0,true),h=dv.getUint32(4,true);
     const c=document.createElement("canvas");c.dataset.sourceUrl="";c.width=w;c.height=h;c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(bytes.subarray(8)),w,h),0,0);this.element=c;this.container.append(c);
   }catch(e){this.container.textContent=String(e);}}
   else if(!src){this.container.textContent="Relink this source to preview it.";}

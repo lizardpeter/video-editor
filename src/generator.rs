@@ -28,7 +28,7 @@ impl Generator{
   ensure!((1..=4096).contains(&self.checker_size),"Invalid checker size");
   ensure!([&self.angle,&self.radius,&self.ring_width,&self.gradient_shift].iter().all(|c|c.valid()),"Invalid generator curves");Ok(())
  }
- pub fn animated(&self)->bool{if let Some(t)=&self.title{return t.reveal.mode!=crate::title::RevealMode::None}[&self.angle,&self.radius,&self.ring_width,&self.gradient_shift].iter().any(|c|c.animated())}
+ pub fn animated(&self)->bool{if let Some(t)=&self.title{return t.reveal.mode!=crate::title::RevealMode::None;}[&self.angle,&self.radius,&self.ring_width,&self.gradient_shift].iter().any(|c|c.animated())}
  pub fn render(&self,tick:i64)->Result<RgbaImage>{
   self.validate()?;ensure!(tick>=0,"Invalid generator time");
   ensure!(self.title.is_none(),"Title rendering requires explicit font bytes");

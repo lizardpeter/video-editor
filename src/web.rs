@@ -17,7 +17,7 @@ impl BrowserProject{
     pub fn new(json:&str)->std::result::Result<BrowserProject,JsValue>{js((||{let project:Project=serde_json::from_str(json)?;project.validate()?;Ok(Self{project,titles:std::collections::BTreeMap::new()})})())}
     pub fn empty(width:u32,height:u32,fps:u32,seconds:u32)->std::result::Result<BrowserProject,JsValue>{js((||{let project=Project::new(width,height,Rate{num:fps,den:1},i64::from(seconds)*crate::TICKS_PER_SECOND);project.validate()?;Ok(Self{project,titles:std::collections::BTreeMap::new()})})())}
     pub fn json(&self)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string_pretty(&self.project)?))())}
-    pub fn apply(&mut self,json:&str)->std::result::Result<(),JsValue>{js((||{let edits:Vec<Edit>=serde_json::from_str(json)?;self.project.apply(&edits)?;self.titles.clear();Ok(())})())}
+    pub fn apply(&mut self,json:&str)->std::result::Result<(),JsValue>{js((||{let edits:Vec<Edit>=serde_json::from_str(json)?;self.project.apply(&edits)?;if edits.iter().any(|e|matches!(e,Edit::SetGenerator{..}|Edit::AddAsset{..}|Edit::RelinkAsset{..})){self.titles.clear();}Ok(())})())}
     pub fn timeline_drag(&self,id:&str,kind:&str,desired:f64,track:i32,threshold:f64,playhead:f64,snap:bool)->std::result::Result<String,JsValue>{js((||{
         let kind:crate::timeline::DragKind=serde_json::from_value(serde_json::Value::String(kind.into()))?;
         if !desired.is_finite()||desired.abs()>9007199254740991.0||desired.fract()!=0.0{bail!("Invalid drag time")}
@@ -142,6 +142,13 @@ pub fn blend_modes()->std::result::Result<String,JsValue>{js((||Ok(serde_json::t
 #[wasm_bindgen]
 pub fn raster_options()->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&serde_json::json!({"sampling":crate::raster::Sampling::ALL.iter().map(|m|serde_json::json!({"id":m,"name":m.label()})).collect::<Vec<_>>(),"masks":crate::raster::MaskKind::ALL.iter().map(|m|serde_json::json!({"id":m,"name":m.label()})).collect::<Vec<_>>()}))?))())}
 
+#[wasm_bindgen]
+pub fn title_preview(spec:&str,width:u32,height:u32,tick:f64,font:&[u8])->std::result::Result<Vec<u8>,JsValue>{js((||{
+    let title:crate::title::Title=serde_json::from_str(spec)?;
+    let raster=crate::title::TitleRaster::new(&title,width,height,font)?;
+    let img=raster.render_at(tick_value(tick)?);
+    Ok(img.into_raw())
+})())}
 #[wasm_bindgen]
 pub fn generator_options()->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&serde_json::json!({"default":crate::generator::Generator::default(),"title_default":crate::title::Title::default(),"shapes":crate::generator::Shape::ALL.iter().map(|m|serde_json::json!({"id":m,"name":m.label()})).collect::<Vec<_>>(),"fills":crate::generator::FillKind::ALL.iter().map(|m|serde_json::json!({"id":m,"name":m.label()})).collect::<Vec<_>>()}))?))())}
 
