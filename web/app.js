@@ -93,6 +93,9 @@ function refresh(){
   $("duration-seconds").value=p.duration/T;
   $("undo").disabled=!undoStack.length;$("redo").disabled=!redoStack.length;
   if(selected&&!p.clips.some(c=>c.id===selected))selected=null;
+  const captionSource=$("caption-source"),priorSource=captionSource.value;captionSource.replaceChildren(new Option("Timeline ticks (no clip)",""));
+  for(const c of p.clips){const asset=p.assets[c.asset];if(asset.kind==="audio"||asset.has_audio)captionSource.append(new Option(asset.path+" · "+(c.start/T).toFixed(2)+"s · "+c.id,c.id));}
+  captionSource.value=[...captionSource.options].some(o=>o.value===priorSource)?priorSource:"";
   $("shutter-samples").value=p.motion_blur.samples;$("shutter-angle").value=p.motion_blur.shutter_angle;
   updateTransport(p);$("asset-count").textContent=Object.keys(p.assets).length+" assets";
   $("assets").replaceChildren();sourceViewer?.render();
@@ -344,7 +347,7 @@ async function boot(){
     const generation=projectGeneration,source=await file.text();if(generation!==projectGeneration)throw Error("Project changed during import; try again");
     const font=fonts.get(defaultFont);if(!font)throw Error("Select an available default font in the Fonts tab");
     const opts={prefix:id("speech"),max_words:Number($("caption-count").value),font_id:defaultFont,style:{size_ratio:Number($("caption-size").value)/100,word_pop:Number($("caption-pop").value)/100,shadow_opacity:160,highlight:[1,3,5].map(i=>parseInt($("caption-highlight").value.slice(i,i+2),16))}};
-    const ops=JSON.parse(engine.caption_edits(source,JSON.stringify(opts),font));edit(ops);status("Created "+ops.length+" editable caption groups");
+    const ops=JSON.parse(engine.caption_edits(source,JSON.stringify(opts),font,$("caption-source").value,$("caption-experimental").checked));edit(ops);status("Created "+ops.length+" editable caption groups");
   }catch(e){status(String(e));}};
   window.editorTest={getProject:()=>JSON.parse(engine.json()),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()],defaultFont:()=>defaultFont,mixAudio:()=>audio.mix(engine,model(),media),presets:()=>animationPanel.catalog};
   document.body.dataset.ready="true";
