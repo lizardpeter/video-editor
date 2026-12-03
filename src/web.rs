@@ -237,3 +237,16 @@ pub fn sample_curve_range(curve:&str,start:f64,end:f64,count:u32)->std::result::
  if !c.valid()||b<a||!(2..=4096).contains(&count){bail!("Invalid curve sampling range")}
  Ok((0..count).map(|i|c.sample(a+((i128::from(b-a)*i128::from(i))/i128::from(count-1)) as i64)).collect())
 })())}
+
+
+#[wasm_bindgen]
+pub struct PortableAnimation{inner:crate::animated_image::Animation}
+#[wasm_bindgen]
+impl PortableAnimation{
+ #[wasm_bindgen(constructor)]
+ pub fn new(bytes:&[u8])->std::result::Result<PortableAnimation,JsValue>{js((||Ok(Self{inner:crate::animated_image::Animation::decode(bytes)?}))())}
+ pub fn duration_ticks(&self)->f64{self.inner.duration() as f64}
+ pub fn width(&self)->u32{self.inner.dimensions().0}
+ pub fn height(&self)->u32{self.inner.dimensions().1}
+ pub fn rgba(&self,tick:f64)->std::result::Result<Vec<u8>,JsValue>{js((||Ok(self.inner.frame(tick_value(tick)?).as_raw().clone()))())}
+}
