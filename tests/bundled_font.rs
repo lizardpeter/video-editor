@@ -115,7 +115,7 @@ fn bundled_futura_identity_import_shape_and_raster(){
 #[test]fn caption_glow_and_shadow_follow_word_animation(){
     let bytes=BUNDLED_FONTS.iter().find(|(name,_)|name.ends_with("Futura Condensed Extra Bold.otf")).unwrap().1;
     let mut cap=Caption{id:"glow".into(),font_id:None,style:Default::default(),words:vec![Word{text:"Zombies".into(),start:0,end:240000}]};
-    cap.style.word_pop=0.3;cap.style.size_ratio=0.10;cap.style.glow=[0,180,255,220];cap.style.glow_strength=200;cap.style.glow_blur_em=0.15;
+    cap.style.word_pop=0.3;cap.style.size_ratio=0.10;cap.style.auto_fit=true;cap.style.glow=[0,180,255,220];cap.style.glow_strength=200;cap.style.glow_blur_em=0.15;
     cap.style.shadow=[120,0,255];cap.style.shadow_opacity=180;cap.style.shadow_blur_em=0.08;cap.style.shadow_x_em=0.10;cap.style.shadow_y_em=0.20;
     let r=CaptionRaster::from_bytes(&cap,bytes,1080,1920).unwrap();
     let a=r.render_at(0);let b=r.render_at(24000);
@@ -123,4 +123,28 @@ fn bundled_futura_identity_import_shape_and_raster(){
     assert!(blue(&a)>0&&blue(&b)>0);assert_ne!(a,b);assert_eq!(a.dimensions(),b.dimensions());assert_eq!(b,r.render_at(24000));
     cap.style.glow[3]=0;cap.style.shadow_opacity=0;
     let bare=CaptionRaster::from_bytes(&cap,bytes,1080,1920).unwrap().render_at(0);assert_eq!(blue(&bare),0);
+}
+
+#[test]fn caption_tracking_and_word_spacing_preserve_timing_and_expand_layout(){
+    let bytes=BUNDLED_FONTS.iter().find(|(name,_)|name.ends_with("Futura Condensed Extra Bold.otf")).unwrap().1;
+    let mut cap=Caption{id:"spacing".into(),font_id:None,style:Default::default(),words:vec![
+        Word{text:"Zombies".into(),start:0,end:120000},Word{text:"RETURN".into(),start:120000,end:240000}
+    ]};
+    cap.style.size_ratio=0.08;cap.style.outline_em=0.12;
+    let base=CaptionRaster::from_bytes(&cap,bytes,1920,1080).unwrap();
+    cap.style.tracking_em=0.12;
+    let tracked=CaptionRaster::from_bytes(&cap,bytes,1920,1080).unwrap();
+    assert!(tracked.width>base.width+80);
+    cap.style.word_spacing_em=0.65;
+    let spaced=CaptionRaster::from_bytes(&cap,bytes,1920,1080).unwrap();
+    assert!(spaced.width>tracked.width+20);
+    assert_eq!(spaced.height,tracked.height);
+    let a=spaced.render_at(0);let b=spaced.render_at(120000);
+    assert_ne!(a,b);assert_eq!(a,spaced.render_at(0));assert_eq!(a.dimensions(),b.dimensions());
+    cap.style.auto_fit=true;cap.style.max_lines=1;
+    let portrait=CaptionRaster::from_bytes(&cap,bytes,360,640).unwrap();
+    assert!(portrait.width<=360);
+    let default:video_editor::CaptionStyle=serde_json::from_str("{}").unwrap();
+    assert_eq!(default.tracking_em,0.0);assert_eq!(default.word_spacing_em,0.30);
+    cap.style.tracking_em=0.6;assert!(!cap.style.valid());
 }
