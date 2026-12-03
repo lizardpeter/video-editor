@@ -76,3 +76,18 @@ fn bundled_futura_identity_import_shape_and_raster(){
     assert!(CaptionPop::Punch.sample(0.22)>CaptionPop::Sine.sample(0.22));
     assert_ne!(CaptionPop::Spring.sample(0.4),CaptionPop::Sine.sample(0.4));
 }
+
+#[test]fn group_transition_is_seekable_and_preserves_layout(){
+    let bytes=BUNDLED_FONTS.iter().find(|(name,_)|name.ends_with("Futura Condensed Extra Bold.otf")).unwrap().1;
+    let cap=Caption{id:"creator".into(),font_id:None,style:video_editor::CaptionPreset::Creator.style(),words:vec![
+        Word{text:"HELLO".into(),start:0,end:120000},Word{text:"WORLD".into(),start:120000,end:240000}
+    ]};
+    let r=CaptionRaster::from_bytes(&cap,bytes,1080,1920).unwrap();
+    let first=r.render_at(0);let mid=r.render_at(8000);let settled=r.render_at(30000);let exiting=r.render_at(235000);
+    assert!(first.pixels().all(|p|p[3]==0));
+    assert!(mid.pixels().any(|p|p[3]>0));assert!(mid.pixels().all(|p|p[3]<255));
+    assert!(settled.pixels().any(|p|p[3]==255));
+    assert!(exiting.pixels().any(|p|p[3]>0));assert!(exiting.pixels().all(|p|p[3]<255));
+    assert_eq!(first.dimensions(),settled.dimensions());assert_eq!(mid,r.render_at(8000));
+    assert!(r.render_at(240000).pixels().all(|p|p[3]==0));
+}
