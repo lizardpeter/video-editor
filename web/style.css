@@ -25,3 +25,5 @@ h2{font-size:12px;font-weight:650;margin:0 0 10px}.media-actions{display:flex;fl
 .clip-waveform{position:absolute;bottom:1px;left:3px;width:calc(100% - 6px);height:23px;pointer-events:none;opacity:.8}.clip:has(.clip-waveform){padding-bottom:23px}.clip-thumb{width:38px;height:30px;object-fit:cover;margin-right:6px;vertical-align:middle;border-radius:2px;pointer-events:none}.clip[data-kind=audio] .clip-waveform{height:25px}.clip .trim-handle{z-index:2}
 
 .value-graph-panel{margin:12px 0;border-top:1px solid #3c3e40;padding-top:10px}.value-curve-graph{width:100%;height:auto;display:block;touch-action:none;border:1px solid #47494d;border-radius:4px;cursor:crosshair}.key-list{max-height:180px;overflow:auto}.key-list-row{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:4px 0}.key-list-row input{width:100%;min-width:0;padding:4px;font-variant-numeric:tabular-nums}
+
+.motion-layer-card{border:1px solid #41444a;border-radius:5px;padding:8px;margin:6px 0;background:#222428}.motion-layer-card strong{display:block;font-size:12px;margin-bottom:5px}.motion-layer-card .hint{overflow-wrap:anywhere}.motion-layer-card button{margin-top:5px;margin-right:4px}

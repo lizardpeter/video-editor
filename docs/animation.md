@@ -62,3 +62,17 @@ DampedSpring solves the classical unit-mass oscillator from rest, with damping r
 References: Adobe After Effects speed/keyframe influence https://helpx.adobe.com/after-effects/desktop/animate-in-after-effects/speed-between-keyframes/speed.html ; GSAP easing families https://gsap.com/docs/v3/Eases/ ; Apple WWDC23 spring design https://developer.apple.com/videos/play/wwdc2023/10158/ .
 
 Native and browser curve editors now display a value/progress graph or normalized signed speed graph and allow direct editing of influence, endpoint velocities, damping ratio and natural cycles. Select a studio curve then use Edit selected curve parameters to copy the named definition into editable fields; the named preset is not modified. Peak speed and halfway completion are displayed. Browser users can save edited definitions as reusable JSON packs; native users can write compatible pack files or capture clip keyframes.
+
+## Independent motion layers
+
+The default preset application in native and web editors now creates an independent animation layer rather than replacing a property's base keyframes. Layers have ID, name, enable state, weight (0..1), a clip-local time window and explicit hold-before/hold-after flags (both off by default). Each track uses additive offsets, multiplicative factors or absolute overrides. Canvas-relative position converts to pixel offsets when the recipe is applied. Evaluate the base curve first and then each property layer in insertion order. Relative offsets add, factors multiply, and absolute values interpolate from the prior result using layer weight. Non-active layers pass through unchanged; discontinuities are possible if a non-neutral endpoint is not held. Separate clip entrances, exits, emphasis, camera movements and audio layers can overlap without destroying base keys. Source media is untouched.
+
+Each layer's actual keys and easing are serialized, not a reference to an external preset. Trim/split shifts all time domains exactly, preserving inherited keys; duplicate clones the layer stack. Retime scales all key times (integer rounding) and rejects key collisions or windows outside the current clip. Controls are atomic and respect track locking. The property inspector edits the base while the compositor, actual value graph and audio mixer sample the composed result. Capturing a flat keyframe preset from layered animation is rejected explicitly, not approximated.
+
+```sh
+video-editor preset-apply project.json clip-1 studio.title-rise --layer entrance --length 144000
+video-editor preset-apply project.json clip-1 motion.cinematic-drift --layer camera --length 480000 --weight 0.6
+video-editor motion-layers project.json clip-1
+```
+
+Agent operations: add_motion_layer (with typed tracks), set_motion_layer (settings), retime_motion_layer (start/end), remove_motion_layer. Layers are supported by the native-media and WASM engines; the legacy FFmpeg reference renderer rejects them. At most 32 layers per scalar curve and 64 groups per clip.

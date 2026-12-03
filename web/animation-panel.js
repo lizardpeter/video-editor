@@ -1,5 +1,5 @@
 // Shared WASM evaluator; UI never approximates easing with JavaScript.
-import {sample_curve,sample_easing,sample_easing_speed,merge_presets,animation_properties} from "./pkg/video_editor.js";
+import {sample_curve,sample_base_curve,sample_easing,sample_easing_speed,merge_presets,animation_properties} from "./pkg/video_editor.js";
 import {mountValueGraph} from "./value-graph.js";
 // Property IDs and ranges come directly from the Rust registry.
 const T=240000;
@@ -11,7 +11,7 @@ function button(parent,label,action){const b=node("button",label);b.onclick=acti
 export class AnimationPanel{
  constructor({catalog,engine,edit,status,saveCatalog,download}){
    this.properties=JSON.parse(animation_properties());this.catalog=catalog;this.engine=engine;this.edit=edit;this.status=status;this.saveCatalog=saveCatalog;this.download=download;
-   this.property="x";this.easing="studio.fast-settle";this.graphMode="speed";this.temporal={type:"temporal_bezier",outgoing_influence:.12,incoming_influence:.85,outgoing_velocity:0,incoming_velocity:0};this.spring={type:"damped_spring",damping_ratio:.72,cycles:2};this.custom={type:"cubic_bezier",x1:.2,y1:.0,x2:.3,y2:1};this.preset="pop-in";this.placement="start";this.duration=null;this.replace=false;this.name="My animation";this.id="custom.my-animation";
+   this.property="x";this.easing="studio.fast-settle";this.graphMode="speed";this.temporal={type:"temporal_bezier",outgoing_influence:.12,incoming_influence:.85,outgoing_velocity:0,incoming_velocity:0};this.spring={type:"damped_spring",damping_ratio:.72,cycles:2};this.custom={type:"cubic_bezier",x1:.2,y1:.0,x2:.3,y2:1};this.preset="pop-in";this.placement="start";this.duration=null;this.replace=false;this.applyMode="layer";this.layerWeight=1;this.holdBefore=false;this.holdAfter=false;this.name="My animation";this.id="custom.my-animation";
  }
  merge(pack){const next=JSON.parse(merge_presets(JSON.stringify(this.catalog),typeof pack==="string"?pack:JSON.stringify(pack)));this.catalog=next;this.saveCatalog(next);}
  mount(parent,p,clip,getTick){
@@ -26,9 +26,20 @@ export class AnimationPanel{
    pick.onchange=()=>{this.preset=pick.value;this.duration=this.catalog.animations[pick.value].duration_ms;duration.value=this.duration;};
    duration.onchange=()=>this.duration=Number(duration.value);
    const place=node("select");for(const [v,n] of [["start","Clip start"],["playhead","Playhead"],["end","Clip end"]])place.append(option(v,n));place.value=this.placement;place.onchange=()=>this.placement=place.value;field(section,"Place",place);
-   const replace=node("input");replace.type="checkbox";replace.checked=this.replace;replace.onchange=()=>this.replace=replace.checked;field(section,"Replace existing keys",replace);
-   button(section,"Apply animation",run(()=>{const length=Math.round(Number(duration.value)*240);const offset=place.value==="end"?clip.duration-length:place.value==="playhead"?getTick():0;const ops=this.engine().preset_edits(JSON.stringify(this.catalog),clip.id,pick.value,offset,length,replace.checked);this.edit(JSON.parse(ops));this.status("Animation applied");}));
-   const hint=node("p","Only the preset's properties change. Existing keys require explicit replacement; endpoints hold outside the chosen window.");hint.className="hint";section.append(hint);
+   const applyMode=node("select");applyMode.append(option("layer","Independent animation layer"),option("base","Base keyframes"));applyMode.value=this.applyMode;field(section,"Apply mode",applyMode);
+   const layerControls=node("div"),baseControls=node("div");section.append(layerControls,baseControls);
+   const replace=node("input");replace.type="checkbox";replace.checked=this.replace;replace.onchange=()=>this.replace=replace.checked;field(baseControls,"Replace existing base keys",replace);
+   const weight=number(this.layerWeight*100,0,100,1);field(layerControls,"Layer weight (%)",weight);weight.onchange=()=>this.layerWeight=Number(weight.value)/100;
+   const before=node("input"),after=node("input");before.type=after.type="checkbox";before.checked=this.holdBefore;after.checked=this.holdAfter;before.onchange=()=>this.holdBefore=before.checked;after.onchange=()=>this.holdAfter=after.checked;
+   field(layerControls,"Hold before window",before);field(layerControls,"Hold after window",after);
+   const showMode=()=>{layerControls.hidden=applyMode.value!=="layer";baseControls.hidden=applyMode.value!=="base";};applyMode.onchange=()=>{this.applyMode=applyMode.value;showMode();};showMode();
+   const apply=()=>{const length=Math.round(Number(duration.value)*240);const offset=place.value==="end"?clip.duration-length:place.value==="playhead"?getTick():0;const cat=JSON.stringify(this.catalog);let ops;
+      if(applyMode.value==="layer"){const id="motion-"+crypto.randomUUID();ops=this.engine().preset_layer_edits(cat,clip.id,pick.value,id,offset,length,JSON.stringify({name:this.catalog.animations[pick.value].name,enabled:true,weight:Number(weight.value)/100,hold_before:before.checked,hold_after:after.checked}));}
+      else ops=this.engine().preset_edits(cat,clip.id,pick.value,offset,length,replace.checked);
+      this.edit(JSON.parse(ops));this.status(applyMode.value==="layer"?"Independent motion layer added":"Base animation applied");};
+   button(section,"Apply animation",run(apply));
+   const hint=node("p","Layers keep base keys intact. Relative moves add, scales multiply, absolute tracks override at their selected weight. Layers normally affect only their time window.");hint.className="hint";section.append(hint);
+   mountMotionLayers(section,{clip,engine:this.engine,edit:this.edit,status:this.status});
    section.append(node("h2","Curve editor"));
    const property=node("select");for(const prop of this.properties)property.append(option(prop.id,prop.name));property.value=this.property;field(section,"Property",property);
    const value=number(0,-1000000,1000000,.01);field(section,"Key value",value);
@@ -72,7 +83,7 @@ export class AnimationPanel{
    curveCanvas.onpointerdown=e=>{if(ease.value!=="custom"||this.graphMode==="speed")return;const box=curveCanvas.getBoundingClientRect(),x=(e.clientX-box.left)*curveCanvas.width/box.width,y=(e.clientY-box.top)*curveCanvas.height/box.height;const g=draw();const distances=[1,2].map(i=>Math.hypot(g.X(this.custom["x"+i])-x,g.Y(this.custom["y"+i])-y));const i=distances[0]<distances[1]?1:2;if(distances[i-1]>25)return;drag=i;dragScale=g;curveCanvas.setPointerCapture(e.pointerId);};
    curveCanvas.onpointermove=e=>{if(!drag)return;const box=curveCanvas.getBoundingClientRect(),x=(e.clientX-box.left)*curveCanvas.width/box.width,y=(e.clientY-box.top)*curveCanvas.height/box.height;const g=dragScale;this.custom={...this.custom,["x"+drag]:Math.max(0,Math.min(1,(x-18)/(curveCanvas.width-36))),["y"+drag]:Math.max(-2,Math.min(3,g.low+(curveCanvas.height-16-y)/(curveCanvas.height-32)*(g.high-g.low)))};for(const [name,input] of handleFields)input.value=this.custom[name].toFixed(3);draw();};
    curveCanvas.onpointerup=curveCanvas.onpointercancel=()=>{drag=null;dragScale=null;};
-   const setValue=()=>{const meta=this.properties.find(p=>p.id===property.value);value.min=meta.min;value.max=meta.max;value.value=Number(sample_curve(JSON.stringify(meta.path.length?meta.path.reduce((o,k)=>o[k],clip):clip[property.value]),getTick()).toFixed(5));};
+   const setValue=()=>{const meta=this.properties.find(p=>p.id===property.value);value.min=meta.min;value.max=meta.max;value.value=Number(sample_base_curve(JSON.stringify(meta.path.length?meta.path.reduce((o,k)=>o[k],clip):clip[property.value]),getTick()).toFixed(5));};
    const refreshGraph=mountValueGraph(section,{clip,meta:()=>this.properties.find(p=>p.id===property.value),getTick,edit:this.edit,status:this.status});
    property.onchange=()=>{this.property=property.value;setValue();refreshGraph();};
    graphMode.onchange=()=>{this.graphMode=graphMode.value;draw();};
@@ -95,5 +106,27 @@ export class AnimationPanel{
    button(section,"Save clip animation as preset",run(()=>{const pack=JSON.parse(this.engine().capture_preset(clip.id,id.value,name.value));savePack(pack);}));
    const file=node("input");file.type="file";file.accept=".json,application/json";field(section,"Import preset pack",file);file.onchange=async()=>{try{for(const f of file.files){if(f.size>2*1024*1024)throw Error("Preset pack too large");this.merge(await f.text());}this.status("Preset pack added");}catch(e){this.status(String(e));}finally{file.value="";}};
    setValue();draw();
+ }
+}
+
+function mountMotionLayers(parent,{clip,engine,edit,status}){
+ const root=node("section");root.className="motion-layers";root.append(node("h2","Motion layers"));parent.append(root);
+ const groups=JSON.parse(engine().motion_layers(clip.id));if(!groups.length){const p=node("p","No independent layers yet.");p.className="hint";root.append(p);return;}
+ const run=fn=>()=>{try{fn();}catch(e){status(String(e));}};
+ for(const group of groups){
+   const box=node("div");box.className="motion-layer-card";root.append(box);
+   const title=node("strong",group.settings.name);box.append(title);
+   const info=node("p",group.properties.join(" · "));info.className="hint";box.append(info);
+   const name=node("input");name.value=group.settings.name;field(box,"Name",name);
+   const enabled=node("input");enabled.type="checkbox";enabled.checked=group.settings.enabled;field(box,"Enabled",enabled);
+   const weight=number(group.settings.weight*100,0,100,1);field(box,"Weight (%)",weight);
+   const before=node("input"),after=node("input");before.type=after.type="checkbox";before.checked=group.settings.hold_before;after.checked=group.settings.hold_after;field(box,"Hold before",before);field(box,"Hold after",after);
+   const start=number(group.start/T,0,clip.duration/T,.001),end=number(group.end/T,0,clip.duration/T,.001);field(box,"Start (s)",start);field(box,"End (s)",end);
+   button(box,"Update layer",run(()=>{
+     const ops=[{op:"set_motion_layer",id:clip.id,layer_id:group.id,settings:{name:name.value,enabled:enabled.checked,weight:Number(weight.value)/100,hold_before:before.checked,hold_after:after.checked}}];
+     const a=Math.round(Number(start.value)*T),b=Math.round(Number(end.value)*T);if(a!==group.start||b!==group.end)ops.push({op:"retime_motion_layer",id:clip.id,layer_id:group.id,start:a,end:b});
+     edit(ops);status("Motion layer updated");
+   }));
+   button(box,"Remove layer",run(()=>{edit([{op:"remove_motion_layer",id:clip.id,layer_id:group.id}]);status("Motion layer removed");}));
  }
 }

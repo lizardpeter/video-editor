@@ -43,10 +43,10 @@ pub fn properties(ui:&mut egui::Ui,c:&Clip,local:i64)->Vec<Edit>{
  ("Mask",&[Property::MaskLeft,Property::MaskTop,Property::MaskRight,Property::MaskBottom,Property::MaskFeather],false),
  ("Audio automation",&[Property::Volume,Property::Pan],false)];
  for (name,props,open) in groups{egui::CollapsingHeader::new(name).default_open(open).show(ui,|ui|{
-  for &property in props{let curve=property.get(c);let mut value=curve.sample(local);let key=curve.keys.iter().find(|k|k.tick==local);let (min,max)=property.range();ui.horizontal(|ui|{
-   ui.label(property.label());
+  for &property in props{let curve=property.get(c);let mut value=curve.base_sample(local);let key=curve.keys.iter().find(|k|k.tick==local);let (min,max)=property.range();ui.horizontal(|ui|{
+   ui.label(if curve.layers.is_empty(){property.label().to_owned()}else{format!("{} · base",property.label())});
    if ui.add(egui::DragValue::new(&mut value).range(min..=max).speed(if matches!(property,Property::X|Property::Y|Property::Rotation){1.0}else{0.01})).changed(){
-    if curve.keys.is_empty(){ops.push(Edit::SetCurve{id:c.id.clone(),property,curve:Curve::constant(value)});}
+    if curve.keys.is_empty(){let mut next=curve.clone();next.default=value;ops.push(Edit::SetCurve{id:c.id.clone(),property,curve:next});}
     else{ops.push(Edit::SetKeyframe{id:c.id.clone(),property,key:Keyframe{tick:local,value,easing:key.map(|k|k.easing).unwrap_or(Easing::Linear)}});}
    }
    if ui.button(if key.is_some(){"◆"}else{"◇"}).on_hover_text("Toggle keyframe at playhead").clicked(){ops.push(if key.is_some(){Edit::RemoveKeyframe{id:c.id.clone(),property,tick:local}}else{Edit::SetKeyframe{id:c.id.clone(),property,key:Keyframe{tick:local,value,easing:Easing::Linear}}});}

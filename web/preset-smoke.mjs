@@ -15,7 +15,15 @@ try{
  await page.getByRole("button",{name:"Insert",exact:true}).click();
  await page.locator("#timeline .clip").first().click();
  await page.getByRole("button",{name:"Apply animation",exact:true}).click();
- await page.waitForFunction(()=>window.editorTest.getProject().clips[0].scale_x.keys.length===2);
+ await page.waitForFunction(()=>window.editorTest.getProject().clips[0].scale_x.layers?.length===1);
+ assert.equal(await page.evaluate(()=>window.editorTest.getProject().clips[0].scale_x.keys.length),0);
+ await page.getByRole("button",{name:"Apply animation",exact:true}).click();
+ await page.waitForFunction(()=>window.editorTest.getProject().clips[0].scale_x.layers?.length===2);
+ await page.locator(".motion-layer-card").first().getByLabel("Weight (%)").fill("50");
+ await page.locator(".motion-layer-card").first().getByRole("button",{name:"Update layer"}).click();
+ await page.waitForFunction(()=>window.editorTest.getProject().clips[0].scale_x.layers[0].settings.weight===0.5);
+ await page.locator(".motion-layer-card").first().getByRole("button",{name:"Remove layer"}).click();
+ await page.waitForFunction(()=>window.editorTest.getProject().clips[0].scale_x.layers?.length===1);
  assert.ok(await page.locator(".curve-graph").isVisible());
  await page.getByRole("button",{name:"Edit selected curve parameters",exact:true}).click();
  await page.getByText("Incoming influence (%)",{exact:true}).waitFor();
