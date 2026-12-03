@@ -79,3 +79,24 @@ video-editor render examples/studio-motion.json studio-motion.mp4
 ```
 
 See [animation documentation](docs/animation.md) for reusable motion stacks, editing and capture.
+
+## Speech-synchronized subtitles
+
+The editor can import a transcript as an ordered JSON array of words in **project timeline ticks** (240,000 per second). Grouping is atomic, preserves timing and spelling, and rejects invalid or overlapping caption groups. The default style highlights the spoken word in yellow and gives it a 12% animated pop; every group remains editable. Set the maximum number of words per group, and optionally a pause threshold, maximum group duration, punctuation breaks and full caption style in a grouping options JSON. Choose the exact font hash using `font-list`.
+
+```sh
+video-editor caption-import project.json words.json --words-per-caption 3 --font-id 7b2a2ee8f09aa0b57ad689dac5a64efc4a04fc367684fce1600986d138619ef6
+video-editor render project.json captioned.mp4
+```
+
+Example transcript: `[{"text":"Hello","start":0,"end":60000},{"text":"world","start":60000,"end":120000}]`. In the browser, choose the default font in Fonts, then open Agent > Timed transcript captions and import that JSON. The browser can export WebM; use the native renderer for MP4.
+
+For automatic speech recognition, the optional Python adapter uses Faster Whisper and the native editor's mixed timeline audio (so cuts are already reflected in word timing). Install its dependency in a separate Python environment; model weights are downloaded or loaded from a local path. CPU INT8 and CUDA FP16 are supported, with automatic fallback from a CUDA runtime error. No font installation or system FFmpeg is required for the native editor.
+
+```sh
+python -m pip install faster-whisper
+python scripts/auto-caption.py target/release/video-editor project.json words.json --model large-v3 --device auto --words-per-caption 3 --font-id 7b2a2ee8f09aa0b57ad689dac5a64efc4a04fc367684fce1600986d138619ef6
+target/release/video-editor render project.json captioned.mp4
+```
+
+Use `--transcribe-only` to review/correct the JSON before importing. The transcript is retained if caption preflight fails. Word timings are ASR estimates; boundary repairs are counted explicitly. Run this after making timeline cuts, since captions are project-relative and do not automatically follow subsequent clip edits. The adapter is not bundled into the browser or standalone executables, and model inference is not yet part of CI. Native CI tests real media import, subtitle rasterization and MP4 export using a known transcript; web CI tests grouped imports, font selection and actual highlighted pixels.
