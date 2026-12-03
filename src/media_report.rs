@@ -51,7 +51,7 @@ fn parse_loudnorm(log:&str)->Result<Value>{
         "stream":"0:a:0"
     }))
 }
-fn loudness(path:&Path)->Result<Value>{
+pub fn loudness(path:&Path)->Result<Value>{
     let output=crate::media::command("ffmpeg")?
         .args(["-hide_banner","-nostdin","-nostats","-loglevel","info","-protocol_whitelist","file","-i"]).arg(path)
         .args(["-map","0:a:0","-vn","-sn","-dn","-af","loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json","-f","null","-"])
