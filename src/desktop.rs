@@ -193,9 +193,12 @@ impl eframe::App for Editor {
                 if rules!=self.p.ducking{self.edit(&[Edit::SetDucking{rules}]);}
                 ui.label("Linked word timings follow narration edits. Whole clip mode ducks during the entire clip.");
             });
-            ui.collapsing("Master audio effects",|ui|{
-                let mut settings=self.p.master_audio.clone();let mut remove=None;
-                ui.add_enabled_ui(idle,|ui|{
+            let effect_tracks:std::collections::BTreeSet<i32>=self.p.clips.iter().map(|c|c.track).chain(self.p.tracks.keys().copied()).chain(self.p.track_audio.keys().copied()).collect();
+            for target in std::iter::once(None).chain(effect_tracks.into_iter().map(Some)){
+            ui.push_id(("audio-effects",target),|ui|{ui.collapsing(target.map_or_else(||"Master audio effects".to_owned(),|t|format!("Track {t} audio effects")),|ui|{
+                let original=target.map_or_else(||self.p.master_audio.clone(),|t|self.p.track_audio.get(&t).cloned().unwrap_or_default());
+                let mut settings=original.clone();let mut remove=None;
+                ui.add_enabled_ui(idle&&!target.is_some_and(|t|self.p.track_locked(t)),|ui|{
                     for (i,b) in settings.eq.iter_mut().enumerate(){ui.push_id(("master-eq",i),|ui|{
                         ui.add(egui::DragValue::new(&mut b.hz).range(20.0..=20000.0).suffix(" Hz"));
                         ui.add(egui::DragValue::new(&mut b.q).range(0.1..=12.0).speed(0.1).prefix("Q "));
@@ -215,9 +218,10 @@ impl eframe::App for Editor {
                     ui.add(egui::DragValue::new(&mut l.release_ms).range(1.0..=5000.0).prefix("Release ").suffix(" ms"));
                 });
                 if let Some(i)=remove{settings.eq.remove(i);}
-                if settings!=self.p.master_audio{self.edit(&[Edit::SetMasterAudio{settings}]);}
+                if settings!=original{let op=match target{None=>Edit::SetMasterAudio{settings},Some(track)=>Edit::SetTrackAudio{track,settings}};self.edit(&[op]);}
                 ui.label("Post-mix stereo effects. Limiter is sample-peak, not true-peak.");
             });
+            });}
             ui.collapsing("Render quality",|ui|{
                 let mut settings=self.p.motion_blur;
                 ui.add_enabled_ui(idle,|ui|{ui.add(egui::Slider::new(&mut settings.samples,1..=16).text("Shutter samples"));ui.add(egui::Slider::new(&mut settings.shutter_angle,0..=360).text("Shutter angle"));});
