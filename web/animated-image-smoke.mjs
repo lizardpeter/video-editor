@@ -9,7 +9,8 @@ try{
  const page=await browser.newPage();
  await page.goto("http://127.0.0.1:8080/web/");
  await page.waitForSelector('body[data-ready="true"]',{timeout:60000});
- for(const [name,mimeType,base64] of fixtures){
+ for(const [name,mimeType,base64] of [...fixtures,...fixtures.map(([n,m,b])=>["fallback-"+n,m,b])]){
+   if(name.startsWith("fallback-"))await page.evaluate(()=>Object.defineProperty(window,"ImageDecoder",{value:undefined,configurable:true}));
    await page.locator("#import").setInputFiles({name,mimeType,buffer:Buffer.from(base64,"base64")});
    await page.waitForFunction(n=>Object.values(window.editorTest.getProject().assets).some(a=>a.path===n),name);
    const result=await page.evaluate(async n=>{
@@ -23,5 +24,9 @@ try{
    assert.equal(result.asset.kind,"video");assert.equal(result.asset.has_audio,false);assert.equal(result.asset.duration,72000);
    for(const [i,[pixel,alpha]] of result.frames.entries()){assert.deepEqual(pixel,i===2||i===3?[0,0,255,255]:[255,0,0,255]);assert.equal(alpha,0);}
  }
- console.log("Deterministic transparent GIF and WebP timeline import and reverse seeks passed");
+ await page.locator("#import").setInputFiles({name:"alpha.jxl",mimeType:"image/jxl",buffer:Buffer.from("/woYELASCBAQAHgASxiLFcIR4m2ouAvIAED83TahHklWbh6fBYcqHQ0A","base64")});
+ await page.waitForFunction(()=>Object.values(window.editorTest.getProject().assets).some(a=>a.path==="alpha.jxl"));
+ const jxl=await page.evaluate(async()=>{const [id,a]=Object.entries(window.editorTest.getProject().assets).find(([_,a])=>a.path==="alpha.jxl");const f=await window.editorTest.readMedia(id,0);return {asset:a,width:f.src_width,height:f.src_height,pixel:Array.from(f.rgba.slice(0,8)),transparent:f.rgba[11]};});
+ assert.equal(jxl.asset.kind,"image");assert.equal(jxl.asset.duration,1200000);assert.equal(jxl.width,4);assert.equal(jxl.height,4);assert.equal(jxl.pixel[3],128);assert.equal(jxl.pixel[7],255);assert.equal(jxl.transparent,0);assert.ok(jxl.pixel[0]>250&&jxl.pixel[6]>250,JSON.stringify(jxl));
+ console.log("Deterministic GIF/WebP native browser and portable decoder paths plus transparent JPEG XL passed");
 }finally{await browser.close();}
