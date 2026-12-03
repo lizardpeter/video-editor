@@ -56,6 +56,8 @@ enum Commands{
     #[cfg(feature="native-media")]
     RenderRange{project:PathBuf,output:PathBuf,#[arg(long)]full:bool,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     #[cfg(feature="native-media")]
+    RenderWebp{project:PathBuf,output:PathBuf,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
+    #[cfg(feature="native-media")]
     RenderAlpha{project:PathBuf,output:PathBuf,#[arg(long)]gif:bool,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     Preview{project:PathBuf,output:PathBuf,#[arg(long,default_value_t=0)]frame:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
 }
@@ -144,6 +146,8 @@ fn main()->Result<()>{
         Commands::Render{project,output,acceleration}=>render::render_with(&Project::load(&project)?,&project,&output,acceleration)?,
         #[cfg(feature="native-media")]
         Commands::RenderRange{project,output,full,acceleration}=>video_editor::native_render::render_range(&Project::load(&project)?,&project,&output,acceleration,full)?,
+        #[cfg(feature="native-media")]
+        Commands::RenderWebp{project,output,acceleration}=>video_editor::native_render::render_webp(&Project::load(&project)?,&project,&output,acceleration)?,
         #[cfg(feature="native-media")]
         Commands::RenderAlpha{project,output,gif,acceleration}=>video_editor::native_render::render_alpha_format(&Project::load(&project)?,&project,&output,acceleration,gif)?,
         Commands::Preview{project,output,frame,acceleration}=>render::preview_with(&Project::load(&project)?,&project,&output,frame,acceleration)?,
