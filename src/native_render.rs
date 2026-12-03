@@ -30,7 +30,7 @@ impl Source{
     }
 }
 pub struct Session{
-    project:Project,root:PathBuf,compositor:Compositor,mode:Acceleration,sources:BTreeMap<String,Source>,
+    project:Project,root:PathBuf,compositor:Compositor,mode:Acceleration,sources:BTreeMap<String,Source>,animations:BTreeMap<String,Option<crate::animated_image::Animation>>,
     captions:Vec<CaptionRaster>,generated:BTreeMap<String,RgbaImage>,titles:BTreeMap<String,crate::title::TitleRaster>,
 }
 impl Session{
@@ -41,7 +41,7 @@ impl Session{
             let library=crate::fonts::Library::portable()?;
             for c in &project.captions{captions.push(CaptionRaster::new(c,&library,project.width,project.height)?);}
         }
-        Ok(Self{project:project.clone(),root:project_root(path).canonicalize()?,compositor:Compositor::new(mode)?,mode,sources:BTreeMap::new(),captions,generated:BTreeMap::new(),titles:BTreeMap::new()})
+        Ok(Self{project:project.clone(),root:project_root(path).canonicalize()?,compositor:Compositor::new(mode)?,mode,sources:BTreeMap::new(),animations:BTreeMap::new(),captions,generated:BTreeMap::new(),titles:BTreeMap::new()})
     }
     pub fn backend(&self)->&Backend{self.compositor.backend()}
     pub fn frame(&mut self,frame:u64)->Result<RgbaImage>{
@@ -62,7 +62,7 @@ impl Session{
         let active=p.active_clips(tick);
         let ids:BTreeSet<_>=active.iter().map(|c|c.id.as_str()).collect();
         self.sources.retain(|id,_|ids.contains(id.as_str()));
-        let active_assets:BTreeSet<_>=active.iter().map(|c|c.asset.as_str()).collect();self.generated.retain(|id,_|active_assets.contains(id.as_str()));self.titles.retain(|id,_|active_assets.contains(id.as_str()));
+        let active_assets:BTreeSet<_>=active.iter().map(|c|c.asset.as_str()).collect();self.generated.retain(|id,_|active_assets.contains(id.as_str()));self.animations.retain(|id,_|active_assets.contains(id.as_str()));self.titles.retain(|id,_|active_assets.contains(id.as_str()));
         let mut images:Vec<(RgbaImage,i32,i32,u32,u32,u8,i32,i32,crate::color::Matrix,crate::color::BlendMode,crate::raster::Raster)>=vec![];
         for c in active{
             let a=&p.assets[&c.asset];if a.kind==MediaKind::Audio||!p.track_visible(c.track){continue}
@@ -86,9 +86,12 @@ impl Session{
                     self.generated[&c.asset].clone()
                 }
             }else{
+                if !self.animations.contains_key(&c.asset){let animation=crate::animated_image::open(&self.root.join(&a.path))?;self.animations.insert(c.asset.clone(),animation);}
+                if let Some(animation)=&self.animations[&c.asset]{animation.frame(if a.kind==MediaKind::Image{0}else{c.source_in+local}).clone()}else{
                 if !self.sources.contains_key(&c.id){self.sources.insert(c.id.clone(),Source::open(&self.root.join(&a.path),self.mode!=Acceleration::Cpu&&a.kind==MediaKind::Video)?);}
                 let f=self.sources.get_mut(&c.id).unwrap().at(c.source_in+local,a.kind==MediaKind::Image)?;
                 RgbaImage::from_raw(f.width(),f.height(),f.rgba().to_vec()).context("Invalid frame buffer")?
+                }
             };
             let sample=crate::frame_plan::Sample::from_clip(c,tick);
             if let Some(g)=sample.geometry(p.width,p.height,img.width(),img.height())?{images.push((img,g.x,g.y,g.width,g.height,g.opacity,g.cos_q,g.sin_q,g.color,crate::color::BlendMode::from_code(g.blend_code)?,g.raster));}
