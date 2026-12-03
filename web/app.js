@@ -340,7 +340,7 @@ function setFrame(f){const next=Math.max(0,Math.min(maxFrame(),f));if(next===fra
 function outputPlan(p=model()){
   return deliveryPlan(p,{size:$("out-size").value,width:Number($("out-width").value),height:Number($("out-height").value),rate:$("out-fps").value,range:$("out-range").value,from:Number($("out-in").value),to:Number($("out-out").value)});
 }
-const profileFields={size:"out-size",width:"out-width",height:"out-height",rate:"out-fps",backend:"out-backend",format:"out-format",codec:"out-codec",bitrate:"out-bitrate",rateMode:"out-rate",latency:"out-latency",accel:"out-accel",keyframe:"out-keyframe",crf:"out-crf",preset:"out-preset",audioBitrate:"out-audio-bitrate",audio:"out-audio"};
+const profileFields={fit:"out-fit",size:"out-size",width:"out-width",height:"out-height",rate:"out-fps",backend:"out-backend",format:"out-format",codec:"out-codec",bitrate:"out-bitrate",rateMode:"out-rate",latency:"out-latency",accel:"out-accel",keyframe:"out-keyframe",crf:"out-crf",preset:"out-preset",audioBitrate:"out-audio-bitrate",audio:"out-audio"};
 let customDeliveryProfiles=[];
 function readDeliveryProfile(){
   const fields={};
@@ -373,19 +373,19 @@ function refreshOutputPlan(){
     $("out-plan-summary").textContent="Output: "+q.width+" × "+q.height+" · "+Number((q.fpsNum/q.fpsDen).toFixed(3))+" fps · "+q.frames+" frames · "+(q.frames*q.fpsDen/q.fpsNum).toFixed(3)+" s"+($("out-backend").value==="ffmpeg"?" · "+(size/1048576).toFixed(1)+" MiB raw staging":"");
     const p=model(),settings=outputSettings(),estimate=deliveryEstimate(q,settings,hasDeliveryAudio(p,q,settings,deliveryAudibleTracks()));
     const details=["Project: "+p.width+" × "+p.height];
-    if(q.width!==p.width||q.height!==p.height){const fit=fitGeometry(p.width,p.height,q.width,q.height);details.push("Fitted picture: "+fit.width+" × "+fit.height);if(fit.width!==q.width||fit.height!==q.height)details.push("Black bars");}
+    if(q.width!==p.width||q.height!==p.height){const fit=fitGeometry(p.width,p.height,q.width,q.height,settings.fitMode);details.push("Scaled picture: "+fit.width+" × "+fit.height);if(fit.width!==q.width||fit.height!==q.height)details.push(settings.fitMode==="fill"?"Center crop":"Black bars");}
     details.push(estimate.estimatedBytes===null?"File size depends on content and quality":"Estimated file size: "+(estimate.estimatedBytes/1048576).toFixed(2)+" MiB (target bitrate, not guaranteed)");
     if(estimate.audioBitrate)details.push("Audio included");
     if(settings.backend==="ffmpeg"&&estimate.rawBytes>256*1024*1024)details.push("Exceeds FFmpeg raw staging limit");
     $("out-estimate").textContent=details.join(" · ");
   }catch(e){$("out-plan-summary").textContent=String(e);$("out-estimate").textContent="";}
 }
-async function deliveryPixels(f,generation,p,q,signal){
+async function deliveryPixels(f,generation,p,q,signal,fitMode){
   const ticks=JSON.parse(engine.delivery_ticks(f,q.fpsNum,q.fpsDen,q.start,q.end));
   const result=await sampledPixels(ticks,generation,p,signal);
   if(q.width===p.width&&q.height===p.height)return result.rgba;
   signal?.throwIfAborted();
-  return comp.compose(q.width,q.height,[{src_width:p.width,src_height:p.height,rgba:result.rgba,...fitGeometry(p.width,p.height,q.width,q.height),opacity:255}]);
+  return comp.compose(q.width,q.height,[{src_width:p.width,src_height:p.height,rgba:result.rgba,...fitGeometry(p.width,p.height,q.width,q.height,fitMode),opacity:255}]);
 }
 function outputControls(){
   const ff=$("out-backend").value==="ffmpeg";
@@ -401,13 +401,13 @@ function outputControls(){
   $("out-bitrate").disabled=mov;
   $("out-audio-bitrate").disabled=mov||!$("out-audio").checked;
   refreshOutputPlan();
-  $("out-hint").textContent=ff?"Local single-thread FFmpeg; no workers. Encoding blocks the page and cannot be cancelled during the synchronous encode. Short jobs only (256 MiB raw staging).":"Local WebCodecs; hardware when available. MP4 audio requires device AAC support. Output dimensions fit the project without stretching.";
+  $("out-hint").textContent=ff?"Local single-thread FFmpeg; no workers. Encoding blocks the page and cannot be cancelled during the synchronous encode. Short jobs only (256 MiB raw staging).":"Local WebCodecs; hardware when available. MP4 audio requires device AAC support. Output framing fits or center-crops the project without stretching.";
 }
 function outputSettings(){
   const backend=$("out-backend").value,format=$("out-format").value;
   const bitrate=Number($("out-bitrate").value),audioBitrate=Math.round(Number($("out-audio-bitrate").value)*1000);
   const name=$("out-name").value.trim().replace(/[\\/:*?"<>|\x00-\x1f]/g,"_").replace(/\.(mp4|mov|webm)$/i,"")||"output";
-  return {backend,format,name,includeAudio:$("out-audio").checked,bitrate:bitrate===0?null:Math.round(bitrate*1000000),audioBitrate,codecChoice:$("out-codec").value,bitrateMode:$("out-rate").value,latencyMode:$("out-latency").value,mode:$("out-accel").value,keyframeSeconds:Number($("out-keyframe").value),quality:Number($("out-crf").value),preset:$("out-preset").value};
+  return {backend,format,name,fitMode:$("out-fit").value,includeAudio:$("out-audio").checked,bitrate:bitrate===0?null:Math.round(bitrate*1000000),audioBitrate,codecChoice:$("out-codec").value,bitrateMode:$("out-rate").value,latencyMode:$("out-latency").value,mode:$("out-accel").value,keyframeSeconds:Number($("out-keyframe").value),quality:Number($("out-crf").value),preset:$("out-preset").value};
 }
 let lastVideoExport=null;
 function showExportResult(){
@@ -438,11 +438,12 @@ async function startExport(){
   try{
     while(busy)await new Promise(r=>setTimeout(r,10));
     const p=model(),generation=projectGeneration,settings=outputSettings(),q=outputPlan(p);
+    fitGeometry(p.width,p.height,q.width,q.height,settings.fitMode);
     const hasAudio=hasDeliveryAudio(p,q,settings,deliveryAudibleTracks());
     const pcm=hasAudio?await audio.mix(engine,p,media,(n,total)=>status("Mixing audio "+Math.round(n*100/total)+"%"),controller.signal,q):null;
     const encode=settings.backend==="ffmpeg"?exportFFmpeg:exportVideo;
     const result=await encode({...settings,pcm,width:q.width,height:q.height,fpsNum:q.fpsNum,fpsDen:q.fpsDen,frames:q.frames,signal:controller.signal,
-      render:async f=>deliveryPixels(f,generation,p,q,controller.signal),
+      render:async f=>deliveryPixels(f,generation,p,q,controller.signal,settings.fitMode),
       progress:({frame,frames,codec,preference,phase})=>status(phase?phase+(frame?" "+frame+"/"+frames:""):"Exporting "+frame+"/"+frames+" · "+codec+" · "+preference)});
     publishVideoExport(result,settings.name+"."+result.extension,hasAudio,q);status(result.extension.toUpperCase()+" export complete · "+result.frames+" frames"+(hasAudio?" · audio":" · silent"));
   }catch(e){status(controller.signal.aborted?"Export cancelled":String(e));}
@@ -496,7 +497,7 @@ async function boot(){
     try{const next=customDeliveryProfiles.filter(p=>p.id!==id);if(next.length===customDeliveryProfiles.length)return;if(library)await library.set("deliveryProfiles",next);customDeliveryProfiles=next;refreshDeliveryProfiles();$("out-profile-status").textContent="Saved preset deleted.";}
     catch(e){$("out-profile-status").textContent=String(e);control.disabled=false;}
   };
-  for(const key of ["out-backend","out-format","out-audio","out-size","out-width","out-height","out-fps","out-range","out-in","out-out","out-bitrate","out-audio-bitrate","out-codec","out-rate","out-latency","out-accel","out-keyframe","out-crf","out-preset"])$(key).onchange=outputControls;
+  for(const key of ["out-backend","out-format","out-audio","out-size","out-width","out-height","out-fit","out-fps","out-range","out-in","out-out","out-bitrate","out-audio-bitrate","out-codec","out-rate","out-latency","out-accel","out-keyframe","out-crf","out-preset"])$(key).onchange=outputControls;
   for(const [key,target] of [["out-mark-in","out-in"],["out-mark-out","out-out"]])$(key).onclick=()=>{$(target).value=(Math.floor(frame*T*model().fps.den/model().fps.num)/T).toFixed(6);outputControls();};outputControls();
   $("out-probe").onclick=async()=>{const p=model(),settings=outputSettings();$("out-probe").disabled=true;try{const q=outputPlan(p);const result=await probeOutput({...settings,width:q.width,height:q.height,fpsNum:q.fpsNum,fpsDen:q.fpsDen});$("out-capabilities").textContent=Object.entries(result.video).map(([key,ok])=>key.toUpperCase()+": "+(ok?"supported":"unavailable")).join(" · ")+" · Audio: "+(result.audio?"supported":"unavailable");}catch(e){status(String(e));}finally{$("out-probe").disabled=$("out-backend").value==="ffmpeg";}};
   mountWorkspace();scopesPanel=new ScopesPanel();scopesPanel.refresh=()=>{if(!busy&&displayedFrame===frame){scopesPanel.draw(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,true);}else request();};
