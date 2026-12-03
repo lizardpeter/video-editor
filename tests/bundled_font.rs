@@ -195,3 +195,22 @@ fn bundled_futura_identity_import_shape_and_raster(){
     assert!((0.6..=1.0).contains(&cap.style.glow_modulation(20000)));
     assert_eq!(video_editor::CaptionStyle::default().core_glow[3],0);
 }
+
+#[test]fn light_spill_brightens_video_without_replacing_pixels(){
+    use video_editor::{color::BlendMode,compositor::{cpu,Layer,ROT_Q}};
+    let bytes=BUNDLED_FONTS.iter().find(|(name,_)|name.ends_with("Futura Condensed Extra Bold.otf")).unwrap().1;
+    let mut style=video_editor::CaptionPreset::NeonCyan.style();style.spill_strength=100;style.word_pop=0.0;
+    let mut cap=Caption{id:"spill".into(),font_id:None,style,words:vec![Word{text:"NEON".into(),start:0,end:240000}]};
+    let r=CaptionRaster::from_bytes(&cap,bytes,1280,720).unwrap();
+    let emission=r.light_spill_at(12000).unwrap();
+    assert_eq!(emission,r.light_spill_at(12000).unwrap());assert!(r.light_spill_at(240000).is_none());
+    let w=emission.width();let h=emission.height();
+    let backdrop=image::RgbaImage::from_pixel(w,h,image::Rgba([64,80,100,255]));
+    let layer=|image,blend|Layer{image,x:0,y:0,width:w,height:h,opacity:255,cos_q:ROT_Q,sin_q:0,color:Default::default(),blend,raster:Default::default()};
+    let lit=cpu(w,h,&[layer(&backdrop,BlendMode::Normal),layer(&emission,BlendMode::LinearAdd)]).unwrap();
+    assert!(lit.pixels().all(|p|p[0]>=64&&p[1]>=80&&p[2]>=100));
+    assert!(lit.pixels().zip(emission.pixels()).any(|(p,e)|e[3]>0&&e[3]<64&&p[2]>100));
+    assert!(lit.pixels().zip(emission.pixels()).all(|(p,e)|e[3]!=0||p.0==[64,80,100,255]));
+    cap.style.spill_strength=0;
+    assert!(CaptionRaster::from_bytes(&cap,bytes,1280,720).unwrap().light_spill_at(12000).is_none());
+}
