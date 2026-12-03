@@ -48,6 +48,7 @@ impl Animation{
   Ok(out)
  }
  pub fn frame_count(&self)->usize{self.frames.len()}
+ pub fn memory_bytes(&self)->usize{self.frames.iter().map(|f|f.as_raw().len()).sum()}
  pub fn duration(&self)->i64{*self.ends.last().unwrap()}
  pub fn dimensions(&self)->(u32,u32){self.frames[0].dimensions()}
  pub fn frame(&self,tick:i64)->&RgbaImage{&self.frames[self.ends.partition_point(|&end|end<=tick).min(self.frames.len()-1)]}
@@ -56,9 +57,24 @@ impl Animation{
 pub fn open(path:&std::path::Path)->Result<Option<Animation>>{
  use std::io::Read;
  let mut f=std::fs::File::open(path)?;
- let mut header=[0;32];let n=f.read(&mut header)?;
+ let mut header=[0;32];let mut n=0;while n<header.len(){let read=f.read(&mut header[n..])?;if read==0{break}n+=read;}
  if detect(&header[..n]).is_none(){return Ok(None)}
  ensure!(f.metadata()?.len()<=LIMIT as u64,"Animated image input exceeds 128 MiB");
  let mut bytes=header[..n].to_vec();f.take((LIMIT+1-n) as u64).read_to_end(&mut bytes)?;
  Ok(Some(Animation::decode(&bytes)?))
+}
+
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test]fn jpeg_xl_signature_and_alpha(){
+  // Generated 4x4 lossless RGBA fixture. First pixel red at half opacity,
+  // second pixel opaque blue, remaining pixels transparent.
+  let bytes=[255,10,24,16,176,18,8,16,16,0,120,0,75,24,139,21,194,17,226,109,168,184,11,200,0,64,252,221,54,161,30,73,86,110,30,159,5,135,42,29,13,0];
+  assert_eq!(detect(&bytes),Some(Kind::Jxl));
+  let a=Animation::decode(&bytes).unwrap();
+  assert_eq!(a.dimensions(),(4,4));assert_eq!(a.frame_count(),1);
+  assert_eq!(a.duration(),1200000);
+  let px=a.frame(0);assert_eq!(px.get_pixel(0,0).0,[255,0,0,128]);assert_eq!(px.get_pixel(1,0).0,[0,0,255,255]);assert_eq!(px.get_pixel(2,0).0[3],0);
+ }
 }
