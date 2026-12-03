@@ -9,7 +9,6 @@
     "playwright": "1.65.2"
   },
   "dependencies": {
-    "@ffmpeg/ffmpeg": "0.12.15",
     "@ffmpeg/core": "0.12.10"
   }
 }
