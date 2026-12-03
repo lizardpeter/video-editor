@@ -4,7 +4,7 @@ const DEFAULT_RASTER={sampling_code:1,offset_x_q8:0,offset_y_q8:0,mask:[0,0,0,0,
 function raster(l){return {...DEFAULT_RASTER,...(l.raster??{})};}
 function validateRaster(l){
   const r=raster(l);
-  if(![0,1].includes(r.sampling_code)||![r.offset_x_q8,r.offset_y_q8].every(v=>Number.isInteger(v)&&Math.abs(v)<=128)||!Array.isArray(r.mask)||r.mask.length!==8||r.mask.some((v,i)=>!Number.isInteger(v)||v<0||v>(i<2?1:i===7?0:32768)))throw Error("Invalid raster parameters");
+  if(![0,1,2].includes(r.sampling_code)||![r.offset_x_q8,r.offset_y_q8].every(v=>Number.isInteger(v)&&Math.abs(v)<=128)||!Array.isArray(r.mask)||r.mask.length!==8||r.mask.some((v,i)=>!Number.isInteger(v)||v<0||v>(i<2?1:i===7?0:32768)))throw Error("Invalid raster parameters");
 }
 export class BrowserCompositor {
   constructor(cpu, shader) { this.cpu=cpu; this.shader=shader; this.device=null; this.pipeline=null; this.mode="auto"; this.reason=null; }
