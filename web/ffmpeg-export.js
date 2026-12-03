@@ -1,5 +1,6 @@
 // Optional local software export. Raw staging is deliberately bounded.
 import {wav} from "./audio.js";
+import {exportOggOpus} from "./ogg-opus.js";
 const MAX_RAW=256*1024*1024;
 let corePromise=null,coreBusy=false;
 async function acquireCore(){
@@ -80,6 +81,7 @@ export const audioFormats=Object.freeze({
  flac:{extension:"flac",type:"audio/flac",codec:"flac",options:["-sample_fmt","s32","-bits_per_raw_sample","24"],lossy:false}
 });
 export async function exportAudioFFmpeg({pcm,format="m4a",bitrate=192000,signal,progress=()=>{}}){
+ if(format==="opus")return exportOggOpus({pcm,bitrate,signal,progress});
  const f=audioFormats[format];
  if(!f||!(pcm instanceof Float32Array)||!pcm.length||pcm.length%2||pcm.byteLength>128*1024*1024)throw Error("Invalid audio-only export");
  if(f.lossy&&(!Number.isInteger(bitrate)||bitrate<32000||bitrate>320000))throw Error("Invalid audio bitrate");
