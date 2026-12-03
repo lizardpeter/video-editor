@@ -2,6 +2,7 @@ import init,{BrowserProject,BrowserAccumulator,audio_peaks,composite_cpu,composi
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
 import {exportVideo} from "./export.js";
+import {exportFFmpeg} from "./ffmpeg-export.js";
 import {BrowserAudio,wav} from "./audio.js";
 import {AnimationPanel} from "./animation-panel.js";
 import {mountGenerator} from "./generator-panel.js";
@@ -331,6 +332,23 @@ async function render(f,generation){
 }
 function request(){pending=true;if(busy||modeChanging||exporting)return;busy=true;(async()=>{try{while(pending&&!modeChanging&&!exporting){pending=false;try{await render(frame,projectGeneration);}catch(e){status(String(e));stopPlayback();}}}finally{busy=false;if(pending&&!modeChanging&&!exporting)request();}})();}
 function setFrame(f){const next=Math.max(0,Math.min(maxFrame(),f));if(next===frame&&playing)return;frame=next;$("scrub").value=frame;const p=model();updateTransport(p);request();}
+function outputControls(){
+  const ff=$("out-backend").value==="ffmpeg";
+  for(const option of $("out-format").options)option.disabled=!ff&&option.value!=="webm";
+  if(!ff)$("out-format").value="webm";
+  const mov=ff&&$("out-format").value==="mov";
+  for(const key of ["out-codec","out-rate","out-latency","out-accel","out-keyframe"])$(key).disabled=ff;
+  for(const key of ["out-crf","out-preset"])$(key).disabled=!ff||mov;
+  $("out-bitrate").disabled=mov;
+  $("out-audio-bitrate").disabled=mov||!$("out-audio").checked;
+  $("out-hint").textContent=ff?"Local single-thread FFmpeg; no workers. Encoding blocks the page and cannot be cancelled during the synchronous encode. Short jobs only (256 MiB raw staging).":"Local WebCodecs; hardware when available. Resolution and FPS follow the project format.";
+}
+function outputSettings(){
+  const backend=$("out-backend").value,format=$("out-format").value;
+  const bitrate=Number($("out-bitrate").value),audioBitrate=Math.round(Number($("out-audio-bitrate").value)*1000);
+  const name=$("out-name").value.trim().replace(/[\\/:*?"<>|\x00-\x1f]/g,"_").replace(/\.(mp4|mov|webm)$/i,"")||"output";
+  return {backend,format,name,includeAudio:$("out-audio").checked,bitrate:bitrate===0?null:Math.round(bitrate*1000000),audioBitrate,codecChoice:$("out-codec").value,bitrateMode:$("out-rate").value,latencyMode:$("out-latency").value,mode:$("out-accel").value,keyframeSeconds:Number($("out-keyframe").value),quality:Number($("out-crf").value),preset:$("out-preset").value};
+}
 async function startExport(){
   if(exporting||modeChanging||importing)return;
   sourceViewer?.pause();stopPlayback();
@@ -340,13 +358,14 @@ async function startExport(){
   $("workspace").inert=true;$("toolbar").inert=true;$("export").disabled=true;$("wav").disabled=true;
   try{
     while(busy)await new Promise(r=>setTimeout(r,10));
-    const p=model(),generation=projectGeneration;
-    const audible=new Set(JSON.parse(engine.audible_tracks()));const hasAudio=p.clips.some(c=>audible.has(c.track)&&c.gain>0&&(p.assets[c.asset].has_audio||p.assets[c.asset].kind==="audio"));
+    const p=model(),generation=projectGeneration,settings=outputSettings();
+    const audible=new Set(JSON.parse(engine.audible_tracks()));const hasAudio=settings.includeAudio&&p.clips.some(c=>audible.has(c.track)&&c.gain>0&&(p.assets[c.asset].has_audio||p.assets[c.asset].kind==="audio"));
     const pcm=hasAudio?await audio.mix(engine,p,media,(n,total)=>status("Mixing audio "+Math.round(n*100/total)+"%"),controller.signal):null;
-    const result=await exportVideo({pcm,width:p.width,height:p.height,fpsNum:p.fps.num,fpsDen:p.fps.den,frames:maxFrame(p)+1,mode:$("mode").value,signal:controller.signal,
+    const encode=settings.backend==="ffmpeg"?exportFFmpeg:exportVideo;
+    const result=await encode({...settings,pcm,width:p.width,height:p.height,fpsNum:p.fps.num,fpsDen:p.fps.den,frames:maxFrame(p)+1,signal:controller.signal,
       render:async f=>(await framePixels(f,generation,controller.signal)).rgba,
-      progress:({frame,frames,codec,preference})=>status("Exporting "+frame+"/"+frames+" · "+codec+" · "+preference)});
-    download(result.blob,"output.webm");status("WebM export complete · "+result.frames+" frames"+(hasAudio?" · audio":" · silent"));
+      progress:({frame,frames,codec,preference,phase})=>status(phase?phase+(frame?" "+frame+"/"+frames:""):"Exporting "+frame+"/"+frames+" · "+codec+" · "+preference)});
+    download(result.blob,settings.name+"."+result.extension);status(result.extension.toUpperCase()+" export complete · "+result.frames+" frames"+(hasAudio?" · audio":" · silent"));
   }catch(e){status(controller.signal.aborted?"Export cancelled":String(e));}
   finally{exporting=null;$("cancel").hidden=true;$("workspace").inert=false;$("toolbar").inert=false;$("export").disabled=false;$("wav").disabled=false;pending=false;}
 }
@@ -366,6 +385,7 @@ async function boot(){
   $("apply-canvas").onclick=()=>{try{edit([{op:"set_canvas",width:Number($("canvas-width").value),height:Number($("canvas-height").value),fps:{num:Number($("fps-num").value),den:Number($("fps-den").value)}},{op:"set_duration",duration:Math.round(Number($("duration-seconds").value)*T)}]);}catch(e){status(String(e));refresh();}};
   $("shutter-samples").onchange=applyShutter;$("shutter-angle").onchange=applyShutter;
   $("mode").onchange=async()=>{modeChanging=true;stopPlayback();while(busy)await new Promise(r=>setTimeout(r,10));try{await comp.init($("mode").value);}catch(e){status(String(e));}finally{modeChanging=false;updateBackend();request();}};
+  for(const key of ["out-backend","out-format","out-audio"])$(key).onchange=outputControls;outputControls();
   mountWorkspace();scopesPanel=new ScopesPanel();scopesPanel.refresh=()=>{if(!busy&&displayedFrame===frame){scopesPanel.draw(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,true);}else request();};
   function changeWorkspace(mode){workspaceMode=mode;document.body.dataset.workspace=mode;for(const m of ["edit","color","deliver"])$("page-"+m).setAttribute("aria-pressed",String(m===mode));$("scopes-panel").hidden=mode!=="color";document.querySelector(".media-panel").hidden=mode==="color";if(mode==="color"){document.querySelector("[data-tab=inspect]").click();const detail=[...$("inspect").querySelectorAll("details")].find(d=>d.querySelector("summary")?.textContent==="Color correction");if(detail){for(const d of $("inspect").querySelectorAll("details"))d.open=d===detail;}scopesPanel.refresh();}else if(mode==="deliver"){document.querySelector("[data-tab=deliver-settings]").click();}else document.querySelector("[data-tab=inspect]").click();}
   for(const mode of ["edit","color","deliver"])$("page-"+mode).onclick=()=>changeWorkspace(mode);$("deliver-video").onclick=()=>{$("export").click();};$("deliver-audio").onclick=()=>{$("wav").click();};
