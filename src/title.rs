@@ -132,7 +132,7 @@ fn blur_radii(sigma:u32)->[usize;3]{
  let r=sigma.min(32) as usize;
  [r.saturating_sub(1),r,r]
 }
-fn blur_support(sigma:u32)->usize{blur_radii(sigma).iter().sum()}
+pub(crate) fn blur_support(sigma:u32)->usize{blur_radii(sigma).iter().sum()}
 fn box_horizontal(src:&[u16],dst:&mut [u16],w:usize,h:usize,r:usize){
  let div=(2*r+1) as u32;
  for y in 0..h{
@@ -157,9 +157,9 @@ fn box_vertical(src:&[u16],dst:&mut [u16],w:usize,h:usize,r:usize){
 }
 // Restrict allocation and convolution to the actual glyph bounds plus the
 // finite filter support. Transparent extension at canvas edges is deliberate.
-struct SoftMask{x:usize,y:usize,w:usize,h:usize,values:Vec<u16>}
+pub(crate) struct SoftMask{x:usize,y:usize,w:usize,h:usize,values:Vec<u16>}
 impl SoftMask{
- fn new(mask:&[u8],w:usize,h:usize,sigma:u32)->Self{
+ pub(crate) fn new(mask:&[u8],w:usize,h:usize,sigma:u32)->Self{
    let(mut l,mut t,mut r,mut b)=(w,h,0usize,0usize);
    for (y,row) in mask.chunks_exact(w).enumerate(){
      if let Some(first)=row.iter().position(|&v|v!=0){
@@ -178,7 +178,7 @@ impl SoftMask{
    }
    Self{x:l,y:t,w:cw,h:ch,values}
  }
- fn coverage(&self,x:i64,y:i64,strength:u32)->u8{
+ pub(crate) fn coverage(&self,x:i64,y:i64,strength:u32)->u8{
    if x<self.x as i64||y<self.y as i64{return 0}
    let x=(x-self.x as i64) as usize;let y=(y-self.y as i64) as usize;
    if x>=self.w||y>=self.h{return 0}
