@@ -20,3 +20,16 @@ Clips expose `volume` (0..4 multiplier) and `pan` (-1..1 stereo balance) as the 
 The desktop native-media build prepares the same 48 kHz mixed PCM on a cancelable worker, then opens the default CPAL device (WASAPI on Windows, CoreAudio on macOS, ALSA on Linux). The audio callback performs rational linear resampling to the actual device rate and channel mapping, without allocating or decoding. Device callback timestamps estimate audible sample position and drive the video timeline, with monotonic latency compensation. Pause, seek, edit, undo and export stop the stream; unchanged projects reuse the prepared mix. Preview caches are capped at 256 MiB (about 11.6 minutes of stereo audio); longer projects can use silent preview or native export. Device initialization failure is explicit; an Audio checkbox enables silent preview. Output hardware and real latency must be validated on physical machines; CI tests the resampler and builds, not audible playback.
 
 Splitting preserves original fade-envelope time through a `fade_window` and shifts volume/pan curves without baking. Sample lookup uses source_in plus the absolute timeline sample phase, so non-5-tick-aligned cuts (e.g. NTSC video frames) preserve PCM exactly. Editing fade durations or explicitly trimming resets the inherited envelope to the new clip length. This corrects the previous sample rounding for nonaligned clip starts.
+
+
+## Narration-driven ducking
+
+Project-level `ducking` stores up to 32 rules (one rule per target track). Native media and WASM share the same sample-clock mixer for playback and export. Rules are nondestructive and do not modify source PCM.
+
+```json
+[{"op":"set_ducking","rules":[{"source_track":1,"target_track":0,"source":"words","reduction_db":12,"attack_ticks":19200,"hold_ticks":48000,"release_ticks":72000}]}]
+```
+
+At 240,000 project ticks per second, this example reduces music on track 0 by up to 12 dB while linked narration on track 1 speaks, starting its attack 80 ms before a word, holding 200 ms after speech, then releasing over 300 ms. Closely spaced intervals merge; smoothstep interpolation is applied in dB, and the resulting gain multiplies clip gain, volume and fades before mixing. Use `source:"clips"` to duck throughout audible source clip ranges without a transcript. Empty rule arrays disable ducking. Both project inspectors expose the controls.
+
+Word mode follows projected linked caption timings, including clip movement and trimming; unlinked captions do not trigger ducking. Muted/unsoloed source tracks and zero-gain source clips do not trigger the envelope. This is scheduled automation, not signal-level detection: a silent portion inside a timed interval or a zero-volume automation curve does not cancel the trigger. The legacy FFmpeg export backend rejects ducking rather than silently omitting it. Timing is partition-independent; browser and native mixer tests cover exact sample behavior and recovery.
