@@ -537,6 +537,12 @@ mod tests {
 #[cfg(all(feature="native-media",not(target_arch="wasm32")))]
 pub fn probe(path:&Path,kind:Option<MediaKind>)->Result<Asset>{
     let path=path.canonicalize()?;
+    if let Some(animation)=crate::animated_image::open(&path)?{
+        let kind=kind.unwrap_or(MediaKind::Video);
+        if kind==MediaKind::Audio{bail!("Animated images have no audio")}
+        let duration=if kind==MediaKind::Image{TICKS_PER_SECOND*5}else{animation.duration()};
+        return Ok(Asset{path,kind,duration,has_audio:false,generator:None})
+    }
     let info=crate::native_media::probe(&path)?;
     let ext=path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
     let kind=kind.unwrap_or(if info.video&&matches!(ext.as_str(),"png"|"jpg"|"jpeg"|"webp"|"bmp"){MediaKind::Image}else if info.video{MediaKind::Video}else{MediaKind::Audio});
