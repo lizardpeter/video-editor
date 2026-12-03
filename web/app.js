@@ -114,6 +114,20 @@ function duckingControls(p){
     const source=tracks.find(t=>t!==target)??(target===1?0:1);
     commit([...rules,{enabled:true,source_track:source,target_track:target,source:"words",reduction_db:12,attack_ticks:19200,hold_ticks:48000,release_ticks:72000}]);};
 }
+function masterAudioControls(p){
+ const root=$("master-audio");root.replaceChildren();
+ const settings=structuredClone(p.master_audio??{eq:[],compressor:{enabled:false,threshold_db:-18,ratio:3,attack_ms:10,release_ms:100,makeup_db:0},limiter:{enabled:false,ceiling_db:-1,release_ms:80}});
+ const commit=()=>edit([{op:"set_master_audio",settings}]);
+ const field=(parent,obj,key,label,min,max,step)=>{
+   const l=document.createElement("label");l.className="field";l.textContent=label;const input=document.createElement("input");input.type="number";input.min=min;input.max=max;input.step=step;input.value=obj[key];input.onchange=()=>{obj[key]=Number(input.value);try{commit();}catch(e){status(String(e));refresh();}};l.append(input);parent.append(l);
+ };
+ const toggle=(parent,obj,label)=>{const l=document.createElement("label");l.className="field";l.textContent=label;const input=document.createElement("input");input.type="checkbox";input.checked=obj.enabled;input.onchange=()=>{obj.enabled=input.checked;commit();};l.append(input);parent.append(l);};
+ settings.eq.forEach((b,i)=>{const panel=document.createElement("div");panel.className="field";panel.append("EQ band "+(i+1));field(panel,b,"hz","Frequency (Hz)",20,20000,1);field(panel,b,"q","Q",0.1,12,0.1);field(panel,b,"gain_db","Gain (dB)",-24,24,0.1);panel.append(button("Remove EQ band",()=>{settings.eq.splice(i,1);commit();}));root.append(panel);});
+ const add=button("Add EQ band",()=>{settings.eq.push({hz:1000,q:1,gain_db:0});commit();});add.disabled=settings.eq.length>=8;root.append(add);
+ const c=settings.compressor,l=settings.limiter;
+ toggle(root,c,"Enable master compressor");for(const [k,n,lo,hi,step] of [["threshold_db","Threshold (dBFS)",-80,0,0.1],["ratio","Ratio",1,20,0.1],["attack_ms","Attack (ms)",0.1,500,0.1],["release_ms","Release (ms)",1,5000,1],["makeup_db","Makeup (dB)",-24,24,0.1]])field(root,c,k,n,lo,hi,step);
+ toggle(root,l,"Enable sample-peak limiter");field(root,l,"ceiling_db","Ceiling (dBFS)",-24,0,0.1);field(root,l,"release_ms","Limiter release (ms)",1,5000,1);
+}
 function refresh(){
   const p=model();frame=Math.min(frame,maxFrame(p));$("scrub").max=maxFrame(p);$("scrub").value=frame;
   $("canvas-transparent").checked=!!p.transparent;canvas.classList.toggle("transparent-canvas",!!p.transparent);
@@ -125,7 +139,7 @@ function refresh(){
   for(const c of p.clips){const asset=p.assets[c.asset];if(asset.kind==="audio"||asset.has_audio)captionSource.append(new Option(asset.path+" · "+(c.start/T).toFixed(2)+"s · "+c.id,c.id));}
   captionSource.value=[...captionSource.options].some(o=>o.value===priorSource)?priorSource:"";
   $("shutter-samples").value=p.motion_blur.samples;$("shutter-angle").value=p.motion_blur.shutter_angle;
-  duckingControls(p);
+  duckingControls(p);masterAudioControls(p);
   updateTransport(p);$("asset-count").textContent=Object.keys(p.assets).length+" assets";
   $("assets").replaceChildren();sourceViewer?.render();
   for(const key of generatedCache.keys()){if(!p.assets[key]?.generator)generatedCache.delete(key);}
