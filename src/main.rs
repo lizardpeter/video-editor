@@ -31,13 +31,23 @@ enum Commands{
     DecodeFrame{file:PathBuf,output:PathBuf,#[arg(long,default_value_t=0)]frame:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     New{project:PathBuf,#[arg(long,default_value_t=1920)]width:u32,#[arg(long,default_value_t=1080)]height:u32,#[arg(long,default_value_t=30)]fps:u32,#[arg(long,default_value_t=10)]seconds:i64},
     Validate{project:PathBuf},
+    /// Compact machine-readable project structure and exact file revision.
+    ProjectReport{project:PathBuf},
+    /// Inspect visible layers, audible clips and active caption words at a tick.
+    TimelineReport{project:PathBuf,#[arg(long)]tick:i64},
+    /// Validate a transaction without writing the project.
+    CheckEdits{project:PathBuf,edits:PathBuf},
+    #[cfg(feature="native-media")]
+    AuditFrames{project:PathBuf,#[arg(long)]start:u64,#[arg(long)]end:u64,#[arg(long,default_value_t=1)]step:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
+    #[cfg(feature="native-media")]
+    AuditAudio{project:PathBuf,#[arg(long,default_value_t=0)]start:i64,#[arg(long)]end:Option<i64>,#[arg(long,default_value_t=1000)]window_ms:u32},
     Inspect{project:PathBuf,#[arg(long)]frame:Option<u64>},
     Import{project:PathBuf,id:String,media:PathBuf},
     Generate{project:PathBuf,id:String,spec:PathBuf,#[arg(long,default_value_t=1200000)]duration:i64},
     Relink{project:PathBuf,id:String,media:PathBuf},
     AddClip{project:PathBuf,id:String,asset:String,#[arg(long,default_value_t=0)]start:i64,#[arg(long,default_value_t=0)]source_in:i64,#[arg(long)]duration:i64,#[arg(long,default_value_t=0)]track:i32},
     CaptionImport{project:PathBuf,transcript:PathBuf,#[arg(long)]options:Option<PathBuf>,#[arg(long)]words_per_caption:Option<usize>,#[arg(long)]font_id:Option<String>,#[arg(long)]clip:Option<String>,#[arg(long)]allow_experimental_timing:bool},
-    Apply{project:PathBuf,edits:PathBuf},
+    Apply{project:PathBuf,edits:PathBuf,#[arg(long)]expect_revision:Option<String>},
     Render{project:PathBuf,output:PathBuf,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     Preview{project:PathBuf,output:PathBuf,#[arg(long,default_value_t=0)]frame:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
 }
@@ -79,6 +89,28 @@ fn main()->Result<()>{
         },
         Commands::New{project,width,height,fps,seconds}=>{anyhow::ensure!(!project.exists(),"Project already exists");let duration=seconds.checked_mul(TICKS_PER_SECOND).ok_or_else(||anyhow::anyhow!("Duration overflow"))?;Project::new(width,height,Rate{num:fps,den:1},duration).save(&project)?;},
         Commands::Validate{project}=>{Project::load(&project)?;println!("{}",serde_json::json!({"valid":true}));},
+        Commands::ProjectReport{project}=>{
+            let bytes=fs::read(&project)?;let p:Project=serde_json::from_slice(&bytes)?;
+            let mut report=video_editor::diagnostics::project_summary(&p)?;
+            report["revision"]=serde_json::json!(video_editor::diagnostics::fingerprint(&bytes));
+            let root=video_editor::project_root(&project);
+            let missing:Vec<_>=p.assets.iter().filter(|(_,a)|a.generator.is_none()&&!root.join(&a.path).is_file()).map(|(id,_)|id).collect();
+            report["missing_asset_ids"]=serde_json::json!(missing);
+            println!("{}",serde_json::to_string_pretty(&report)?);
+        },
+        Commands::TimelineReport{project,tick}=>println!("{}",serde_json::to_string_pretty(&video_editor::diagnostics::timeline_at(&Project::load(&project)?,tick)?)?),
+        Commands::CheckEdits{project,edits}=>{
+            let bytes=fs::read(&project)?;let mut p:Project=serde_json::from_slice(&bytes)?;p.validate()?;
+            let ops:Vec<Edit>=serde_json::from_slice(&fs::read(edits)?)?;
+            p.apply(&ops)?;
+            println!("{}",serde_json::to_string_pretty(&serde_json::json!({"report_version":1,"valid":true,"revision":video_editor::diagnostics::fingerprint(&bytes),"operation_count":ops.len(),"proposed":video_editor::diagnostics::project_summary(&p)?}))?);
+        },
+        #[cfg(feature="native-media")]
+        Commands::AuditFrames{project,start,end,step,acceleration}=>println!("{}",serde_json::to_string_pretty(&video_editor::native_render::audit_frames(&Project::load(&project)?,&project,start,end,step,acceleration)?)?),
+        #[cfg(feature="native-media")]
+        Commands::AuditAudio{project,start,end,window_ms}=>{
+            let p=Project::load(&project)?;println!("{}",serde_json::to_string_pretty(&video_editor::native_audio::audit(&p,&project,start,end.unwrap_or(p.duration),window_ms)?)?);
+        },
         Commands::Inspect{project,frame}=>{let p=Project::load(&project)?;if let Some(f)=frame{let t=p.fps.frame_tick(f)?;println!("{}",serde_json::to_string_pretty(&serde_json::json!({"tick":t,"clips":p.active_clips(t).iter().map(|c|serde_json::json!({"id":c.id,"source_tick":c.source_in+t-c.start,"x":c.x.sample(t-c.start),"y":c.y.sample(t-c.start),"scale_x":c.scale_x.sample(t-c.start),"scale_y":c.scale_y.sample(t-c.start),"opacity":c.opacity.sample(t-c.start),"rotation":c.rotation.sample(t-c.start)})).collect::<Vec<_>>() }))?)}else{println!("{}",serde_json::to_string_pretty(&p)?)}},
         Commands::Generate{project,id,spec,duration}=>{let mut p=Project::load(&project)?;let g:video_editor::generator::Generator=serde_json::from_slice(&fs::read(spec)?)?;let asset=video_editor::Asset::generated(id.clone(),duration,g);p.apply(&[Edit::AddAsset{id,asset}])?;p.save(&project)?;},
         Commands::Import{project,id,media}=>{let mut p=Project::load(&project)?;p.apply(&[Edit::AddAsset{id,asset:probe(&media,None)?}])?;p.save(&project)?;},
@@ -97,7 +129,7 @@ fn main()->Result<()>{
             p.apply(&ops)?;p.save(&project)?;
             let words:usize=ops.iter().map(|op|match op{Edit::AddCaption{caption}|Edit::AddLinkedCaption{caption,..}=>caption.words.len(),_=>0}).sum();println!("{}",serde_json::json!({"words":words,"captions":ops.len()}));
         },
-        Commands::Apply{project,edits}=>{let mut p=Project::load(&project)?;let ops:Vec<Edit>=serde_json::from_slice(&fs::read(edits)?)?;p.apply(&ops)?;p.save(&project)?;},
+        Commands::Apply{project,edits,expect_revision}=>{let bytes=fs::read(&project)?;let revision=video_editor::diagnostics::fingerprint(&bytes);if let Some(expected)=expect_revision{anyhow::ensure!(expected==revision,"Project revision changed; inspect and validate edits again");}let mut p:Project=serde_json::from_slice(&bytes)?;p.validate()?;let ops:Vec<Edit>=serde_json::from_slice(&fs::read(edits)?)?;p.apply(&ops)?;anyhow::ensure!(video_editor::diagnostics::fingerprint(&fs::read(&project)?)==revision,"Project changed during edit validation");p.save(&project)?;},
         Commands::Render{project,output,acceleration}=>render::render_with(&Project::load(&project)?,&project,&output,acceleration)?,
         Commands::Preview{project,output,frame,acceleration}=>render::preview_with(&Project::load(&project)?,&project,&output,frame,acceleration)?,
     }
