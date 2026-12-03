@@ -58,10 +58,11 @@ impl Session{
         Ok(())
     }
 }
-pub fn raw_mix(p:&Project,path:&Path,out:&Path)->Result<()>{
+pub fn raw_mix(p:&Project,path:&Path,out:&Path)->Result<()>{raw_mix_mode(p,path,out,false)}
+pub fn raw_mix_mode(p:&Project,path:&Path,out:&Path,headroom:bool)->Result<()>{
     let mut session=Session::new(p,path)?;
     let mut file=tempfile::NamedTempFile::new_in(project_root(out))?;
-    {let mut w=BufWriter::new(file.as_file_mut());session.write_pcm(&mut w)?;w.flush()?;}
+    {let mut w=BufWriter::new(file.as_file_mut());session.write_pcm_mode(&mut w,headroom)?;w.flush()?;}
     file.persist_noclobber(out).map_err(|e|e.error)?;Ok(())
 }
 pub fn wav_mix(p:&Project,path:&Path,out:&Path)->Result<()>{
