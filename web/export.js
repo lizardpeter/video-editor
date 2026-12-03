@@ -20,6 +20,28 @@ export async function probeOutput({format="webm",width,height,fpsNum,fpsDen,bitr
  let audio=false;try{audio=(await AudioEncoder.isConfigSupported({codec:format==="mp4"?"mp4a.40.2":"opus",sampleRate:48000,numberOfChannels:2,bitrate:audioBitrate})).supported;}catch{}
  return {video,audio};
 }
+// Reject any silent resolution substitution by the device encoder.
+export function assertOutputSize(actual,width,height,where="Encoder"){
+ if(actual.width!==width||actual.height!==height)throw Error(where+" returned "+actual.width+" × "+actual.height+" instead of requested "+width+" × "+height);
+}
+// Verify a decoded keyframe's visible dimensions. Coded H.264 sizes may
+// include macroblock padding; visible size is the intended raster.
+async function verifyEncodedSize(chunk,decoderConfig,width,height,signal){
+ if(!decoderConfig)throw Error("Encoder did not provide decoder configuration for resolution verification");
+ const dw=decoderConfig.displayAspectWidth,dh=decoderConfig.displayAspectHeight;
+ if(dw&&dh&&Math.abs(dw/dh-width/height)>0.002)throw Error("Encoder changed display aspect ratio");
+ if(typeof VideoDecoder==="undefined")throw Error("Cannot verify encoded resolution on this device");
+ const support=await VideoDecoder.isConfigSupported(decoderConfig);
+ if(!support.supported)throw Error("Device cannot decode the requested output for resolution verification");
+ let visible=null,failure=null;
+ const decoder=new VideoDecoder({output:f=>{try{visible={width:f.visibleRect.width,height:f.visibleRect.height};}finally{f.close();}},error:e=>{failure=e;}});
+ try{
+   signal?.throwIfAborted();decoder.configure(support.config);decoder.decode(chunk);await decoder.flush();
+   signal?.throwIfAborted();if(failure)throw failure;
+   if(!visible)throw Error("No decoded keyframe for resolution verification");
+   assertOutputSize(visible,width,height,"Decoded video");
+ }finally{if(decoder.state!=="closed")decoder.close();}
+}
 // Explicit frame clock, bounded encoder queue, real codec probing, software retry.
 export async function exportVideo({width,height,fpsNum,fpsDen,frames,render,progress=()=>{},signal,mode="auto",pcm=null,format="webm",codecChoice="auto",bitrate:requestedBitrate=null,bitrateMode="variable",latencyMode="quality",keyframeSeconds=2,audioBitrate=192000}){
  if(typeof VideoEncoder==="undefined"||typeof VideoFrame==="undefined")throw Error("WebCodecs video encoding unavailable on this browser; use native export");
@@ -37,11 +59,14 @@ export async function exportVideo({width,height,fpsNum,fpsDen,frames,render,prog
      let supported;
      try{supported=await VideoEncoder.isConfigSupported(config);}catch(e){errors.push(String(e));continue;}
      if(!supported.supported)continue;
-     const chunks=[];let bytes=0,failure=null;
+     try{assertOutputSize(supported.config,width,height,"Supported encoder configuration");}catch(e){errors.push(String(e));continue;}
+     const chunks=[];const checks=[];let decoderConfig=null,bytes=0,failure=null;
      const encoder=new VideoEncoder({output:(chunk,metadata)=>{
        if(failure)return;
        bytes+=chunk.byteLength;
        if(bytes>512*1024*1024){failure=Error("Browser export exceeds 512 MiB encoded data limit");return;}
+       if(metadata?.decoderConfig)decoderConfig=metadata.decoderConfig;
+       if(chunk.type==="key"&&(checks.length===0||metadata?.decoderConfig))checks.push({chunk,config:decoderConfig});
        if(format==="mp4"){chunks.push({chunk,metadata,timestamp:chunk.timestamp});return;}
        const data=new Uint8Array(chunk.byteLength);chunk.copyTo(data);
        chunks.push({timestamp:chunk.timestamp,key:chunk.type==="key",data});
@@ -65,6 +90,8 @@ export async function exportVideo({width,height,fpsNum,fpsDen,frames,render,prog
        if(chunks.length!==frames)throw Error("Encoder dropped frames: "+chunks.length+"/"+frames);
        const timestamps=chunks.map(c=>c.timestamp);if(format==="mp4")timestamps.sort((a,b)=>a-b);
        if(timestamps.some((t,i)=>t!==Math.round(i*1000000*fpsDen/fpsNum)))throw Error("Encoder timestamp mismatch");
+       if(!checks.length)throw Error("Missing keyframe for resolution verification");
+       for(const check of checks)await verifyEncodedSize(check.chunk,check.config??decoderConfig,width,height,signal);
        if(format==="mp4")return {blob:await muxMP4(chunks,{codec,audio,signal}),extension:"mp4",codec,preference:hardwareAcceleration,frames};
        return {blob:muxWebM(chunks,{width,height,fpsNum,fpsDen,codec:codec==="vp8"?"V_VP8":codec.startsWith("av01")?"V_AV1":"V_VP9",durationUs,audio}),extension:"webm",codec,preference:hardwareAcceleration,frames};
      }catch(e){
