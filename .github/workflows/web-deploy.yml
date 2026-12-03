@@ -31,6 +31,7 @@ jobs:
           trap 'kill "$server" || true' EXIT
           cd web
           node delivery-test.mjs
+          node timeline-range-smoke.mjs
           node delivery-render-smoke.mjs
           node gpu-smoke.mjs
           node animated-image-smoke.mjs
