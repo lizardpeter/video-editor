@@ -26,10 +26,15 @@ impl Animation{
    let frame=image::DynamicImage::from_decoder(d)?.to_rgba8();
    return Ok(Self{frames:vec![frame],ends:vec![5*crate::TICKS_PER_SECOND]})
   }
+  // Animated WebP may have opaque cropped frames but transparent canvas
+  // regions. Request RGBA output even if VP8X omits the alpha feature bit.
+  // Only adjust the decoder's in-memory view; never modify source bytes.
+  let normalized=if kind==Kind::Webp&&bytes[20]&16==0{let mut copy=bytes.to_vec();copy[20]|=16;Some(copy)}else{None};
+  let bytes=normalized.as_deref().unwrap_or(bytes);
   let (dimensions,frames)=match kind{
    Kind::Gif=>{let mut d=image::codecs::gif::GifDecoder::new(Cursor::new(bytes))?;d.set_limits(limits())?;(d.dimensions(),d.into_frames())},
    Kind::Jxl=>unreachable!(),
-   Kind::Webp=>{let mut d=image::codecs::webp::WebPDecoder::new(Cursor::new(bytes))?;d.set_limits(limits())?;ensure!(d.has_animation(),"WebP is not animated");(d.dimensions(),d.into_frames())}
+   Kind::Webp=>{let mut d=image::codecs::webp::WebPDecoder::new(Cursor::new(bytes))?;d.set_limits(limits())?;ensure!(d.has_animation(),"WebP is not animated");d.set_background_color(image::Rgba([0,0,0,0]))?;(d.dimensions(),d.into_frames())}
   };
   let size=u64::from(dimensions.0)*u64::from(dimensions.1)*4;
   ensure!(size>0&&size<=LIMIT as u64,"Animated image frame exceeds limit");
