@@ -1,7 +1,7 @@
 import init,{BrowserProject,BrowserAccumulator,audio_peaks,composite_cpu,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes,raster_options,generator_options} from "./pkg/video_editor.js";
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
-import {exportVideo} from "./export.js";
+import {exportVideo,probeOutput} from "./export.js";
 import {exportFFmpeg} from "./ffmpeg-export.js";
 import {BrowserAudio,wav} from "./audio.js";
 import {AnimationPanel} from "./animation-panel.js";
@@ -334,14 +334,18 @@ function request(){pending=true;if(busy||modeChanging||exporting)return;busy=tru
 function setFrame(f){const next=Math.max(0,Math.min(maxFrame(),f));if(next===frame&&playing)return;frame=next;$("scrub").value=frame;const p=model();updateTransport(p);request();}
 function outputControls(){
   const ff=$("out-backend").value==="ffmpeg";
-  for(const option of $("out-format").options)option.disabled=!ff&&option.value!=="webm";
-  if(!ff)$("out-format").value="webm";
+  for(const option of $("out-format").options)option.disabled=!ff&&option.value==="mov";
+  if(!ff&&$("out-format").value==="mov")$("out-format").value="mp4";
+  const mp4=$("out-format").value==="mp4";const allowed=mp4?["auto","h264","hevc","av1"]:["auto","vp8","vp9","av1"];
+  for(const option of $("out-codec").options)option.disabled=!allowed.includes(option.value);
+  if(!allowed.includes($("out-codec").value))$("out-codec").value="auto";
+  $("out-probe").disabled=ff;$("out-capabilities").textContent="";
   const mov=ff&&$("out-format").value==="mov";
   for(const key of ["out-codec","out-rate","out-latency","out-accel","out-keyframe"])$(key).disabled=ff;
   for(const key of ["out-crf","out-preset"])$(key).disabled=!ff||mov;
   $("out-bitrate").disabled=mov;
   $("out-audio-bitrate").disabled=mov||!$("out-audio").checked;
-  $("out-hint").textContent=ff?"Local single-thread FFmpeg; no workers. Encoding blocks the page and cannot be cancelled during the synchronous encode. Short jobs only (256 MiB raw staging).":"Local WebCodecs; hardware when available. Resolution and FPS follow the project format.";
+  $("out-hint").textContent=ff?"Local single-thread FFmpeg; no workers. Encoding blocks the page and cannot be cancelled during the synchronous encode. Short jobs only (256 MiB raw staging).":"Local WebCodecs; hardware when available. MP4 audio requires device AAC support. Resolution and FPS follow the project format.";
 }
 function outputSettings(){
   const backend=$("out-backend").value,format=$("out-format").value;
@@ -386,6 +390,7 @@ async function boot(){
   $("shutter-samples").onchange=applyShutter;$("shutter-angle").onchange=applyShutter;
   $("mode").onchange=async()=>{modeChanging=true;stopPlayback();while(busy)await new Promise(r=>setTimeout(r,10));try{await comp.init($("mode").value);}catch(e){status(String(e));}finally{modeChanging=false;updateBackend();request();}};
   for(const key of ["out-backend","out-format","out-audio"])$(key).onchange=outputControls;outputControls();
+  $("out-probe").onclick=async()=>{const p=model(),settings=outputSettings();$("out-probe").disabled=true;try{const result=await probeOutput({...settings,width:p.width,height:p.height,fpsNum:p.fps.num,fpsDen:p.fps.den});$("out-capabilities").textContent=Object.entries(result.video).map(([key,ok])=>key.toUpperCase()+": "+(ok?"supported":"unavailable")).join(" · ")+" · Audio: "+(result.audio?"supported":"unavailable");}catch(e){status(String(e));}finally{$("out-probe").disabled=$("out-backend").value==="ffmpeg";}};
   mountWorkspace();scopesPanel=new ScopesPanel();scopesPanel.refresh=()=>{if(!busy&&displayedFrame===frame){scopesPanel.draw(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,true);}else request();};
   function changeWorkspace(mode){workspaceMode=mode;document.body.dataset.workspace=mode;for(const m of ["edit","color","deliver"])$("page-"+m).setAttribute("aria-pressed",String(m===mode));$("scopes-panel").hidden=mode!=="color";document.querySelector(".media-panel").hidden=mode==="color";if(mode==="color"){document.querySelector("[data-tab=inspect]").click();const detail=[...$("inspect").querySelectorAll("details")].find(d=>d.querySelector("summary")?.textContent==="Color correction");if(detail){for(const d of $("inspect").querySelectorAll("details"))d.open=d===detail;}scopesPanel.refresh();}else if(mode==="deliver"){document.querySelector("[data-tab=deliver-settings]").click();}else document.querySelector("[data-tab=inspect]").click();}
   for(const mode of ["edit","color","deliver"])$("page-"+mode).onclick=()=>changeWorkspace(mode);$("deliver-video").onclick=()=>{$("export").click();};$("deliver-audio").onclick=()=>{$("wav").click();};
