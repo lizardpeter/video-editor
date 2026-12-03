@@ -135,6 +135,10 @@ pub fn title_controls(ui:&mut egui::Ui,g:&mut video_editor::generator::Generator
  ui.horizontal(|ui|{ui.label("Outline");ui.color_edit_button_srgba_unmultiplied(&mut t.outline);});ui.add(egui::Slider::new(&mut t.outline_px,0..=8).text("Outline px"));
  ui.horizontal(|ui|{ui.label("Shadow");ui.color_edit_button_srgba_unmultiplied(&mut t.shadow);});
  ui.add(egui::DragValue::new(&mut t.shadow_x).range(-64..=64).prefix("Shadow X "));ui.add(egui::DragValue::new(&mut t.shadow_y).range(-64..=64).prefix("Shadow Y "));
+ ui.add(egui::Slider::new(&mut t.shadow_blur,0..=32).text("Shadow softness px"));
+ ui.horizontal(|ui|{ui.label("Outer glow");ui.color_edit_button_srgba_unmultiplied(&mut t.glow);});
+ ui.add(egui::Slider::new(&mut t.glow_blur,0..=32).text("Glow softness px"));
+ ui.add(egui::Slider::new(&mut t.glow_strength,0..=400).text("Glow strength %"));
  egui::ComboBox::from_id_salt("title-reveal").selected_text(format!("{:?}",t.reveal.mode)).show_ui(ui,|ui|{for v in RevealMode::ALL{ui.selectable_value(&mut t.reveal.mode,v,format!("{v:?}"));}});
  if t.reveal.mode!=RevealMode::None{
    let mut delay=t.reveal.delay_ticks as f64/TICKS_PER_SECOND as f64;let mut duration=t.reveal.duration_ticks as f64/TICKS_PER_SECOND as f64;
