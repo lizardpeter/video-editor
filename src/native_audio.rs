@@ -44,12 +44,13 @@ impl Session{
             Ok(bytes.chunks_exact(4).map(|b|f32::from_le_bytes(b.try_into().unwrap())).collect())
         })
     }
-    pub fn write_pcm(&mut self,writer:&mut impl Write)->Result<()>{
+    pub fn write_pcm(&mut self,writer:&mut impl Write)->Result<()>{self.write_pcm_mode(writer,false)}
+    pub fn write_pcm_mode(&mut self,writer:&mut impl Write,headroom:bool)->Result<()>{
         let total=audio::sample_ceil(self.project.duration)?;
         let mut at=0;
         while at<total{
             let n=(total-at).min(audio::BLOCK as u64) as usize;
-            let samples=self.block(at,n)?;
+            let samples=if headroom{self.block_unclamped(at,n)?.into_iter().map(|v|v.clamp(-(f32::MAX as f64),f32::MAX as f64) as f32).collect()}else{self.block(at,n)?};
             let mut bytes=Vec::with_capacity(samples.len()*4);
             for s in samples{bytes.extend_from_slice(&s.to_le_bytes());}
             writer.write_all(&bytes)?;at+=n as u64;
@@ -71,7 +72,7 @@ pub fn wav_mix(p:&Project,path:&Path,out:&Path)->Result<()>{
     f.write_all(b"RIFF")?;f.write_all(&riff.to_le_bytes())?;f.write_all(b"WAVEfmt ")?;f.write_all(&16u32.to_le_bytes())?;
     f.write_all(&3u16.to_le_bytes())?;f.write_all(&2u16.to_le_bytes())?;f.write_all(&48000u32.to_le_bytes())?;f.write_all(&384000u32.to_le_bytes())?;
     f.write_all(&8u16.to_le_bytes())?;f.write_all(&32u16.to_le_bytes())?;f.write_all(b"data")?;f.write_all(&len.to_le_bytes())?;
-    {let mut w=BufWriter::new(f.as_file_mut());session.write_pcm(&mut w)?;w.flush()?;}
+    {let mut w=BufWriter::new(f.as_file_mut());session.write_pcm_mode(&mut w,true)?;w.flush()?;}
     f.persist_noclobber(out).map_err(|e|e.error)?;Ok(())
 }
 
