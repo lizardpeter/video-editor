@@ -44,6 +44,7 @@ impl BrowserProject{
         let c=self.project.clips.iter().find(|c|c.id==clip).context("Unknown clip")?;
         Ok(serde_json::to_string(&c.motion_layers())?)
     })())}
+    pub fn delivery_ticks(&self,frame:u32,num:u32,den:u32,start:f64,end:f64)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::temporal::export_ticks(&self.project,u64::from(frame),Rate{num,den},tick_value(start)?,tick_value(end)?)?)?))())}
     pub fn frame_ticks(&self,frame:u32)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::temporal::frame_ticks(&self.project,u64::from(frame))?)?))())}
     pub fn plan_at(&self,tick:f64)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&frame_plan::samples_at(&self.project,tick_value(tick)?)?)?))())}
     pub fn geometry_at(&self,tick:f64,clip:&str,width:u32,height:u32)->std::result::Result<String,JsValue>{js((||{let sample=frame_plan::samples_at(&self.project,tick_value(tick)?)?.into_iter().find(|s|s.clip==clip).context("Clip is not active")?;Ok(serde_json::to_string(&sample.geometry(self.project.width,self.project.height,width,height)?)?)})())}
