@@ -65,3 +65,18 @@ console.log("Delivery sizing, centered framing, estimate arithmetic and profile 
  }
  console.log("WebM front metadata and cue/seek offsets passed");
 }
+
+{
+ const {frameTick,formatTimecode,parseTimecode,markRange}=await import("./timeline-range.js");
+ const p={...project,fps:{num:30000,den:1001},duration:2400000};
+ assert.equal(frameTick(30,p),240240);
+ assert.equal(formatTimecode(240240,p),"00:00:01:00");
+ assert.equal(parseTimecode("00:00:01:00",p),240240);
+ assert.throws(()=>parseTimecode("00:00:01:30",p),/nominal FPS/);
+ assert.equal(parseTimecode(formatTimecode(p.duration,p),p),p.duration);
+ const r=markRange(p,"in",240240);
+ assert.deepEqual(r,{start:240240,end:p.duration});
+ const q=deliveryPlan({...p,timeline_range:{start:240240,end:480480}},{range:"marked"});
+ assert.equal(q.frames,30);assert.equal(q.start,240240);assert.equal(q.end,480480);
+ assert.throws(()=>deliveryPlan(p,{range:"marked"}),/Invalid export/);
+}
