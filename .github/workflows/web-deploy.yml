@@ -32,6 +32,7 @@ jobs:
           cd web
           node delivery-test.mjs
           node gpu-smoke.mjs
+          node animated-image-smoke.mjs
           node export-smoke.mjs
           node ffmpeg-smoke.mjs
           node mp4-smoke.mjs
