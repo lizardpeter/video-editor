@@ -272,3 +272,21 @@ pub fn review_sheet(p:&Project,path:&Path,out:&Path,start:u64,end:u64,step:u64,c
     file.persist_noclobber(out).map_err(|e|e.error)?;
     Ok(serde_json::json!({"report_version":crate::diagnostics::REPORT_VERSION,"width":width,"height":height,"columns":columns,"rows":rows,"backend":session.backend(),"cells":cells}))
 }
+
+
+/// Lossless, silent WebP animation. Keeps one rendered frame at a time.
+pub fn render_webp(p:&Project,path:&Path,out:&Path,mode:Acceleration)->Result<()>{
+    anyhow::ensure!(!out.exists(),"Output already exists");
+    let mut session=Session::new(p,path,mode)?;
+    let mut writer=crate::webp_animation::Writer::new(p.width,p.height)?;
+    let mut frame=0;
+    while p.fps.frame_tick(frame)?<p.duration{
+        let img=session.frame(frame)?;
+        writer.add(img.as_raw(),crate::webp_animation::frame_ms(frame,p.fps.num,p.fps.den)?)?;
+        frame+=1;
+    }
+    let mut file=tempfile::NamedTempFile::new_in(project_root(out))?;
+    file.write_all(&writer.finish()?)?;
+    file.persist_noclobber(out).map_err(|e|e.error)?;
+    report(&session);Ok(())
+}
