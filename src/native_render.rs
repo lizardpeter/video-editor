@@ -97,6 +97,7 @@ impl Session{
             if tick<cap.words[0].start||tick>=cap.words.last().unwrap().end{continue}
             let img=raster.render_at(tick);let (w,h)=img.dimensions();
             let (x,y)=cap.style.position(p.width,p.height,w,h);
+            if let Some(spill)=raster.light_spill_at(tick){images.push((spill,x,y,w,h,255,crate::compositor::ROT_Q,0,Default::default(),crate::color::BlendMode::LinearAdd,Default::default()));}
             images.push((img,x,y,w,h,255,crate::compositor::ROT_Q,0,Default::default(),Default::default(),Default::default()));
         }
         let layers:Vec<_>=images.iter().map(|(image,x,y,width,height,opacity,cos_q,sin_q,color,blend,raster)|Layer{image,x:*x,y:*y,width:*width,height:*height,opacity:*opacity,cos_q:*cos_q,sin_q:*sin_q,color:*color,blend:*blend,raster:*raster}).collect();
