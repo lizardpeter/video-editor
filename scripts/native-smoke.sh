@@ -49,6 +49,43 @@ assert len(list(pathlib.Path('frames').glob('*.png')))==3
 PY
 if "$bin" render-frames project.json frames --start 15 --end 18; then exit 1; fi
 
+# Agent-facing inspection and preflight use the actual project and renderer.
+sha256sum project.json input.mp4 > agent-before.sha256
+"$bin" project-report project.json > agent-project.json
+"$bin" timeline-report project.json --tick 120000 > agent-timeline.json
+"$bin" audit-frames project.json --start 0 --end 30 --step 15 --acceleration cpu > agent-frames.json
+"$bin" audit-audio project.json --start 0 --end 240000 --window-ms 250 > agent-audio.json
+printf '%s' '[{"op":"set_gain","id":"clip","gain":64.0}]' > agent-edits.json
+"$bin" check-edits project.json agent-edits.json > agent-preflight.json
+sha256sum -c agent-before.sha256
+python3 - <<'PY'
+import json, hashlib
+p=json.load(open('agent-project.json'))
+assert p['frame_count']==30 and p['audio_frames']==48000 and not p['missing_asset_ids']
+assert p['revision']==hashlib.sha256(open('project.json','rb').read()).hexdigest()
+t=json.load(open('agent-timeline.json'))
+assert t['visual_layers'][0]['clip']=='clip' and t['audio_clips'][0]['id']=='clip'
+f=json.load(open('agent-frames.json'))['frames']
+assert [x['frame'] for x in f]==[0,15] and all(x['pixels']['width']==160 for x in f)
+assert all(len(x['pixels']['rgba_sha256'])==64 for x in f)
+a=json.load(open('agent-audio.json'))
+assert len(a['windows'])==4 and a['metrics']['sample_frames']==48000
+assert a['metrics']['channels'][0]['pre_clamp_peak']>0.01
+assert a['metrics']['channels'][0]['overload_samples']==0
+assert json.load(open('agent-preflight.json'))['revision']==p['revision']
+PY
+cp project.json agent-overload.json
+revision=$(python3 -c 'import json; print(json.load(open("agent-preflight.json"))["revision"])')
+"$bin" apply agent-overload.json agent-edits.json --expect-revision "$revision"
+"$bin" audit-audio agent-overload.json --window-ms 250 > agent-overload-report.json
+python3 - <<'PY'
+import json
+a=json.load(open('agent-overload-report.json'))['metrics']['channels'][0]
+assert a['pre_clamp_peak']>1 and a['overload_samples']>0, a
+PY
+if "$bin" apply agent-overload.json agent-edits.json --expect-revision "$revision"; then exit 1; fi
+sha256sum -c agent-before.sha256
+
 "$bin" mix-audio project.json mixed.wav
 python3 - <<'PY'
 import struct
