@@ -38,7 +38,7 @@ export class SourceViewer{
   }catch(e){this.container.textContent=String(e);}}
   else if(!src){this.container.textContent="Relink this source to preview it.";}
   else if(src.animation){
-    const el=document.createElement("img");el.dataset.sourceUrl=src.url;el.src=src.thumb;this.element=el;this.container.append(el);const hint=document.createElement("p");hint.textContent="Animated image · first-frame poster. Set source in/out numerically; timeline preview uses exact frame timing.";this.container.append(hint);
+    const el=document.createElement("img");el.dataset.sourceUrl=src.url;el.src=src.thumb;this.element=el;this.container.append(el);const hint=document.createElement("p");hint.textContent=a.kind==="image"?"Decoded still image.":"Animated image · first-frame poster. Set source in/out numerically; timeline preview uses exact frame timing.";this.container.append(hint);
   }
   else{
     const el=document.createElement(a.kind==="image"?"img":a.kind==="audio"?"audio":"video");this.url=URL.createObjectURL(src.file);el.dataset.sourceUrl=src.url;el.src=this.url;
