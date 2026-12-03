@@ -77,7 +77,12 @@ impl DuckEnvelope{
     fn gain_at(&self,tick:i64)->f64{10.0_f64.powf(-self.depth_db*self.depth_at(tick)/20.0)}
 }
 /// Accumulate in f64, clamp once after summing, and sanitize non-finite source samples.
-pub fn mix<F>(p:&Project,start:u64,frames:usize,mut read:F)->Result<Vec<f32>>
+pub fn mix<F>(p:&Project,start:u64,frames:usize,read:F)->Result<Vec<f32>>
+where F:FnMut(&Span)->Result<Vec<f32>>{
+    Ok(mix_unclamped(p,start,frames,read)?.into_iter().map(|v|v.clamp(-1.0,1.0) as f32).collect())
+}
+/// Exact mix before final output saturation, for diagnostic measurements.
+pub fn mix_unclamped<F>(p:&Project,start:u64,frames:usize,mut read:F)->Result<Vec<f64>>
 where F:FnMut(&Span)->Result<Vec<f32>>{
     if frames>BLOCK{bail!("Audio block exceeds {BLOCK} frames")}
     let mut acc=vec![0.0_f64;frames*CHANNELS];
@@ -111,7 +116,7 @@ where F:FnMut(&Span)->Result<Vec<f32>>{
             for (ch,(a,&s)) in dst.iter_mut().zip(src).enumerate(){if s.is_finite(){*a+=f64::from(s.clamp(-1.0,1.0))*gain*balance[ch];}}
         }
     }
-    Ok(acc.into_iter().map(|v|v.clamp(-1.0,1.0) as f32).collect())
+    Ok(acc)
 }
 #[cfg(test)]
 mod tests{
