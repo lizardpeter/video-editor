@@ -119,12 +119,15 @@ function masterAudioControls(p){
  const root=$("master-audio");root.replaceChildren();
  const tracks=[...new Set([...p.clips.map(c=>c.track),...Object.keys(p.tracks??{}).map(Number),...Object.keys(p.track_audio??{}).map(Number)])].sort((a,b)=>a-b);
  const target=document.createElement("select");target.append(new Option("Master","master"));for(const t of tracks)target.append(new Option(p.tracks?.[t]?.name||"Track "+t,String(t)));
+ for(const c of p.clips){const asset=p.assets[c.asset];if(asset.kind==="audio"||asset.has_audio)target.append(new Option("Clip · "+asset.path+" · "+c.id,"clip:"+c.id));}
  if(![...target.options].some(o=>o.value===audioEffectsTarget))audioEffectsTarget="master";target.value=audioEffectsTarget;target.onchange=()=>{audioEffectsTarget=target.value;masterAudioControls(p);};root.append(target);
- const track=audioEffectsTarget==="master"?null:Number(audioEffectsTarget);
- const settings=structuredClone((track===null?p.master_audio:p.track_audio?.[track])??{eq:[],compressor:{enabled:false,threshold_db:-18,ratio:3,attack_ms:10,release_ms:100,makeup_db:0},limiter:{enabled:false,ceiling_db:-1,release_ms:80}});
+ const clip=audioEffectsTarget.startsWith("clip:")?p.clips.find(c=>c.id===audioEffectsTarget.slice(5)):null;
+ const track=audioEffectsTarget==="master"||clip?null:Number(audioEffectsTarget);
+ const settings=structuredClone((clip?clip.audio_effects:track===null?p.master_audio:p.track_audio?.[track])??{eq:[],compressor:{enabled:false,threshold_db:-18,ratio:3,attack_ms:10,release_ms:100,makeup_db:0},limiter:{enabled:false,ceiling_db:-1,release_ms:80}});
  settings.filters??={highpass_hz:0,lowpass_hz:0};settings.gate??={enabled:false,threshold_db:-45,hysteresis_db:6,range_db:60,attack_ms:2,hold_ms:80,release_ms:120};settings.deesser??={enabled:false,hz:6000,threshold_db:-24,ratio:4,max_reduction_db:9,attack_ms:1,release_ms:50};
- const commit=()=>edit([track===null?{op:"set_master_audio",settings}:{op:"set_track_audio",track,settings}]);
- const reset=button("Reset selected effects",()=>{edit([track===null?{op:"set_master_audio",settings:{}}:{op:"set_track_audio",track,settings:{}}]);});root.append(reset);
+ const op=settings=>clip?{op:"set_clip_audio",id:clip.id,settings}:track===null?{op:"set_master_audio",settings}:{op:"set_track_audio",track,settings};
+ const commit=()=>edit([op(settings)]);
+ const reset=button("Reset selected effects",()=>{edit([op({})]);});root.append(reset);
  const field=(parent,obj,key,label,min,max,step)=>{
    const l=document.createElement("label");l.className="field";l.textContent=label;const input=document.createElement("input");input.type="number";input.min=min;input.max=max;input.step=step;input.value=obj[key];input.onchange=()=>{obj[key]=Number(input.value);try{commit();}catch(e){status(String(e));refresh();}};l.append(input);parent.append(l);
  };
@@ -140,7 +143,7 @@ function masterAudioControls(p){
  const c=settings.compressor,l=settings.limiter;
  toggle(root,c,"Enable compressor");for(const [k,n,lo,hi,step] of [["threshold_db","Threshold (dBFS)",-80,0,0.1],["ratio","Ratio",1,20,0.1],["attack_ms","Attack (ms)",0.1,500,0.1],["release_ms","Release (ms)",1,5000,1],["makeup_db","Makeup (dB)",-24,24,0.1]])field(root,c,k,n,lo,hi,step);
  toggle(root,l,"Enable sample-peak limiter");field(root,l,"ceiling_db","Ceiling (dBFS)",-24,0,0.1);field(root,l,"release_ms","Limiter release (ms)",1,5000,1);
- if(track!==null&&p.tracks?.[track]?.locked)for(const el of root.querySelectorAll("input,button"))el.disabled=true;
+ if(p.tracks?.[clip?.track??track]?.locked)for(const el of root.querySelectorAll("input,button"))el.disabled=true;
 }
 function refresh(){
   const p=model();frame=Math.min(frame,maxFrame(p));$("scrub").max=maxFrame(p);$("scrub").value=frame;
