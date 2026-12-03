@@ -27,5 +27,15 @@ try{
  });
  assert.ok(Math.abs(av.length-96000)<=960,JSON.stringify(av));
  assert.ok(av.silent<0.01&&av.active>0.05&&av.tail<0.01,JSON.stringify(av));
+ // The same real decoded sine is used on the two tracks, with silent narration
+ // samples simulated by a zero-volume automation curve (not gain=0, which excludes a source).
+ await page.evaluate(()=>{const e=window.editorTest,p=e.getProject(),c=p.clips[0];e.apply([
+   {op:"duplicate_clip",id:c.id,new_id:"voice",start:120000,track:1},
+   {op:"set_curve",id:"voice",property:"volume",curve:{default:0,keys:[],layers:[]}},
+   {op:"add_linked_caption",clip_id:"voice",caption:{id:"word",words:[{text:"Test",start:48000,end:96000}]}},
+   {op:"set_ducking",rules:[{source_track:1,target_track:0,source:"words",reduction_db:20,attack_ticks:0,hold_ticks:0,release_ticks:0}]}
+ ]);});
+ const ducked=await page.evaluate(async()=>{const pcm=await window.editorTest.mixAudio();const mean=(a,b)=>{let sum=0;for(let i=a;i<b;i++)sum+=Math.abs(pcm[i*2]);return sum/(b-a);};return [mean(26400,28800),mean(34800,37200),mean(46800,49200)];});
+ assert.ok(ducked[0]>0.05&&ducked[1]<ducked[0]*0.12&&ducked[2]>ducked[0]*0.9,JSON.stringify(ducked));
  console.log("Browser audio mixing, WAV and synchronized WebM audio decode passed");
 }finally{await browser.close();}
