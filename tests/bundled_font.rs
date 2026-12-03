@@ -148,3 +148,50 @@ fn bundled_futura_identity_import_shape_and_raster(){
     assert_eq!(default.tracking_em,0.0);assert_eq!(default.word_spacing_em,0.30);
     cap.style.tracking_em=0.6;assert!(!cap.style.valid());
 }
+
+#[test]fn neon_presets_render_two_halos_with_bundled_font(){
+    use video_editor::CaptionPreset;
+    let bytes=BUNDLED_FONTS.iter().find(|(name,_)|name.ends_with("Futura Condensed Extra Bold.otf")).unwrap().1;
+    let presets=[CaptionPreset::NeonCyan,CaptionPreset::NeonMagenta,CaptionPreset::NeonRed,CaptionPreset::SynthwavePurple,CaptionPreset::ToxicGreen];
+    let mut images=Vec::new();
+    for preset in presets{
+        let mut style=preset.style();assert!(style.valid());assert_eq!(style.glow_flicker,0.0);
+        style.word_pop=0.0;style.shadow_opacity=0;
+        let mut cap=Caption{id:"neon".into(),font_id:None,style,words:vec![Word{text:"NEON".into(),start:0,end:240000}]};
+        let r=CaptionRaster::from_bytes(&cap,bytes,1080,1920).unwrap();
+        let img=r.render_at(12000);
+        assert_eq!(img,r.render_at(12000));
+        assert!(img.pixels().any(|p|p.0==[cap.style.highlight[0],cap.style.highlight[1],cap.style.highlight[2],255]));
+        assert!(img.pixels().filter(|p|p[3]>0&&p[3]<255).count()>1000);
+        let rgba=img.as_raw().clone();
+        cap.style.core_glow[3]=0;
+        let outer=CaptionRaster::from_bytes(&cap,bytes,1080,1920).unwrap().render_at(12000);
+        assert_ne!(img,outer);
+        cap.style.glow[3]=0;
+        let bare=CaptionRaster::from_bytes(&cap,bytes,1080,1920).unwrap().render_at(12000);
+        assert!(img.pixels().filter(|p|p[3]>0).count()>bare.pixels().filter(|p|p[3]>0).count());
+        images.push(rgba);
+    }
+    for i in 0..images.len(){for j in 0..i{assert_ne!(images[i],images[j]);}}
+}
+#[test]fn spoken_word_neon_boost_and_flicker_are_seekable(){
+    let bytes=BUNDLED_FONTS.iter().find(|(name,_)|name.ends_with("Futura Condensed Extra Bold.otf")).unwrap().1;
+    let mut style=video_editor::CaptionPreset::NeonCyan.style();
+    style.size_ratio=0.07;style.word_pop=0.0;style.fill=style.highlight;style.shadow_opacity=0;style.active_glow_boost=0;
+    let mut cap=Caption{id:"neon-words".into(),font_id:None,style,words:vec![Word{text:"NEON".into(),start:0,end:120000},Word{text:"GLOW".into(),start:120000,end:240000}]};
+    let base=CaptionRaster::from_bytes(&cap,bytes,1920,1080).unwrap();
+    let a=base.render_at(10000);assert_eq!(a,base.render_at(150000));
+    cap.style.active_glow_boost=100;
+    let boosted=CaptionRaster::from_bytes(&cap,bytes,1920,1080).unwrap();
+    let b=boosted.render_at(10000);let c=boosted.render_at(150000);
+    assert_eq!(a.dimensions(),b.dimensions());
+    let alpha=|img:&image::RgbaImage|img.pixels().map(|p|u64::from(p[3])).sum::<u64>();
+    assert!(alpha(&b)>alpha(&a));assert!(alpha(&c)>alpha(&a));assert_ne!(b,c);
+    assert_eq!(b,boosted.render_at(10000));
+    cap.style.glow_flicker=0.4;
+    let flicker=CaptionRaster::from_bytes(&cap,bytes,1920,1080).unwrap();
+    let d=flicker.render_at(0);let e=flicker.render_at(20000);
+    assert_ne!(d,e);assert_eq!(e,flicker.render_at(20000));
+    assert!((0.6..=1.0).contains(&cap.style.glow_modulation(20000)));
+    assert_eq!(video_editor::CaptionStyle::default().core_glow[3],0);
+}
