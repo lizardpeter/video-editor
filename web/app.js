@@ -1,3 +1,4 @@
+import {frameTick,frameCount,formatTimecode,parseTimecode,markRange} from "./timeline-range.js";
 import init,{BrowserProject,BrowserAccumulator,audio_peaks,composite_cpu,composite_cpu_with_alpha,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes,raster_options,generator_options} from "./pkg/video_editor.js";
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
@@ -31,12 +32,13 @@ function updateTransport(p=model()){if($("out-size"))refreshOutputPlan();updateV
 function splitSelected(){const p=model(),c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);if(!c||tick<=c.start||tick>=c.start+c.duration)return;const newId=id("clip");edit([{op:"split_clip",id:c.id,new_id:newId,tick}]);selected=newId;refresh();}
 function deleteSelected(){if(!selected)return;const id=selected;selected=null;edit([{op:"remove_clip",id}]);}
 function seekFrame(f){stopPlayback();setFrame(f);updateTransport();}
-function insertAsset(key,source=0,length=null,tick=null,track=null){const p=model(),a=p.assets[key];if(!a)throw Error("Unknown media");const start=tick??Math.floor(frame*T*p.fps.den/p.fps.num);const duration=Math.min(length??a.duration-source,p.duration-start);if(duration<=0)throw Error("No room to insert media at the playhead");const clip={id:id("clip"),asset:key,start,source_in:source,duration,track:track??(Math.max(-1,...p.clips.map(c=>c.track))+1)};edit([{op:"add_clip",clip}]);selected=clip.id;refresh();}
+function insertAsset(key,source=0,length=null,tick=null,track=null){const p=model(),a=p.assets[key];if(!a)throw Error("Unknown media");const start=tick??Math.floor(frame*T*p.fps.den/p.fps.num);const duration=length??a.duration-source;if(duration<=0||!Number.isSafeInteger(start+duration))throw Error("Invalid media insertion duration");const clip={id:id("clip"),asset:key,start,source_in:source,duration,track:track??(Math.max(-1,...p.clips.map(c=>c.track))+1)};edit([...(start+duration>p.duration?[{op:"set_duration",duration:start+duration}]:[]),{op:"add_clip",clip}]);selected=clip.id;refresh();}
 function renderTimeline(p=model()){mountTimeline($("timeline"),p,selected,{
     preview:(id,kind,desired,track,threshold,playhead,snap)=>JSON.parse(engine.timeline_drag(id,kind,desired,track,threshold,playhead,snap)),
     commit:(op,id)=>{try{selected=id;edit([op]);}catch(e){status(String(e));refresh();}},
     select:id=>{selected=id;document.querySelector("[data-tab=inspect]")?.click();refresh();},stop:stopPlayback,playhead:()=>Math.floor(frame*T*p.fps.den/p.fps.num),snap:()=>$("snap").checked,trackEdit:(track,settings)=>{try{edit([{op:"set_track",track,settings}]);}catch(e){status(String(e));}},
     seek:tick=>setFrame(Math.round(tick*p.fps.num/(T*p.fps.den))),zoom:Number($("timeline-zoom").value),peaks:key=>media.get(key)?.peaks,thumbnail:key=>media.get(key)?.thumb,drop:(key,tick,track)=>{try{const start=$("snap").checked?Math.floor(Math.round(tick*p.fps.num/(T*p.fps.den))*T*p.fps.den/p.fps.num):tick;insertAsset(key,0,null,Math.min(p.duration-1,start),track);}catch(e){status(String(e));}}
+    ,rangeEdit:range=>setTimelineRange(range)
   });}
 
 let modelCache=null,modelEngine=null,modelVersion=-1;
@@ -148,7 +150,7 @@ function masterAudioControls(p){
  if(p.tracks?.[clip?.track??track]?.locked)for(const el of root.querySelectorAll("input,button"))el.disabled=true;
 }
 function refresh(){
-  const p=model();frame=Math.min(frame,maxFrame(p));$("scrub").max=maxFrame(p);$("scrub").value=frame;
+  const p=model();syncTimelineRange(p);frame=Math.min(frame,maxFrame(p));$("scrub").max=maxFrame(p);$("scrub").value=frame;
   $("canvas-transparent").checked=!!p.transparent;canvas.classList.toggle("transparent-canvas",!!p.transparent);
   $("canvas-width").value=p.width;$("canvas-height").value=p.height;$("fps-num").value=p.fps.num;$("fps-den").value=p.fps.den;
   $("duration-seconds").value=p.duration/T;
@@ -386,6 +388,9 @@ async function render(f,generation){
 }
 function request(){pending=true;if(busy||modeChanging||exporting)return;busy=true;(async()=>{try{while(pending&&!modeChanging&&!exporting){pending=false;try{await render(frame,projectGeneration);}catch(e){status(String(e));stopPlayback();}}}finally{busy=false;if(pending&&!modeChanging&&!exporting)request();}})();}
 function setFrame(f){const next=Math.max(0,Math.min(maxFrame(),f));if(next===frame&&playing)return;frame=next;$("scrub").value=frame;const p=model();updateTransport(p);request();}
+function setTimelineRange(range){try{edit([{op:"set_timeline_range",range}]);$("out-range").value=range?"marked":"entire";outputControls();}catch(e){status(String(e));syncTimelineRange(model());}}
+function syncTimelineRange(p){const r=p.timeline_range;for(const [id,t] of [["timeline-in-time",r?.start],["timeline-out-time",r?.end]])if(document.activeElement!==$(id))$(id).value=t===undefined?"":formatTimecode(t,p);$("timeline-range-summary").textContent=r?((r.end-r.start)/T).toFixed(3)+" s marked":"Entire timeline";$("timeline-clear-range").disabled=!r;const opt=$("out-range").querySelector('option[value="marked"]');opt.disabled=!r;if(!r&&$("out-range").value==="marked")$("out-range").value="entire";}
+function markTimeline(which){try{const p=model(),t=which==="in"?frameTick(frame,p):Math.min(p.duration,frameTick(frame+1,p));setTimelineRange(markRange(p,which,t));}catch(e){status(String(e));}}
 function outputPlan(p=model()){
   return deliveryPlan(p,{size:$("out-size").value,width:Number($("out-width").value),height:Number($("out-height").value),rate:$("out-fps").value,range:$("out-range").value,from:Number($("out-in").value),to:Number($("out-out").value)});
 }
@@ -575,6 +580,10 @@ async function boot(){
   $("asset-search").oninput=()=>{for(const d of $("assets").children)d.hidden=!d.dataset.search.includes($("asset-search").value.toLowerCase());};
   $("first-frame").onclick=()=>seekFrame(0);$("last-frame").onclick=()=>seekFrame(maxFrame());$("prev-frame").onclick=()=>seekFrame(frame-1);$("next-frame").onclick=()=>seekFrame(frame+1);
   $("timeline-zoom").oninput=()=>renderTimeline();$("fit-timeline").onclick=()=>{$("timeline-zoom").value=1;renderTimeline();};
+  $("fit-duration").onclick=()=>{try{edit([{op:"fit_duration_to_content"}]);}catch(e){status(String(e));}};
+  $("timeline-mark-in").onclick=()=>markTimeline("in");$("timeline-mark-out").onclick=()=>markTimeline("out");$("timeline-clear-range").onclick=()=>setTimelineRange(null);
+  for(const [id,which] of [["timeline-in-time","in"],["timeline-out-time","out"]])$(id).onchange=()=>{try{const p=model();setTimelineRange(markRange(p,which,parseTimecode($(id).value,p)));}catch(e){status(String(e));$(id).value=model().timeline_range?formatTimecode(model().timeline_range[which==="in"?"start":"end"],model()):"";}};
+  if(model().timeline_range)$("out-range").value="marked";
   $("split-tool").onclick=()=>{try{splitSelected();}catch(e){status(String(e));}};$("delete-tool").onclick=()=>{try{deleteSelected();}catch(e){status(String(e));}};
   $("scrub").oninput=()=>{stopPlayback();setFrame(Number($("scrub").value));updateTransport();};
   new ResizeObserver(()=>{if(!exporting&&!modeChanging)renderTimeline();}).observe($("timeline"));
@@ -637,7 +646,8 @@ async function boot(){
   $("undo").onclick=()=>restoreHistory(undoStack,redoStack);$("redo").onclick=()=>restoreHistory(redoStack,undoStack);
   document.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&!["INPUT","TEXTAREA","SELECT"].includes(document.activeElement?.tagName)&&!exporting&&!modeChanging&&(e.key.toLowerCase()==="z"||e.key.toLowerCase()==="y")){e.preventDefault();if(e.shiftKey||e.key.toLowerCase()==="y")restoreHistory(redoStack,undoStack);else restoreHistory(undoStack,redoStack);}});
   document.addEventListener("keydown",e=>{
-    if(exporting||modeChanging||e.altKey||e.target?.closest("input,textarea,select,[contenteditable=true]"))return;
+    if(exporting||modeChanging||e.target?.closest("input,textarea,select,[contenteditable=true]"))return;
+    if(e.altKey&&e.key.toLowerCase()==="x"){e.preventDefault();setTimelineRange(null);return;}if(e.altKey)return;
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"){e.preventDefault();$("save").click();return;}
     if(e.ctrlKey||e.metaKey)return;
     if(e.code==="Space"&&!e.target?.closest("button")){e.preventDefault();$("play").click();}
@@ -645,6 +655,8 @@ async function boot(){
     else if(e.key==="ArrowRight"){e.preventDefault();seekFrame(frame+1);}
     else if(e.key==="Home"){e.preventDefault();seekFrame(0);}
     else if(e.key==="End"){e.preventDefault();seekFrame(maxFrame());}
+    else if(e.key.toLowerCase()==="i"){e.preventDefault();markTimeline("in");}
+    else if(e.key.toLowerCase()==="o"){e.preventDefault();markTimeline("out");}
     else if(e.key.toLowerCase()==="b"){e.preventDefault();try{splitSelected();}catch(err){status(String(err));}}
     else if(e.key==="Delete"){e.preventDefault();try{deleteSelected();}catch(err){status(String(err));}}
   });
