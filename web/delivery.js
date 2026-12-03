@@ -1,0 +1,19 @@
+// Delivery settings are ephemeral, independent of the editable project.
+export function deliveryPlan(p,{size="project",width=p.width,height=p.height,rate="project",range="entire",from=0,to=p.duration/240000}={}){
+ const T=240000;
+ const sizes={"720p":[1280,720],"1080p":[1920,1080],"1440p":[2560,1440],"4k":[3840,2160],"vertical1080":[1080,1920],"square1080":[1080,1080]};
+ if(size==="project"){width=p.width;height=p.height;}else if(size!=="custom"){if(!sizes[size])throw Error("Unknown delivery resolution");[width,height]=sizes[size];}
+ const [fpsNum,fpsDen]=rate==="project"?[p.fps.num,p.fps.den]:rate.split("/").map(Number);
+ if(![width,height,fpsNum,fpsDen].every(Number.isSafeInteger)||width<2||height<2||width>16384||height>16384||width%2||height%2||width*height>16777216||fpsNum<1||fpsDen<1||fpsNum/fpsDen>240)throw Error("Invalid delivery resolution or frame rate (even dimensions, up to 16 Mi pixels)");
+ const start=range==="entire"?0:Math.round(from*T),end=range==="entire"?p.duration:Math.round(to*T);
+ if(![start,end].every(Number.isSafeInteger)||start<0||end>p.duration||end<=start)throw Error("Invalid export in/out range");
+ const denominator=BigInt(T)*BigInt(fpsDen),numerator=BigInt(end-start)*BigInt(fpsNum);
+ const frames=Number((numerator+denominator-1n)/denominator);
+ if(frames<1||frames>1000000)throw Error("Invalid output frame count");
+ return {width,height,fpsNum,fpsDen,start,end,frames,audioStart:Math.ceil(start/5),audioEnd:Math.ceil(end/5)};
+}
+export function fitGeometry(sourceWidth,sourceHeight,width,height){
+ const ratio=Math.min(width/sourceWidth,height/sourceHeight);
+ const w=Math.max(1,Math.round(sourceWidth*ratio)),h=Math.max(1,Math.round(sourceHeight*ratio));
+ return {x:Math.floor((width-w)/2),y:Math.floor((height-h)/2),width:w,height:h};
+}
