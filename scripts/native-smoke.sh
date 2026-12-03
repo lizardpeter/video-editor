@@ -72,6 +72,8 @@ PY
 "$bin" apply alpha-project.json <(printf '%s' '[{"op":"set_transparent","transparent":true}]')
 "$bin" preview alpha-project.json alpha-preview.png --acceleration cpu
 "$bin" render-alpha alpha-project.json alpha.mov --acceleration cpu
+"$bin" media-report alpha.mov > alpha-container.json
+python3 -c 'import json; assert json.load(open("alpha-container.json"))["container_layout"]["metadata_before_media"] is True'
 "$bin" render-alpha alpha-project.json alpha.gif --gif --acceleration cpu
 "$bin" render-webp alpha-project.json alpha.webp --acceleration cpu
 "$bin" new roundtrip-webp.json --width 16 --height 16 --seconds 1
@@ -164,6 +166,7 @@ import hashlib,json,struct
 m=json.load(open('agent-final-media.json'))
 assert m['has_audio'] and m['has_video'] and m['decode']['all_audio_video_streams_decoded']
 assert m['file_sha256']==hashlib.sha256(open('output.mp4','rb').read()).hexdigest()
+assert m['container_layout']['metadata_before_media'] is True,m['container_layout']
 v=next(s for s in m['streams'] if s['codec_type']=='video')
 assert v['codec_name']=='h264' and v['width']==160 and v['height']==90
 a=next(s for s in m['streams'] if s['codec_type']=='audio')
