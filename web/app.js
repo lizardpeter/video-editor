@@ -1,4 +1,4 @@
-import init,{BrowserProject,BrowserAccumulator,audio_peaks,composite_cpu,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes,raster_options,generator_options} from "./pkg/video_editor.js";
+import init,{BrowserProject,BrowserAccumulator,audio_peaks,composite_cpu,composite_cpu_with_alpha,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes,raster_options,generator_options} from "./pkg/video_editor.js";
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
 import {exportVideo,probeOutput} from "./export.js";
@@ -22,7 +22,7 @@ const $=id=>document.getElementById(id), T=240000, media=new Map(),fonts=new Map
 let exporting=null,displayedFrame=null;
 const undoStack=[],redoStack=[],HISTORY_LIMIT=32*1024*1024;
 let engine,comp,library=null,defaultFont=null,fontMetadata=new Map(),saveChain=Promise.resolve(),frame=0,selected=null,playing=false,epoch=0,busy=false,pending=false,modeChanging=false,projectGeneration=0;
-const canvas=$("view"),ctx=canvas.getContext("2d",{alpha:false}),scratch=document.createElement("canvas"),sc=scratch.getContext("2d",{willReadFrequently:true});
+const canvas=$("view"),ctx=canvas.getContext("2d",{alpha:true}),scratch=document.createElement("canvas"),sc=scratch.getContext("2d",{willReadFrequently:true});
 const status=s=>$("status").textContent=s;
 function timecode(f,p){const nominal=Math.max(1,Math.round(p.fps.num/p.fps.den));const sec=Math.floor(f/nominal);return [Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60,f%nominal].map(v=>String(v).padStart(2,"0")).join(":");}
 function updateTransport(p=model()){if($("out-size"))refreshOutputPlan();updateValueGraph();updateProperties(Math.floor(frame*T*p.fps.den/p.fps.num));$("time").textContent=timecode(frame,p);$("total-time").textContent=timecode(maxFrame(p)+1,p);$("viewer-format").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps";$("delivery-summary").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps · "+(p.duration/T).toFixed(2)+" s · "+(maxFrame(p)+1)+" frames";updateTimelinePlayhead($("timeline"),Math.floor(frame*T*p.fps.den/p.fps.num),p.duration);const c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);$("split-tool").disabled=!c||p.tracks?.[c.track]?.locked||tick<=c.start||tick>=c.start+c.duration;$("delete-tool").disabled=!c||!!p.tracks?.[c.track]?.locked;const split=$("inspector-split");if(split)split.disabled=$("split-tool").disabled;}
@@ -114,6 +114,7 @@ function duckingControls(p){
 }
 function refresh(){
   const p=model();frame=Math.min(frame,maxFrame(p));$("scrub").max=maxFrame(p);$("scrub").value=frame;
+  $("canvas-transparent").checked=!!p.transparent;canvas.classList.toggle("transparent-canvas",!!p.transparent);
   $("canvas-width").value=p.width;$("canvas-height").value=p.height;$("fps-num").value=p.fps.num;$("fps-den").value=p.fps.den;
   $("duration-seconds").value=p.duration/T;
   $("undo").disabled=!undoStack.length;$("redo").disabled=!redoStack.length;
@@ -326,7 +327,7 @@ async function framePixelsAt(tick,generation,p,signal){
     if(c.style.spill_strength>0&&c.style.glow[3]>0){const spill=engine.caption_spill_at(i,tick,font);if(spill.length){if(spill.length!==bytes.length)throw Error("Caption emission size mismatch");layers.push({...captionLayer,rgba:spill.subarray(8),blend_code:8});}}
     layers.push(captionLayer);
   }
-  const rgba=await comp.compose(p.width,p.height,layers);
+  const rgba=await comp.compose(p.width,p.height,layers,!!p.transparent);
   if(generation!==projectGeneration)throw Error("Project changed during frame rendering");
   return {rgba,width:p.width,height:p.height};
 }
@@ -439,6 +440,7 @@ async function startExport(){
   try{
     while(busy)await new Promise(r=>setTimeout(r,10));
     const p=model(),generation=projectGeneration,settings=outputSettings(),q=outputPlan(p);
+    if(p.transparent)throw Error("Video export currently requires an opaque canvas. Export transparent PNG frames instead.");
     fitGeometry(p.width,p.height,q.width,q.height,settings.fitMode);
     const hasAudio=hasDeliveryAudio(p,q,settings,deliveryAudibleTracks());
     const pcm=hasAudio?await audio.mix(engine,p,media,(n,total)=>status("Mixing audio "+Math.round(n*100/total)+"%"),controller.signal,q):null;
@@ -466,13 +468,13 @@ async function boot(){
   if(library)try{const custom=await library.get("presetCatalog");if(custom)catalog=JSON.parse(merge_presets(JSON.stringify(catalog),JSON.stringify(custom)));}catch(e){console.warn("Preset library restore failed",e);}
   animationPanel=new AnimationPanel({catalog,engine:()=>engine,edit,status,download,saveCatalog:next=>{if(library)library.set("presetCatalog",next).catch(e=>status(String(e)));refresh();}});
   sourceViewer=new SourceViewer({getAsset:key=>model().assets[key],getMedia:key=>media.get(key),getEngine:()=>engine,renderGenerated:generatedBytes,insert:insertAsset,status});
-  comp=new BrowserCompositor(composite_cpu,compositor_shader());await comp.init();updateBackend();refresh();request();
+  comp=new BrowserCompositor(composite_cpu_with_alpha,compositor_shader());await comp.init();updateBackend();refresh();request();
   const options=JSON.parse(generator_options());
   mountGenerator($("generator"),options,(g,name)=>{const key=id("generated");edit([{op:"add_asset",id:key,asset:{path:name,kind:"image",duration:5*T,has_audio:false,generator:g}}]);},status);
   const titleSection=section($("generator"),"Text / title generator",true);
   titleCreator=mountTitle(titleSection,{generator:{...options.default,width:1280,height:360,title:options.title_default},...titleContext(),save:g=>{const key=id("title");edit([{op:"add_asset",id:key,asset:{path:"Title: "+g.title.text.replaceAll("\n"," ").slice(0,72),kind:"image",duration:5*T,has_audio:false,generator:g}}]);}});
   const applyShutter=()=>{try{edit([{op:"set_motion_blur",settings:{samples:Number($("shutter-samples").value),shutter_angle:Number($("shutter-angle").value)}}]);}catch(e){status(String(e));refresh();}};
-  $("apply-canvas").onclick=()=>{try{edit([{op:"set_canvas",width:Number($("canvas-width").value),height:Number($("canvas-height").value),fps:{num:Number($("fps-num").value),den:Number($("fps-den").value)}},{op:"set_duration",duration:Math.round(Number($("duration-seconds").value)*T)}]);}catch(e){status(String(e));refresh();}};
+  $("apply-canvas").onclick=()=>{try{edit([{op:"set_canvas",width:Number($("canvas-width").value),height:Number($("canvas-height").value),fps:{num:Number($("fps-num").value),den:Number($("fps-den").value)}},{op:"set_duration",duration:Math.round(Number($("duration-seconds").value)*T)},{op:"set_transparent",transparent:$("canvas-transparent").checked}]);}catch(e){status(String(e));refresh();}};
   $("shutter-samples").onchange=applyShutter;$("shutter-angle").onchange=applyShutter;
   $("mode").onchange=async()=>{modeChanging=true;stopPlayback();while(busy)await new Promise(r=>setTimeout(r,10));try{await comp.init($("mode").value);}catch(e){status(String(e));}finally{modeChanging=false;updateBackend();request();}};
   if(library)try{customDeliveryProfiles=sanitizeProfiles(await library.get("deliveryProfiles"));}catch(e){console.warn("Delivery profiles unavailable",e);}
