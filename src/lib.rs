@@ -35,3 +35,5 @@ pub mod scopes;
 pub mod title;
 
 pub mod captions;
+
+pub mod silence;
