@@ -1,0 +1,131 @@
+name: H3 Image native CPU benchmark
+on:
+  push:
+    branches: ['experiment/video-cpu-benchmark']
+    paths: ['.github/workflows/h3-image-cpu.yml']
+  workflow_dispatch:
+    inputs:
+      resolution:
+        description: Native square image resolution
+        type: choice
+        options: ['1024','1536','2048','3072','4096']
+        default: '1024'
+      seed:
+        description: Random seed
+        type: number
+        default: 42
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    env:
+      OMP_NUM_THREADS: '4'
+      SIZE: ${{ inputs.resolution || '1024' }}
+      SEED: ${{ inputs.seed || '42' }}
+      PROMPT: >-
+        A charged Minecraft creeper surrounded by crackling blue electrical energy detonates beside a Call of Duty: Black Ops II soldier in his futuristic military combat uniform. The soldier is thrown backward by the explosion, surrounded by flying debris, sparks and a dramatic shockwave. Cinematic video game crossover, realistic lighting, detailed textures, dynamic action composition, no gore.
+    steps:
+      - name: Runner diagnostics and resolve engine revision
+        id: revision
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/h3-image-results"
+          { date -u; lscpu; free -h; df -h; swapon --show; } > "$RUNNER_TEMP/h3-image-results/runner.txt"
+          REV="$(git ls-remote https://github.com/leejet/stable-diffusion.cpp.git refs/heads/master | cut -f1)"
+          [[ "$REV" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$REV" >> "$GITHUB_OUTPUT"
+      - name: Restore compatible native engine
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/h3-cpu-engine
+          key: h3-cpu-ubuntu24-x64-avx2-static-v1-${{ steps.revision.outputs.sha }}
+      - name: Build engine only on cache miss
+        if: steps.cache.outputs.cache-hit != 'true'
+        timeout-minutes: 45
+        env:
+          REV: ${{ steps.revision.outputs.sha }}
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libwebp-dev libwebm-dev
+          SRC="$RUNNER_TEMP/sdcpp"
+          git init "$SRC"
+          git -C "$SRC" remote add origin https://github.com/leejet/stable-diffusion.cpp.git
+          git -C "$SRC" fetch --depth 1 origin "$REV"
+          git -C "$SRC" checkout --detach FETCH_HEAD
+          git -C "$SRC" submodule update --init --recursive --depth 1
+          cmake -S "$SRC" -B "$SRC/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSD_CUDA=OFF -DSD_VULKAN=OFF -DSD_BUILD_EXAMPLES=ON -DSD_BUILD_SHARED_LIBS=OFF -DSD_BUILD_SHARED_GGML_LIB=OFF -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_AVX512=OFF
+          cmake --build "$SRC/build" --target sd-cli --parallel 2
+          CLI="$(find "$SRC/build" -type f -name sd-cli -executable -print -quit)"
+          test -n "$CLI"
+          mkdir -p "$HOME/.cache/h3-cpu-engine/bin"
+          cp "$CLI" "$HOME/.cache/h3-cpu-engine/bin/sd-cli"
+          git -C "$SRC" rev-parse HEAD > "$HOME/.cache/h3-cpu-engine/engine-commit.txt"
+          ldd "$CLI" > "$HOME/.cache/h3-cpu-engine/dependencies.txt"
+      - name: Validate binary and reclaim disk
+        run: |
+          set -euxo pipefail
+          CLI="$HOME/.cache/h3-cpu-engine/bin/sd-cli"
+          if ldd "$CLI" | grep -q 'not found'; then
+            sudo apt-get update
+            sudo apt-get install -y libwebp7 libwebm1 libgomp1
+          fi
+          R="$RUNNER_TEMP/h3-image-results"
+          cp "$HOME/.cache/h3-cpu-engine/engine-commit.txt" "$R/"
+          "$CLI" --help > "$R/cli-help.txt" 2>&1 || true
+          grep -i 'minimax-h3-image' "$R/cli-help.txt" || true
+          printf 'size=%s\nseed=%s\nsteps=6\ncache_hit=%s\nprompt=%s\n' "$SIZE" "$SEED" "${{ steps.cache.outputs.cache-hit }}" "$PROMPT" > "$R/config.txt"
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup
+          rm -rf "$RUNNER_TEMP/sdcpp"
+          df -h "$RUNNER_TEMP" | tee "$R/disk-after-cleanup.txt"
+      - name: Download H3 Image weights and shared encoder
+        timeout-minutes: 65
+        run: |
+          set -euxo pipefail
+          M="$RUNNER_TEMP/h3-image-models"
+          mkdir -p "$M"
+          cd "$M"
+          curl -fL --retry 4 --retry-delay 5 -o diffusion.gguf https://huggingface.co/unsloth/MiniMax-H3-Image-GGUF/resolve/main/minimax_h3_image_pruned-UD-Q4_K_XL.gguf
+          curl -fL --retry 4 --retry-delay 5 -o text.gguf https://huggingface.co/unsloth/MiniMax-H3-GGUF/resolve/main/qwen3vl_32b_minimax_h3-Q4_K_M.gguf
+          curl -fL --retry 4 --retry-delay 5 -o vae.safetensors https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/resolve/main/vae/diffusion_pytorch_model.safetensors
+          sha256sum * > "$RUNNER_TEMP/h3-image-results/model-sha256.txt"
+          df -h "$M"
+          ls -lh
+      - name: Generate native image using official six-step schedule
+        timeout-minutes: 225
+        run: |
+          set -euxo pipefail
+          R="$RUNNER_TEMP/h3-image-results"
+          M="$RUNNER_TEMP/h3-image-models"
+          CLI="$HOME/.cache/h3-cpu-engine/bin/sd-cli"
+          export CUDA_VISIBLE_DEVICES=""
+          vmstat 15 > "$R/vmstat.txt" &
+          MON=$!
+          trap 'kill "$MON" 2>/dev/null || true' EXIT
+          /usr/bin/time -v -o "$R/time.txt" timeout --signal=TERM --kill-after=30s 215m "$CLI" \
+            --diffusion-model "$M/diffusion.gguf" --llm "$M/text.gguf" --vae "$M/vae.safetensors" \
+            -p "$PROMPT" -W "$SIZE" -H "$SIZE" --steps 6 --cfg-scale 1.0 \
+            --sampling-method euler --sigmas minimax-h3-image --seed "$SEED" --rng cpu --threads 4 \
+            --mmap --diffusion-fa --vae-tiling -v -o "$R/h3-image.png" 2>&1 | tee "$R/inference.log"
+          python - <<'PY'
+          import os, pathlib, struct, json
+          p = pathlib.Path(os.environ["RUNNER_TEMP"]) / "h3-image-results"
+          f = p / "h3-image.png"
+          with f.open("rb") as fp:
+              h = fp.read(24)
+          assert h[:8] == b"\x89PNG\r\n\x1a\n"
+          w, h = struct.unpack(">II", h[16:24])
+          assert w == h == int(os.environ["SIZE"]), (w,h)
+          (p / "image.json").write_text(json.dumps({"width":w,"height":h,"bytes":f.stat().st_size},indent=2))
+          PY
+      - name: Upload image and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h3-image-${{ env.SIZE }}-seed-${{ env.SEED }}
+          path: ${{ runner.temp }}/h3-image-results/
+          retention-days: 7
+          if-no-files-found: warn
