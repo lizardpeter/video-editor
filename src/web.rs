@@ -250,3 +250,14 @@ impl PortableAnimation{
  pub fn height(&self)->u32{self.inner.dimensions().1}
  pub fn rgba(&self,tick:f64)->std::result::Result<Vec<u8>,JsValue>{js((||Ok(self.inner.frame(tick_value(tick)?).as_raw().clone()))())}
 }
+
+
+#[wasm_bindgen]
+pub struct WebpAnimationWriter{inner:Option<crate::webp_animation::Writer>,num:u32,den:u32,frame:u64}
+#[wasm_bindgen]
+impl WebpAnimationWriter{
+ #[wasm_bindgen(constructor)]
+ pub fn new(w:u32,h:u32,num:u32,den:u32)->std::result::Result<WebpAnimationWriter,JsValue>{js((||{crate::webp_animation::frame_ms(0,num,den)?;Ok(Self{inner:Some(crate::webp_animation::Writer::new(w,h)?),num,den,frame:0})})())}
+ pub fn add(&mut self,rgba:&[u8])->std::result::Result<(),JsValue>{js((||{let ms=crate::webp_animation::frame_ms(self.frame,self.num,self.den)?;self.inner.as_mut().context("WebP writer finished")?.add(rgba,ms)?;self.frame+=1;Ok(())})())}
+ pub fn finish(&mut self)->std::result::Result<Vec<u8>,JsValue>{js((||self.inner.take().context("WebP writer finished")?.finish())())}
+}
