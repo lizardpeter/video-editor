@@ -404,8 +404,8 @@ async function deliveryPixels(f,generation,p,q,signal,fitMode){
 }
 function outputControls(){
   const ff=$("out-backend").value==="ffmpeg";
-  for(const option of $("out-format").options)option.disabled=!ff&&!["mp4","webm"].includes(option.value);
-  if(!ff&&!["mp4","webm"].includes($("out-format").value))$("out-format").value="mp4";
+  for(const option of $("out-format").options)option.disabled=ff?["webm","webm-alpha"].includes(option.value):!["mp4","webm"].includes(option.value);
+  if($("out-format").selectedOptions[0]?.disabled)$("out-format").value="mp4";
   const gif=$("out-format").value==="gif",alphaMov=$("out-format").value==="mov4444";
   $("out-color-range").disabled=!ff||gif;if(!ff||gif)$("out-color-range").value="auto";
   $("out-audio").disabled=gif;if(gif)$("out-audio").checked=false;
@@ -459,7 +459,7 @@ async function startExport(){
   try{
     while(busy)await new Promise(r=>setTimeout(r,10));
     const p=model(),generation=projectGeneration,settings=outputSettings(),q=outputPlan(p);
-    if(p.transparent&&(settings.backend!=="ffmpeg"||!["mov4444","webm-alpha","gif"].includes(settings.format)))throw Error("Select FFmpeg ProRes 4444, VP9 alpha or GIF to preserve transparent pixels.");
+    if(p.transparent&&(settings.backend!=="ffmpeg"||!["mov4444","gif"].includes(settings.format)))throw Error("Select FFmpeg ProRes 4444 or GIF to preserve transparent pixels. Native VP9 alpha is also available.");
     fitGeometry(p.width,p.height,q.width,q.height,settings.fitMode);
     const hasAudio=hasDeliveryAudio(p,q,settings,deliveryAudibleTracks());
     const pcm=hasAudio?await audio.mix(engine,p,media,(n,total)=>status("Mixing audio "+Math.round(n*100/total)+"%"),controller.signal,q,settings.format==="mov4444"):null;
