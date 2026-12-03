@@ -9,9 +9,12 @@ export const builtins=Object.freeze([
  make("webm-av1","WebM AV1 · 1080p",{size:"1080p",format:"webm",codec:"av1",bitrate:8}),
  make("webm-match","Match project · automatic WebM",{format:"webm",codec:"auto"}),
  make("software-mp4","FFmpeg H.264 · match project",{backend:"ffmpeg",format:"mp4"}),
- make("prores","FFmpeg ProRes · match project",{backend:"ffmpeg",format:"mov"})
+ make("prores","FFmpeg ProRes · match project",{backend:"ffmpeg",format:"mov"}),
+ make("prores-alpha","ProRes 4444 · alpha",{backend:"ffmpeg",format:"mov4444"}),
+ make("vp9-alpha","VP9 WebM · alpha",{backend:"ffmpeg",format:"webm-alpha"}),
+ make("animated-gif","Animated GIF · silent",{backend:"ffmpeg",format:"gif",audio:false})
 ]);
-const enums={colorRange:["auto","limited","full"],fit:["fit","fill"],size:["project","720p","1080p","1440p","4k","vertical1080","square1080","custom"],rate:["project","24000/1001","24/1","25/1","30000/1001","30/1","50/1","60000/1001","60/1","120/1"],backend:["webcodecs","ffmpeg"],format:["webm","mp4","mov"],codec:["auto","h264","hevc","av1","vp8","vp9"],rateMode:["variable","constant"],latency:["quality","realtime"],accel:["auto","cpu"],preset:["ultrafast","veryfast","fast","medium","slow"]};
+const enums={colorRange:["auto","limited","full"],fit:["fit","fill"],size:["project","720p","1080p","1440p","4k","vertical1080","square1080","custom"],rate:["project","24000/1001","24/1","25/1","30000/1001","30/1","50/1","60000/1001","60/1","120/1"],backend:["webcodecs","ffmpeg"],format:["webm","mp4","mov","mov4444","webm-alpha","gif"],codec:["auto","h264","hevc","av1","vp8","vp9"],rateMode:["variable","constant"],latency:["quality","realtime"],accel:["auto","cpu"],preset:["ultrafast","veryfast","fast","medium","slow"]};
 const bounds={width:[2,16384],height:[2,16384],bitrate:[0,200],keyframe:[.1,60],crf:[0,51],audioBitrate:[32,320]};
 export function validateProfile(input){
  if(!input||typeof input!=="object")throw Error("Invalid delivery profile");
@@ -22,7 +25,8 @@ export function validateProfile(input){
  if(!Number.isInteger(out.crf)||!Number.isInteger(out.audioBitrate)||(out.bitrate>0&&out.bitrate<.1))throw Error("Invalid profile encoding settings");
  if(typeof input.audio!=="boolean")throw Error("Invalid profile audio");out.audio=input.audio;
  if(out.backend==="webcodecs"&&out.colorRange!=="auto")throw Error("Explicit color range requires FFmpeg");
- if(out.backend==="webcodecs"&&(out.format==="mov"||!(out.format==="mp4"?["auto","h264","hevc","av1"]:["auto","vp8","vp9","av1"]).includes(out.codec)))throw Error("Incompatible codec and container");
+ if(out.backend==="webcodecs"&&(!["mp4","webm"].includes(out.format)||!(out.format==="mp4"?["auto","h264","hevc","av1"]:["auto","vp8","vp9","av1"]).includes(out.codec)))throw Error("Incompatible codec and container");
+ if(out.format==="gif"&&(out.audio||out.colorRange!=="auto"))throw Error("GIF requires silent automatic-range delivery");
  return out;
 }
 export function sanitizeProfiles(records){
