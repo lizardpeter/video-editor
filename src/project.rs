@@ -82,6 +82,39 @@ pub struct Caption {pub id:String,pub words:Vec<Word>,#[serde(default,skip_seria
 /// visible timeline projection; keeping source words here makes trims reversible.
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct CaptionLink{pub clip_id:String,pub source:Caption}
+/// Active-word animation envelope; exact unit scale at both endpoints.
+#[derive(Debug,Clone,Copy,PartialEq,Eq,Default,Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum CaptionPop{#[default]Sine,Punch,Spring}
+impl CaptionPop{
+    pub const ALL:[Self;3]=[Self::Sine,Self::Punch,Self::Spring];
+    pub fn label(self)->&'static str{match self{Self::Sine=>"Smooth pulse",Self::Punch=>"Fast punch",Self::Spring=>"Spring settle"}}
+    pub fn sample(self,t:f64)->f64{
+        let t=t.clamp(0.0,1.0);if t==0.0||t==1.0{return 0.0}
+        match self{
+            Self::Sine=>(std::f64::consts::PI*t).sin(),
+            Self::Punch=>if t<0.22{crate::animation::Easing::PowerOut{exponent:3.0}.sample(t/0.22)}else{1.0-crate::animation::Easing::PowerOut{exponent:2.5}.sample((t-0.22)/0.78)},
+            Self::Spring=>((t*std::f64::consts::TAU*1.75).sin()*(-4.5*t).exp()*2.1*(1.0-t)).clamp(-0.18,1.0),
+        }
+    }
+}
+#[derive(Debug,Clone,Copy,PartialEq,Eq,Default,Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum CaptionPreset{#[default]Classic,Creator,Impact,HighlightPill}
+impl CaptionPreset{
+    pub const ALL:[Self;4]=[Self::Classic,Self::Creator,Self::Impact,Self::HighlightPill];
+    pub fn label(self)->&'static str{match self{Self::Classic=>"Classic",Self::Creator=>"Creator pop",Self::Impact=>"Impact punch",Self::HighlightPill=>"Highlight pill"}}
+    pub fn style(self)->CaptionStyle{
+        let mut s=CaptionStyle::default();
+        match self{
+            Self::Classic=>{},
+            Self::Creator=>{s.size_ratio=0.075;s.word_pop=0.16;s.pop_mode=CaptionPop::Spring;s.shadow_opacity=180;s.auto_fit=true;s.max_lines=2;s.center_lines=true;},
+            Self::Impact=>{s.size_ratio=0.09;s.word_pop=0.25;s.pop_mode=CaptionPop::Punch;s.outline_em=0.085;s.shadow_opacity=200;s.auto_fit=true;s.max_lines=2;s.center_lines=true;},
+            Self::HighlightPill=>{s.size_ratio=0.065;s.highlight=[18,20,24];s.active_background=[255,224,0,255];s.background_pad_em=0.13;s.background_radius_em=0.12;s.outline_em=0.0;s.word_pop=0.10;s.pop_mode=CaptionPop::Punch;s.auto_fit=true;s.max_lines=2;s.center_lines=true;},
+        }
+        s
+    }
+}
 /// Canvas-relative typography; distances except font size are measured in em.
 #[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
 #[serde(default)]
@@ -91,15 +124,17 @@ pub struct CaptionStyle{
     pub word_pop:f64,pub pop_ticks:i64,
     /// Canvas-relative offsets from the legacy bottom-center position.
     pub offset_x:f64,pub offset_y:f64,
+    pub pop_mode:CaptionPop,pub auto_fit:bool,pub max_lines:u32,pub center_lines:bool,
+    pub active_background:[u8;4],pub background_pad_em:f64,pub background_radius_em:f64,
 }
 impl Default for CaptionStyle{
-    fn default()->Self{Self{size_ratio:0.0625,fill:[255,255,255],highlight:[255,224,0],outline:[0,0,0],outline_em:1.0/18.0,shadow:[0,0,0],shadow_opacity:0,shadow_x_em:0.04,shadow_y_em:0.08,word_pop:0.0,pop_ticks:48000,offset_x:0.0,offset_y:0.0}}
+    fn default()->Self{Self{size_ratio:0.0625,fill:[255,255,255],highlight:[255,224,0],outline:[0,0,0],outline_em:1.0/18.0,shadow:[0,0,0],shadow_opacity:0,shadow_x_em:0.04,shadow_y_em:0.08,word_pop:0.0,pop_ticks:48000,offset_x:0.0,offset_y:0.0,pop_mode:CaptionPop::Sine,auto_fit:false,max_lines:0,center_lines:false,active_background:[255,224,0,0],background_pad_em:0.12,background_radius_em:0.10}}
 }
 impl CaptionStyle{
     pub fn valid(&self)->bool{
         (0.01..=0.15).contains(&self.size_ratio)&&(0.0..=0.15).contains(&self.outline_em)
         &&(-0.5..=0.5).contains(&self.shadow_x_em)&&(-0.5..=0.5).contains(&self.shadow_y_em)
-        &&(0.0..=0.5).contains(&self.word_pop)&&(1..=240000).contains(&self.pop_ticks)&&(-1.0..=1.0).contains(&self.offset_x)&&(-1.0..=1.0).contains(&self.offset_y)
+        &&(0.0..=0.5).contains(&self.word_pop)&&(1..=240000).contains(&self.pop_ticks)&&(-1.0..=1.0).contains(&self.offset_x)&&(-1.0..=1.0).contains(&self.offset_y)&&self.max_lines<=8&&(0.0..=0.5).contains(&self.background_pad_em)&&(0.0..=0.5).contains(&self.background_radius_em)
     }
     /// Shared placement for all render paths. Clamp the whole caption to the canvas.
     pub fn position(&self,canvas_w:u32,canvas_h:u32,w:u32,h:u32)->(i32,i32){
@@ -112,7 +147,7 @@ impl CaptionStyle{
         if tick<word.start||tick>=word.end{return 1.0}
         let duration=self.pop_ticks.min(word.end-word.start).max(1);
         let t=((tick-word.start) as f64/duration as f64).clamp(0.0,1.0);
-        1.0+self.word_pop*(std::f64::consts::PI*t).sin()
+        1.0+self.word_pop*self.pop_mode.sample(t)
     }
 }
 #[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)]
@@ -184,6 +219,7 @@ pub enum Edit {
     AddLinkedCaption {clip_id:String,caption:Caption},
     SetLinkedCaptionWords {id:String,words:Vec<Word>},
     SetAllCaptionStyles {style:CaptionStyle},
+    ApplyCaptionPreset {preset:CaptionPreset,#[serde(default)]id:Option<String>},
     SetCaptionFont {id:String,font_id:String},
     SetCaptionStyle {id:String,style:CaptionStyle},
     SetCaptionWords {id:String,words:Vec<Word>},
@@ -355,6 +391,13 @@ impl Project {
                 },
                 Edit::SetLinkedCaptionWords{id,words}=>p.caption_links.get_mut(id).context("Unknown linked caption")?.source.words=words.clone(),
                 Edit::SetAllCaptionStyles{style}=>{for c in &mut p.captions{c.style=style.clone();}for link in p.caption_links.values_mut(){link.source.style=style.clone();}},
+                Edit::ApplyCaptionPreset{preset,id}=>{
+                    // Preserve user positioning when switching a visual preset.
+                    let mut found=false;let apply=|s:&mut CaptionStyle|{let (x,y)=(s.offset_x,s.offset_y);*s=preset.style();s.offset_x=x;s.offset_y=y;};
+                    for c in &mut p.captions{if id.as_ref().is_none_or(|id|id==&c.id){apply(&mut c.style);found=true;}}
+                    for l in p.caption_links.values_mut(){if id.as_ref().is_none_or(|id|id==&l.source.id){apply(&mut l.source.style);found=true;}}
+                    if !found{bail!("No matching captions")}
+                },
                 Edit::SetCaptionWords{id,words}=>{if p.caption_links.contains_key(id){bail!("Use set_linked_caption_words with source ticks for linked captions")}p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.words=words.clone();},
                 Edit::RemoveCaption{id}=>{let linked=p.caption_links.remove(id).is_some();let n=p.captions.len();p.captions.retain(|c|&c.id!=id);if !linked&&n==p.captions.len(){bail!("Unknown caption {id}")}},
                 Edit::SetCaptionStyle{id,style}=>{if let Some(l)=p.caption_links.get_mut(id){l.source.style=style.clone();}else{p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.style=style.clone();}},
