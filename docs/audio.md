@@ -30,6 +30,25 @@ Project-level `ducking` stores up to 32 rules (one rule per target track). Nativ
 [{"op":"set_ducking","rules":[{"source_track":1,"target_track":0,"source":"words","reduction_db":12,"attack_ticks":19200,"hold_ticks":48000,"release_ticks":72000}]}]
 ```
 
-At 240,000 project ticks per second, this example reduces music on track 0 by up to 12 dB while linked narration on track 1 speaks, starting its attack 80 ms before a word, holding 200 ms after speech, then releasing over 300 ms. Closely spaced intervals merge; smoothstep interpolation is applied in dB, and the resulting gain multiplies clip gain, volume and fades before mixing. Use `source:"clips"` to duck throughout audible source clip ranges without a transcript. Empty rule arrays disable ducking. Both project inspectors expose the controls.
+At 240,000 project ticks per second, this example reduces music on track 0 by up to 12 dB while linked narration on track 1 speaks, starting its attack 80 ms before a word, holding 200 ms after speech, then releasing over 300 ms. Closely spaced intervals merge; smoothstep interpolation is applied in dB, and the resulting gain multiplies clip gain, volume and fades before mixing. Use `source:"clips"` to duck throughout audible source clip ranges without a transcript. Empty rule arrays disable ducking. Each rule also has an `enabled` switch (default true for explicitly added rules); bypass it without losing its settings. Projects with no rules remain unaffected. Both project inspectors expose the controls.
 
 Word mode follows projected linked caption timings, including clip movement and trimming; unlinked captions do not trigger ducking. Muted/unsoloed source tracks and zero-gain source clips do not trigger the envelope. This is scheduled automation, not signal-level detection: a silent portion inside a timed interval or a zero-volume automation curve does not cancel the trigger. The legacy FFmpeg export backend rejects ducking rather than silently omitting it. Timing is partition-independent; browser and native mixer tests cover exact sample behavior and recovery.
+
+
+## Optional silence analysis and cuts
+
+Silence analysis is never triggered by import, playback, or export. In the browser select an audio-bearing clip, open **Optional silence removal**, choose the threshold, minimum quiet duration and retained padding, then click **Analyze silence**. Review the proposed timeline intervals and use **Apply reviewed silence cuts** only if desired. Changing settings invalidates the preview.
+
+Native CLI:
+```sh
+video-editor silence-plan project.json narration --threshold-db -42 --minimum-ms 450 --padding-ms 100
+video-editor silence-plan project.json narration --threshold-db -42 --minimum-ms 450 --padding-ms 100 --edits-only > approved-edits.json
+# Only after reviewing the proposed edits:
+video-editor apply project.json approved-edits.json
+```
+
+The analyzer reads the selected source's stereo PCM at 48 kHz, before gain, fades, music or ducking. Both channels must remain below the threshold in 10 ms windows. This is conservative peak-based detection, not voice activity recognition. Linked spoken-word intervals are protected by default; use `--allow-word-cuts` only when intentionally disabling that safeguard. Unknown/nonfinite samples are never treated as silence. A truncated decoded source fails analysis instead of guessing.
+
+Cuts use ordinary split/remove transactions and leave source media unchanged. By default they leave timeline gaps. Optional `--compact` closes gaps only within the selected clip, without moving other tracks, adjusting independent captions, or shortening the project. Linked captions follow their clip segments. Review synchronization with other footage before using compact mode. No crossfades are inserted automatically. A cut that would remove the whole clip is rejected; deletion is a separate explicit operation.
+
+The proposed transaction checks the analyzed clip's asset ID, start, source window and track before applying. Browser plans additionally invalidate on project edits or source relinking. CLI users should regenerate after source replacement or caption timing changes, since the transaction does not hash the source audio or transcript. Tests cover deterministic analysis, word protection, native source decoding, browser review, stale clip-window rejection and preservation of source bytes.
