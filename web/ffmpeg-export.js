@@ -50,3 +50,40 @@ export async function exportFFmpeg({width,height,fpsNum,fpsDen,frames,render,pcm
    return {blob:new Blob([data],{type:f.type}),extension:f.extension,codec:f.video[1],preference:"software",frames};
  }finally{if(ff){for(const name of ["frames.rgba","mix.wav","output."+f.extension])try{ff.FS.unlink(name);}catch{}ff=null;}}
 }
+
+
+// Audio-only encoding reuses the exact 48 kHz stereo timeline mix.
+// No raw video staging or Worker is involved.
+export const audioFormats=Object.freeze({
+ m4a:{extension:"m4a",type:"audio/mp4",codec:"aac",options:["-profile:a","aac_low","-movflags","+faststart"],lossy:true},
+ mp3:{extension:"mp3",type:"audio/mpeg",codec:"libmp3lame",options:[],lossy:true},
+ opus:{extension:"opus",type:"audio/ogg",codec:"libopus",options:["-f","ogg"],lossy:true},
+ flac:{extension:"flac",type:"audio/flac",codec:"flac",options:["-sample_fmt","s32","-bits_per_raw_sample","24"],lossy:false}
+});
+export async function exportAudioFFmpeg({pcm,format="m4a",bitrate=192000,signal,progress=()=>{}}){
+ const f=audioFormats[format];
+ if(!f||!(pcm instanceof Float32Array)||!pcm.length||pcm.length%2||pcm.byteLength>128*1024*1024)throw Error("Invalid audio-only export");
+ if(f.lossy&&(!Number.isInteger(bitrate)||bitrate<32000||bitrate>320000))throw Error("Invalid audio bitrate");
+ signal?.throwIfAborted();
+ progress({phase:"Loading local FFmpeg"});
+ const {default:createFFmpegCore}=await import("./ffmpeg-runtime/core/ffmpeg-core.js");
+ const coreURL=new URL("./ffmpeg-runtime/core/ffmpeg-core.js",import.meta.url).href,wasmURL=new URL("./ffmpeg-runtime/core/ffmpeg-core.wasm",import.meta.url).href;
+ let ff;
+ const name="mix."+f.extension;
+ try{
+   ff=await createFFmpegCore({mainScriptUrlOrBlob:coreURL+"#"+btoa(JSON.stringify({wasmURL,workerURL:""}))});
+   signal?.throwIfAborted();
+   ff.FS.writeFile("mix.wav",new Uint8Array(await wav(pcm).arrayBuffer()));
+   const args=["-hide_banner","-y","-i","mix.wav","-map","0:a:0","-vn","-ar","48000","-ac","2","-c:a",f.codec,...f.options];
+   if(f.lossy)args.push("-b:a",String(bitrate));
+   args.push(name);
+   let last="";ff.setLogger(({message})=>{last=message;});ff.setProgress(()=>{});
+   progress({phase:"Encoding audio locally (page may be unresponsive)"});
+   await new Promise(r=>setTimeout(r,50));signal?.throwIfAborted();
+   ff.exec(...args);const code=ff.ret;ff.reset();
+   if(code!==0)throw Error("Audio encoding failed ("+code+"): "+last);
+   const data=ff.FS.readFile(name);signal?.throwIfAborted();
+   if(!(data instanceof Uint8Array)||!data.length)throw Error("Empty audio output");
+   return {blob:new Blob([data],{type:f.type}),extension:f.extension,codec:f.codec};
+ }finally{if(ff){for(const file of ["mix.wav",name])try{ff.FS.unlink(file);}catch{}ff=null;}}
+}
