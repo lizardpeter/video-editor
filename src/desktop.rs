@@ -355,6 +355,9 @@ impl eframe::App for Editor {
                     ui.horizontal(|ui|{ui.label("Active word background");changed|=ui.color_edit_button_srgba_unmultiplied(&mut style.active_background).changed();});
                     changed|=ui.add(egui::Slider::new(&mut style.background_pad_em,0.0..=0.5).text("Pill padding")).changed();
                     changed|=ui.add(egui::Slider::new(&mut style.background_radius_em,0.0..=0.5).text("Pill radius")).changed();
+                    changed|=ui.add(egui::Slider::new(&mut style.enter_ticks,0..=240000).text("Entrance ticks")).changed();
+                    changed|=ui.add(egui::Slider::new(&mut style.exit_ticks,0..=240000).text("Exit ticks")).changed();
+                    changed|=ui.add(egui::Slider::new(&mut style.transition_slide_em,-1.0..=1.0).text("Transition slide (em)")).changed();
                 });
                 if changed{self.edit(&[Edit::SetCaptionStyle{id:cap.id.clone(),style:style.clone()}]);}
                 ui.add_enabled_ui(idle,|ui|{
