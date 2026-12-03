@@ -304,7 +304,7 @@ impl Project {
         if self.width==0 || self.height==0 || self.width%2!=0 || self.height%2!=0 || self.width>16384 || self.height>16384 {bail!("Canvas must have positive even dimensions at most 16384")}
         if self.fps.num==0 || self.fps.den==0 || self.fps.num as f64/self.fps.den as f64>240.0 || self.duration<=0 {bail!("Invalid frame rate or duration")}
         self.motion_blur.validate(self.width,self.height)?;
-        if self.transparent&&self.motion_blur.enabled(){bail!("Transparent canvas motion blur is not yet supported")}
+        if self.transparent&&self.motion_blur.enabled()&&u64::from(self.width)*u64::from(self.height)>8*1024*1024{bail!("Transparent motion blur exceeds 8 Mi pixels")}
         if self.ducking.len()>32||self.ducking.iter().any(|r|!r.valid()){bail!("Invalid audio ducking rules")}
         let targets:BTreeSet<_>=self.ducking.iter().map(|r|r.target_track).collect();
         if targets.len()!=self.ducking.len(){bail!("Only one ducking rule per target track")}
