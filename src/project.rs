@@ -566,6 +566,18 @@ pub fn probe(path:&Path,kind:Option<MediaKind>)->Result<Asset>{
 mod tests {
     use super::*;
     #[test]fn ntsc(){assert_eq!(Rate{num:30000,den:1001}.frame_tick(1).unwrap(),8008)}
+    #[test]fn timeline_range_and_fit_are_nondestructive(){
+        let mut p=Project::new(1280,720,Rate{num:30,den:1},2400000);
+        let asset=Asset{path:"x.mp4".into(),kind:MediaKind::Video,duration:2400000,has_audio:false,generator:None};
+        p.apply(&[Edit::AddAsset{id:"a".into(),asset},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240001,0)},Edit::SetTimelineRange{range:Some(TimelineRange{start:8000,end:400000})}]).unwrap();
+        let clip=serde_json::to_string(&p.clips).unwrap();
+        p.apply(&[Edit::FitDurationToContent]).unwrap();
+        assert_eq!(p.duration,248000);assert_eq!(p.timeline_range,Some(TimelineRange{start:8000,end:248000}));assert_eq!(serde_json::to_string(&p.clips).unwrap(),clip);
+        let before=serde_json::to_string(&p).unwrap();assert!(p.apply(&[Edit::SetDuration{duration:240000}]).is_err());assert_eq!(serde_json::to_string(&p).unwrap(),before);
+        assert!(p.apply(&[Edit::SetTimelineRange{range:Some(TimelineRange{start:40000,end:8000})}]).is_err());
+        p.apply(&[Edit::SetTimelineRange{range:None}]).unwrap();assert!(p.timeline_range.is_none());
+        let mut empty=Project::new(1280,720,Rate{num:30000,den:1001},2400000);empty.apply(&[Edit::FitDurationToContent]).unwrap();assert_eq!(empty.duration,8008);
+    }
     #[test]fn transactions(){let mut p=Project::new(1920,1080,Rate{num:30,den:1},240000);let asset=Asset{path:"x.mp4".into(),kind:MediaKind::Video,duration:240000,has_audio:false,generator:None};assert!(p.apply(&[Edit::AddAsset{id:"a".into(),asset:asset.clone()},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240001,0)}]).is_err());assert!(p.assets.is_empty());p.apply(&[Edit::AddAsset{id:"a".into(),asset},Edit::AddClip{clip:Clip::new("c".into(),"a".into(),0,0,240000,0)}]).unwrap();assert_eq!(p.active_clips(239999).len(),1);assert!(p.active_clips(240000).is_empty());}
 }
 
