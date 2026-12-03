@@ -17,6 +17,7 @@ assert.equal(deliveryEstimate(q,settings,false).estimatedBytes,1500000);
 assert.equal(deliveryEstimate(q,{...settings,bitrate:null},true).videoBitrate,defaultVideoBitrate(1080,1920,30));
 assert.equal(deliveryEstimate(q,{...settings,backend:"ffmpeg",bitrate:null},true).estimatedBytes,null);
 assert.equal(deliveryEstimate(q,{...settings,backend:"ffmpeg",format:"mov"},true).estimatedBytes,null);
+assert.equal(defaults.format,"mp4");assert.equal(defaults.codec,"h264");assert.equal(defaults.audioBitrate,192);
 for(const p of builtins)assert.deepEqual(validateProfile(p.settings),p.settings);
 assert.throws(()=>validateProfile({...defaults,format:"mp4",codec:"vp8"}),/Incompatible/);
 assert.throws(()=>validateProfile({...defaults,width:911}),/dimensions/);
