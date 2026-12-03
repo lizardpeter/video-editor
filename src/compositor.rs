@@ -206,8 +206,10 @@ mod gpu{
         let gpu=Graphics::new(true).expect("CI Vulkan adapter");
         let a=RgbaImage::from_pixel(3,2,Rgba([255,30,10,128]));
         let b=RgbaImage::from_fn(4,3,|x,y|Rgba([x as u8*60,y as u8*80,70,190]));
-        let layers=[Layer{image:&a,x:-2,y:1,width:6,height:4,opacity:173,cos_q:11585,sin_q:11585,color:crate::color::Matrix([1024,0,0,4096,0,512,512,-512,0,0,2048,0]),blend:crate::color::BlendMode::Screen,raster:crate::raster::Raster{offset_x_q8:64,offset_y_q8:-32,mask:[1,0,0,0,32768,32768,2048,0],..Default::default()}},Layer{image:&b,x:3,y:-1,width:5,height:6,opacity:255,cos_q:ROT_Q,sin_q:0,color:Default::default(),blend:crate::color::BlendMode::Overlay,raster:Default::default()},Layer{image:&a,x:0,y:0,width:8,height:6,opacity:93,cos_q:ROT_Q,sin_q:0,color:Default::default(),blend:crate::color::BlendMode::LinearAdd,raster:Default::default()}];
+        let mut layers=[Layer{image:&a,x:-2,y:1,width:6,height:4,opacity:173,cos_q:11585,sin_q:11585,color:crate::color::Matrix([1024,0,0,4096,0,512,512,-512,0,0,2048,0]),blend:crate::color::BlendMode::Screen,raster:crate::raster::Raster{offset_x_q8:64,offset_y_q8:-32,mask:[1,0,0,0,32768,32768,2048,0],..Default::default()}},Layer{image:&b,x:3,y:-1,width:5,height:6,opacity:255,cos_q:ROT_Q,sin_q:0,color:Default::default(),blend:crate::color::BlendMode::Overlay,raster:Default::default()},Layer{image:&a,x:0,y:0,width:8,height:6,opacity:93,cos_q:ROT_Q,sin_q:0,color:Default::default(),blend:crate::color::BlendMode::LinearAdd,raster:Default::default()}];
         assert_eq!(gpu.compose(19,11,&layers).unwrap(),cpu(19,11,&layers).unwrap());
+        assert_eq!(gpu.compose_with_alpha(19,11,&layers,true).unwrap(),cpu_with_alpha(19,11,&layers,true).unwrap());
+        for l in &mut layers{l.raster.sampling_code=2;}
         assert_eq!(gpu.compose_with_alpha(19,11,&layers,true).unwrap(),cpu_with_alpha(19,11,&layers,true).unwrap());
     }
 }
