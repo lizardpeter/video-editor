@@ -95,6 +95,7 @@ function duckingControls(p){
     const panel=document.createElement("div");panel.className="field";
     const title=document.createElement("strong");title.textContent="Ducking rule "+(i+1);panel.append(title);
     const change=(key,value)=>commit(rules.map((r,j)=>j===i?{...r,[key]:value}:r));
+    const enabled=document.createElement("label");enabled.className="field";enabled.textContent="Enable ducking";const toggle=document.createElement("input");toggle.type="checkbox";toggle.checked=rule.enabled;toggle.onchange=()=>change("enabled",toggle.checked);enabled.append(toggle);panel.append(enabled);
     for(const [key,label,min,max,step,scale] of [["source_track","Narration track",-2147483648,2147483647,1,1],["target_track","Music track",-2147483648,2147483647,1,1],["reduction_db","Reduction (dB)",0,60,1,1],["attack_ticks","Attack (ms)",0,5000,10,240],["hold_ticks","Hold (ms)",0,5000,10,240],["release_ticks","Release (ms)",0,5000,10,240]]){
       const field=document.createElement("label");field.className="field";field.textContent=label;const input=document.createElement("input");input.type="number";input.min=min;input.max=max;input.step=step;input.value=rule[key]/scale;
       input.onchange=()=>change(key,Math.round(Number(input.value)*scale));field.append(input);panel.append(field);
@@ -106,7 +107,7 @@ function duckingControls(p){
   $("add-ducking").disabled=rules.length>=32;
   $("add-ducking").onclick=()=>{const used=new Set(rules.map(r=>r.target_track));const tracks=[...new Set(p.clips.map(c=>c.track))].sort((a,b)=>a-b);let target=tracks.find(t=>!used.has(t));if(target===undefined){target=0;while(used.has(target))target++;}
     const source=tracks.find(t=>t!==target)??(target===1?0:1);
-    commit([...rules,{source_track:source,target_track:target,source:"words",reduction_db:12,attack_ticks:19200,hold_ticks:48000,release_ticks:72000}]);};
+    commit([...rules,{enabled:true,source_track:source,target_track:target,source:"words",reduction_db:12,attack_ticks:19200,hold_ticks:48000,release_ticks:72000}]);};
 }
 function refresh(){
   const p=model();frame=Math.min(frame,maxFrame(p));$("scrub").max=maxFrame(p);$("scrub").value=frame;
