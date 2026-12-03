@@ -5,7 +5,8 @@ export function deliveryPlan(p,{size="project",width=p.width,height=p.height,rat
  if(size==="project"){width=p.width;height=p.height;}else if(size!=="custom"){if(!sizes[size])throw Error("Unknown delivery resolution");[width,height]=sizes[size];}
  const [fpsNum,fpsDen]=rate==="project"?[p.fps.num,p.fps.den]:rate.split("/").map(Number);
  if(![width,height,fpsNum,fpsDen].every(Number.isSafeInteger)||width<2||height<2||width>16384||height>16384||width%2||height%2||width*height>16777216||fpsNum<1||fpsDen<1||fpsNum/fpsDen>240)throw Error("Invalid delivery resolution or frame rate (even dimensions, up to 16 Mi pixels)");
- const start=range==="entire"?0:Math.round(from*T),end=range==="entire"?p.duration:Math.round(to*T);
+ if(!["entire","marked","custom"].includes(range))throw Error("Unknown delivery range");
+ const start=range==="entire"?0:range==="marked"?p.timeline_range?.start:Math.round(from*T),end=range==="entire"?p.duration:range==="marked"?p.timeline_range?.end:Math.round(to*T);
  if(![start,end].every(Number.isSafeInteger)||start<0||end>p.duration||end<=start)throw Error("Invalid export in/out range");
  const denominator=BigInt(T)*BigInt(fpsDen),numerator=BigInt(end-start)*BigInt(fpsNum);
  const frames=Number((numerator+denominator-1n)/denominator);
