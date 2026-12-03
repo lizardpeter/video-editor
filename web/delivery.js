@@ -26,7 +26,7 @@ export function defaultVideoBitrate(width,height,fps){return Math.max(250000,Mat
 export function deliveryEstimate(q,settings,hasAudio){
  const duration=q.frames*q.fpsDen/q.fpsNum;
  const rawBytes=q.width*q.height*4*q.frames;
- const fixed=settings.backend==="ffmpeg"&&(["mov","mov4444","gif"].includes(settings.format)||settings.bitrate===null);
+ const fixed=settings.format==="webp"||settings.backend==="ffmpeg"&&(["mov","mov4444","gif"].includes(settings.format)||settings.bitrate===null);
  const videoBitrate=fixed?null:settings.bitrate??defaultVideoBitrate(q.width,q.height,q.fpsNum/q.fpsDen);
  const audioBitrate=hasAudio?(settings.format==="mov"?48000*2*16:settings.format==="mov4444"?48000*2*32:settings.audioBitrate):0;
  if(videoBitrate!==null&&(!Number.isFinite(videoBitrate)||videoBitrate<100000||videoBitrate>200000000))throw Error("Invalid video bitrate");
@@ -34,5 +34,5 @@ export function deliveryEstimate(q,settings,hasAudio){
  return {duration,rawBytes,videoBitrate,audioBitrate,estimatedBytes:videoBitrate===null?null:Math.round(duration*(videoBitrate+audioBitrate)/8)};
 }
 export function hasDeliveryAudio(p,q,settings,audible){
- return settings.format!=="gif"&&settings.includeAudio&&p.clips.some(c=>c.start<q.end&&c.start+c.duration>q.start&&audible.has(c.track)&&c.gain>0&&(p.assets[c.asset].has_audio||p.assets[c.asset].kind==="audio"));
+ return !["gif","webp"].includes(settings.format)&&settings.includeAudio&&p.clips.some(c=>c.start<q.end&&c.start+c.duration>q.start&&audible.has(c.track)&&c.gain>0&&(p.assets[c.asset].has_audio||p.assets[c.asset].kind==="audio"));
 }
