@@ -28,6 +28,28 @@ impl Generator{
   ensure!((1..=4096).contains(&self.checker_size),"Invalid checker size");
   ensure!([&self.angle,&self.radius,&self.ring_width,&self.gradient_shift].iter().all(|c|c.valid()),"Invalid generator curves");Ok(())
  }
+ /// Rerasterize generated media at a larger delivery size, preserving its
+ /// aspect ratio and source-space design. Honor existing raster/style limits.
+ pub fn for_delivery_scale(&self,requested:f64)->Result<Self>{
+  self.validate()?;ensure!(requested.is_finite()&&requested>0.0,"Invalid delivery scale");
+  let mut scale=requested.max(1.0).min(4.0).min(4096.0/f64::from(self.width)).min(4096.0/f64::from(self.height));
+  if self.fill==FillKind::Checkerboard{scale=scale.min(4096.0/f64::from(self.checker_size));}
+  if let Some(t)=&self.title{
+   for (value,limit) in [(t.font_px,512.0),(f64::from(t.padding),256.0),(f64::from(t.outline_px),96.0),(f64::from(t.shadow_x).abs(),64.0),(f64::from(t.shadow_y).abs(),64.0),(f64::from(t.shadow_blur),32.0),(f64::from(t.glow_blur),32.0),(t.reveal.offset_x.abs(),512.0),(t.reveal.offset_y.abs(),512.0)]{
+    if value>0.0{scale=scale.min(limit/value);}
+   }
+  }
+  if scale<=1.0{return Ok(self.clone())}
+  let mut g=self.clone();let u=|v:u32|(f64::from(v)*scale).round() as u32;let i=|v:i32|(f64::from(v)*scale).round() as i32;
+  g.width=u(g.width);g.height=u(g.height);
+  g.checker_size=if g.fill==FillKind::Checkerboard{u(g.checker_size)}else{g.checker_size};
+  if let Some(t)=&mut g.title{
+   t.font_px*=scale;t.padding=u(t.padding).min((g.width.min(g.height)-1)/2);t.outline_px=u(t.outline_px);
+   t.shadow_x=i(t.shadow_x);t.shadow_y=i(t.shadow_y);t.shadow_blur=u(t.shadow_blur);t.glow_blur=u(t.glow_blur);
+   t.reveal.offset_x*=scale;t.reveal.offset_y*=scale;
+  }
+  g.validate()?;Ok(g)
+ }
  pub fn animated(&self)->bool{if let Some(t)=&self.title{return t.reveal.mode!=crate::title::RevealMode::None;}[&self.angle,&self.radius,&self.ring_width,&self.gradient_shift].iter().any(|c|c.animated())}
  pub fn render(&self,tick:i64)->Result<RgbaImage>{
   self.validate()?;ensure!(tick>=0,"Invalid generator time");
@@ -75,5 +97,19 @@ impl Generator{
   g.shape=Shape::Rectangle;g.fill=FillKind::LinearGradient;g.color_b=[0,0,255,0];let img=g.render(0).unwrap();assert_eq!(img.get_pixel(16,16)[0],255);assert_eq!(img.get_pixel(16,16)[2],0);assert!(img.get_pixel(0,16)[3]>img.get_pixel(31,16)[3]);
   g.color_b=[0,0,255,255];g.angle=Curve{layers:vec![],default:0.0,keys:vec![Keyframe{tick:0,value:0.0,easing:Easing::Linear},Keyframe{tick:240000,value:180.0,easing:Easing::Linear}]};
   assert!(g.animated());let first=g.render(0).unwrap();let last=g.render(240000).unwrap();assert!(first.get_pixel(0,16)[0]>last.get_pixel(0,16)[0]);assert_eq!(first,g.render(0).unwrap());
+ }
+}
+
+#[cfg(test)]
+mod delivery_scale_tests{
+ use super::*;
+ #[test]fn scales_shapes_and_titles_without_mutating_original(){
+  let g=Generator{width:320,height:180,fill:FillKind::Checkerboard,checker_size:10,..Default::default()};
+  let v=g.for_delivery_scale(2.0).unwrap();assert_eq!((v.width,v.height,v.checker_size),(640,360,20));assert_eq!(g.width,320);
+  let title=crate::title::Title{font_id:"a".repeat(64),font_px:40.0,outline_px:2,shadow_x:-3,shadow_y:4,..Default::default()};
+  let g=Generator{width:320,height:180,title:Some(title),..Default::default()};
+  let v=g.for_delivery_scale(2.0).unwrap();let t=v.title.unwrap();assert_eq!((v.width,v.height),(640,360));assert_eq!(t.font_px,80.0);assert_eq!(t.outline_px,4);assert_eq!(t.shadow_x,-6);assert_eq!(t.reveal.offset_y,48.0);
+  assert!(g.for_delivery_scale(100.0).unwrap().validate().is_ok());
+  assert_eq!(g.for_delivery_scale(0.5).unwrap().width,320);
  }
 }
