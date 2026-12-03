@@ -6,20 +6,29 @@ use std::io::Cursor;
 pub const LIMIT:usize=128*1024*1024;
 pub const MAX_FRAMES:usize=10000;
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
-pub enum Kind{Gif,Webp}
+pub enum Kind{Gif,Webp,Jxl}
 pub fn detect(bytes:&[u8])->Option<Kind>{
  if bytes.starts_with(b"GIF87a")||bytes.starts_with(b"GIF89a"){Some(Kind::Gif)}
  else if bytes.get(..4)==Some(b"RIFF")&&bytes.get(8..12)==Some(b"WEBP")&&bytes.get(12..16)==Some(b"VP8X")&&bytes.get(20).is_some_and(|v|v&2!=0){Some(Kind::Webp)}
+ else if bytes.starts_with(&[0xff,0x0a])||bytes.starts_with(b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a"){Some(Kind::Jxl)}
  else{None}
 }
 pub struct Animation{frames:Vec<RgbaImage>,ends:Vec<i64>}
 impl Animation{
  pub fn decode(bytes:&[u8])->Result<Self>{
   ensure!(bytes.len()<=LIMIT,"Animated image input exceeds 128 MiB");
-  let kind=detect(bytes).context("Not an animated GIF/WebP")?;
+  let kind=detect(bytes).context("Not a portable GIF/WebP/JPEG XL image")?;
   let limits=||{let mut l=image::Limits::default();l.max_image_width=Some(16384);l.max_image_height=Some(16384);l.max_alloc=Some(LIMIT as u64);l};
+  if kind==Kind::Jxl{
+   let mut d=jxl_oxide::integration::JxlDecoder::new(Cursor::new(bytes))?;
+   d.set_limits(limits())?;let (w,h)=d.dimensions();
+   ensure!(w>0&&h>0&&w<=16384&&h<=16384&&u64::from(w)*u64::from(h)*16<=LIMIT as u64,"JPEG XL exceeds decoded image limit");
+   let frame=image::DynamicImage::from_decoder(d)?.to_rgba8();
+   return Ok(Self{frames:vec![frame],ends:vec![5*crate::TICKS_PER_SECOND]})
+  }
   let (dimensions,frames)=match kind{
    Kind::Gif=>{let mut d=image::codecs::gif::GifDecoder::new(Cursor::new(bytes))?;d.set_limits(limits())?;(d.dimensions(),d.into_frames())},
+   Kind::Jxl=>unreachable!(),
    Kind::Webp=>{let mut d=image::codecs::webp::WebPDecoder::new(Cursor::new(bytes))?;d.set_limits(limits())?;ensure!(d.has_animation(),"WebP is not animated");(d.dimensions(),d.into_frames())}
   };
   let size=u64::from(dimensions.0)*u64::from(dimensions.1)*4;
@@ -38,6 +47,7 @@ impl Animation{
   ensure!(!out.frames.is_empty(),"Empty animated image");
   Ok(out)
  }
+ pub fn frame_count(&self)->usize{self.frames.len()}
  pub fn duration(&self)->i64{*self.ends.last().unwrap()}
  pub fn dimensions(&self)->(u32,u32){self.frames[0].dimensions()}
  pub fn frame(&self,tick:i64)->&RgbaImage{&self.frames[self.ends.partition_point(|&end|end<=tick).min(self.frames.len()-1)]}
