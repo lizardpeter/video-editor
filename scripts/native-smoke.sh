@@ -73,6 +73,13 @@ PY
 "$bin" preview alpha-project.json alpha-preview.png --acceleration cpu
 "$bin" render-alpha alpha-project.json alpha.mov --acceleration cpu
 "$bin" render-alpha alpha-project.json alpha.gif --gif --acceleration cpu
+"$bin" render-webp alpha-project.json alpha.webp --acceleration cpu
+"$bin" new roundtrip-webp.json --width 16 --height 16 --seconds 1
+"$bin" import roundtrip-webp.json webp alpha.webp
+"$bin" add-clip roundtrip-webp.json webp-clip webp --duration 240000
+"$bin" apply roundtrip-webp.json <(printf '%s' '[{"op":"set_transparent","transparent":true}]')
+"$bin" preview roundtrip-webp.json webp-roundtrip.png --acceleration cpu
+cmp alpha-preview.png webp-roundtrip.png
 if "$bin" render alpha-project.json forbidden.mp4 --acceleration cpu; then exit 1; fi
 "$ff" -v error -n -i alpha-preview.png -frames:v 1 -f rawvideo -pix_fmt rgba alpha-preview.rgba
 "$ff" -v error -n -i alpha.mov -frames:v 1 -f rawvideo -pix_fmt rgba alpha-mov.rgba
