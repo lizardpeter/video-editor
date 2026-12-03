@@ -32,7 +32,7 @@ export function mountTitle(parent,{generator,getFonts,getDefault,getFontBytes,ge
    el.oninput=()=>{t[key]=[1,3,5].map(i=>parseInt(el.value.slice(i,i+2),16)).concat(t[key][3]);};field(label,el);
    const alpha=node("input");alpha.type="range";alpha.min=0;alpha.max=255;alpha.value=t[key][3];alpha.oninput=()=>t[key][3]=Number(alpha.value);field(label+" opacity",alpha);
  }
- color("fill","Title fill");color("outline","Outline");num(t,"outline_px","Outline (px)",0,8);color("shadow","Shadow");num(t,"shadow_x","Shadow X",-64,64);num(t,"shadow_y","Shadow Y",-64,64);
+ color("fill","Title fill");color("outline","Outline");num(t,"outline_px","Outline (px)",0,96);color("shadow","Shadow");num(t,"shadow_x","Shadow X",-64,64);num(t,"shadow_y","Shadow Y",-64,64);
  num(t,"shadow_blur","Shadow softness (px)",0,32);
  color("glow","Outer glow");num(t,"glow_blur","Glow softness (px)",0,32);num(t,"glow_strength","Glow strength (%)",0,400);
  root.append(node("small","Softness approximates Gaussian sigma in source pixels. Leave enough title canvas padding for the halo."));
