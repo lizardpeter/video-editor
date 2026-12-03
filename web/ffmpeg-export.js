@@ -25,8 +25,9 @@ export const formats={
  webm:{extension:"webm",type:"video/webm",video:["-c:v","libvpx-vp9","-pix_fmt","yuv420p"],audio:"libopus"},
  mov:{extension:"mov",type:"video/quicktime",video:["-c:v","prores_ks","-profile:v","3","-pix_fmt","yuv422p10le"],audio:"pcm_s16le"}
 };
-export async function exportFFmpeg({width,height,fpsNum,fpsDen,frames,render,pcm=null,signal,progress=()=>{},format="mp4",quality=18,preset="fast",audioBitrate=192000,bitrate=null}){
+export async function exportFFmpeg({width,height,fpsNum,fpsDen,frames,render,pcm=null,signal,progress=()=>{},format="mp4",quality=18,preset="fast",audioBitrate=192000,bitrate=null,colorRange="auto"}){
  const f=formats[format];if(!f)throw Error("Unknown FFmpeg format");
+ if(!["auto","limited","full"].includes(colorRange))throw Error("Invalid output color range");
  if(![width,height,fpsNum,fpsDen,frames].every(Number.isSafeInteger)||width<2||height<2||width%2||height%2||fpsNum<1||fpsDen<1||frames<1||frames>1000000)throw Error("Invalid FFmpeg export geometry");
  if(!Number.isInteger(quality)||quality<0||quality>51||!["ultrafast","veryfast","fast","medium","slow"].includes(preset))throw Error("Invalid FFmpeg quality or preset");
  if(!Number.isInteger(audioBitrate)||audioBitrate<32000||audioBitrate>320000)throw Error("Invalid audio bitrate");
@@ -52,6 +53,7 @@ export async function exportFFmpeg({width,height,fpsNum,fpsDen,frames,render,pcm
    if(pcm){ff.FS.writeFile("mix.wav",new Uint8Array(await wav(pcm).arrayBuffer()));args.push("-i","mix.wav","-map","0:v:0","-map","1:a:0");}
    else args.push("-map","0:v:0","-an");
    args.push(...f.video);
+   if(colorRange!=="auto"){const range=colorRange==="full"?"pc":"tv";args.push("-vf","scale=in_range=pc:out_range="+range+":out_color_matrix=bt709","-color_range",range,"-colorspace","bt709","-color_primaries","bt709","-color_trc","iec61966-2-1");}
    if(format==="mp4"){args.push("-preset",preset);if(bitrate===null)args.push("-crf",String(quality));}
    if(format==="webm"){args.push("-deadline","good","-cpu-used",preset==="slow"?"1":"4");if(bitrate===null)args.push("-crf",String(quality),"-b:v","0");}
    if(bitrate!==null&&format!=="mov")args.push("-b:v",String(bitrate));
