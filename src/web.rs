@@ -79,8 +79,8 @@ impl BrowserProject{
         let img=self.titles[asset].render_at(tick);
         let mut out=Vec::with_capacity(8+img.as_raw().len());out.extend(img.width().to_le_bytes());out.extend(img.height().to_le_bytes());out.extend(img.into_raw());Ok(out)
     })())}
-    pub fn caption_edits(&self,transcript:&str,options:&str,font:&[u8])->std::result::Result<String,JsValue>{js((||{
-        let words:Vec<crate::Word>=serde_json::from_str(transcript)?;
+    pub fn caption_edits(&self,transcript:&str,options:&str,font:&[u8],clip_id:&str,allow_experimental:bool)->std::result::Result<String,JsValue>{js((||{
+        let words=crate::captions::import_words(&self.project,transcript,if clip_id.is_empty(){None}else{Some(clip_id)},allow_experimental)?;
         let mut opts:crate::captions::GroupOptions=serde_json::from_str(options)?;
         let info=crate::fonts::info(font)?;
         if opts.font_id.as_ref().is_some_and(|id|id!=&info.id){anyhow::bail!("Caption font hash mismatch")}
