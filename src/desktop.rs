@@ -171,6 +171,7 @@ impl eframe::App for Editor {
                     for (i,rule) in rules.iter_mut().enumerate(){
                         ui.push_id(("ducking",i),|ui|{
                             ui.label(format!("Rule {}",i+1));
+                            ui.checkbox(&mut rule.enabled,"Enabled");
                             ui.add(egui::DragValue::new(&mut rule.source_track).prefix("Narration track "));
                             ui.add(egui::DragValue::new(&mut rule.target_track).prefix("Music track "));
                             ui.horizontal(|ui|{ui.selectable_value(&mut rule.source,video_editor::DuckSource::Words,"Linked words");ui.selectable_value(&mut rule.source,video_editor::DuckSource::Clips,"Whole clips");});
