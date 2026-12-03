@@ -41,5 +41,19 @@ try{
  await page.locator("#page-deliver").click();await page.locator("#out-format").selectOption("mp4");
  await page.locator("#out-probe").click();await page.waitForFunction(()=>document.getElementById("out-capabilities").textContent.includes("Audio:"));
  assert.equal(await page.locator("#out-codec option[value=h264]").isDisabled(),false);
+ // Exercise the actual UI result on the current browser, not just the encoder API.
+ await page.evaluate(()=>window.editorTest.apply([{op:"set_canvas",width:160,height:90,fps:{num:30,den:1}},{op:"set_duration",duration:120000}]));
+ await page.locator("#out-audio").uncheck();
+ await page.locator("#out-accel").selectOption("cpu");
+ await page.locator("#out-latency").selectOption("realtime");
+ await page.locator("#out-codec").selectOption(Object.keys(result.files)[0]);
+ await page.locator("#deliver-video").click();
+ await page.locator("#export-result[open]").waitFor({timeout:90000});
+ await page.waitForFunction(()=>document.getElementById("export-result-video").readyState>=2);
+ await page.waitForTimeout(1600);
+ const preview=await page.evaluate(async()=>{const v=document.getElementById("export-result-video");const b=await (await fetch(v.src)).blob();await v.play();v.pause();return {width:v.videoWidth,height:v.videoHeight,type:b.type,size:b.size};});
+ assert.equal(preview.width,160);assert.equal(preview.height,90);assert.equal(preview.type,"video/mp4");assert.ok(preview.size>0);
+ const save=page.waitForEvent("download");await page.locator("#export-result-download").click();assert.equal((await save).suggestedFilename(),"output.mp4");
+ await page.locator("#export-result-close").click();
  console.log("Direct WebCodecs MP4 encode/decode and device probe passed without Workers");
 }finally{await browser.close();}
