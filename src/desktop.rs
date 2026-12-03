@@ -384,6 +384,14 @@ impl eframe::App for Editor {
                     ui.horizontal(|ui|{ui.label("Glow");changed|=ui.color_edit_button_srgba_unmultiplied(&mut style.glow).changed();});
                     changed|=ui.add(egui::Slider::new(&mut style.glow_blur_em,0.0..=0.5).text("Glow softness")).changed();
                     changed|=ui.add(egui::Slider::new(&mut style.glow_strength,0..=400).text("Glow strength %")).changed();
+                    ui.collapsing("Neon layers",|ui|{
+                        ui.horizontal(|ui|{ui.label("Tight halo");changed|=ui.color_edit_button_srgba_unmultiplied(&mut style.core_glow).changed();});
+                        changed|=ui.add(egui::Slider::new(&mut style.core_glow_blur_em,0.0..=0.25).text("Tight halo softness")).changed();
+                        changed|=ui.add(egui::Slider::new(&mut style.core_glow_strength,0..=400).text("Tight halo strength %")).changed();
+                        changed|=ui.add(egui::Slider::new(&mut style.active_glow_boost,0..=200).text("Spoken-word glow boost %")).changed();
+                        changed|=ui.add(egui::Slider::new(&mut style.glow_flicker,0.0..=0.5).text("Neon flicker amount")).changed();
+                        ui.label("Zero opacity disables a layer; zero flicker keeps the glow steady.");
+                    });
                     ui.collapsing("Keyword colors",|ui|{
                         let words=self.p.caption_links.get(&cap.id).map(|l|&l.source.words).unwrap_or(&cap.words);
                         for token in words.iter().map(|w|w.text.as_str()).collect::<std::collections::BTreeSet<_>>(){
