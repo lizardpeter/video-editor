@@ -37,6 +37,8 @@ try{
  assert.equal(await page.locator("#out-out").inputValue(),"2");
  assert.ok((await page.locator("#out-estimate").textContent()).includes("Black bars"));
  assert.ok((await page.locator("#out-estimate").textContent()).includes("Estimated file size"));
+ await page.locator("#out-fit").selectOption("fill");
+ assert.ok((await page.locator("#out-estimate").textContent()).includes("Center crop"));
  await page.locator("#out-bitrate").fill("16");
  await page.locator("#out-profile-name").fill("My vertical export");
  await page.locator("#out-profile-save").click();
@@ -47,6 +49,7 @@ try{
  await page.locator("#page-deliver").click();
  await page.locator("#out-profile").selectOption(custom);await page.locator("#out-profile-apply").click();
  assert.equal(await page.locator("#out-bitrate").inputValue(),"16");
+ assert.equal(await page.locator("#out-fit").inputValue(),"fill");
  assert.equal(await page.locator("#out-height").inputValue(),"1920");
  assert.equal(await page.locator("#out-range").inputValue(),"entire");
  await page.locator("#out-profile-delete").click();
