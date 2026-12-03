@@ -57,6 +57,15 @@ try{
  await page.waitForFunction(()=>window.editorTest.getProject().captions[0].style.word_spacing_em===0.55);
  await page.waitForFunction(()=>{const c=document.getElementById("view"),d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;let red=0;for(let i=0;i<d.length;i+=4)if(d[i]===255&&d[i+1]===0&&d[i+2]===0)red++;return red>500;});
  await page.screenshot({path:"web-caption-gaming-spaced.png"});
+ for(const preset of ["neon_cyan","neon_magenta","neon_red","synthwave_purple","toxic_green"]){
+   await page.getByLabel("futura-test caption preset",{exact:true}).selectOption(preset);
+   await page.getByRole("button",{name:"Apply caption preset",exact:true}).first().click();
+   const style=await page.evaluate(()=>window.editorTest.getProject().captions[0].style);
+   assert.ok(style.glow[3]>0&&style.core_glow[3]>0&&style.active_glow_boost>0);
+   await page.waitForFunction(({rgb})=>{const c=document.getElementById("view"),d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;let halo=0;for(let i=0;i<d.length;i+=4){const a=d[i],b=d[i+1],c=d[i+2];if(rgb[0]>rgb[1]*1.4&&rgb[0]>rgb[2]*1.4?a>b*1.5&&a>c*1.5&&a>60:rgb[1]>rgb[0]*1.4&&rgb[1]>rgb[2]*1.4?b>a*1.5&&b>c*1.5&&b>60:rgb[2]>rgb[0]*1.4?c>a*1.5&&c>60:a>b*1.5&&c>b*1.5&&a>60)halo++;}return halo>100;},{rgb:style.glow.slice(0,3)});
+   await page.screenshot({path:"web-caption-"+preset+".png"});
+ }
+
 
  console.log("Automatic bundled Futura discovery, exact hash, CFF caption rendering and persistence passed");
 }finally{await browser.close();}
