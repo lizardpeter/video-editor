@@ -128,6 +128,34 @@ Example edit batch for a muted video clip. The speed change holds both endpoints
 
 Accents require markers in the chosen clip. Choices include punch, flash, shake and spin. Use `set_effects` with an ordered array of kind, amount curve and optional phase. Effects include ripple, prism, push (zoom blur), key_green, sparks and extrude (simulated depth). Use [corner pins](surface-pin.md) for perspective and [animation layers](animation.md) for independent motion.
 
+### Put a title behind a person
+
+Use [person_matte.py](../scripts/person_matte.py) on a single constant-rate shot. It runs Robust Video Matting locally on CPU and writes a silent video with transparency. The original picture stays on the bottom track, editable lettering sits above it, and the cutout covers the lettering wherever a person moves in front. The model estimates visible people together. It cannot pick an individual in a crowd or reconstruct a hidden background.
+
+Install FFmpeg and ffprobe on PATH. In a Python 3.10+ environment, install the optional packages below. Supply a trusted [RVM MobileNetV3 FP32 ONNX model](https://github.com/PeterL1n/RobustVideoMatting/releases/tag/v1.0.0) separately. Review the [upstream license](https://github.com/PeterL1n/RobustVideoMatting#license) before use. The tested rvm_mobilenetv3_fp32.onnx file has SHA-256 `88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828`. No weights are bundled.
+
+```sh
+python3 -m pip install numpy opencv-python-headless onnxruntime
+python3 scripts/test_person_matte.py
+python3 scripts/person_matte.py shot.mp4 person.mov --model rvm_mobilenetv3_fp32.onnx
+python3 scripts/person_matte.py shot.mp4 background.mov --model rvm_mobilenetv3_fp32.onnx --invert
+```
+
+Choose a fresh output path. Load the MOV in the native editor. For small projects, use a .webp filename to create a lossless animated WebP with alpha. Import it as video and trim to the source duration. The editor has a shared 128 MiB decoded animation budget (width × height × frames × 4 bytes per animation). WebP timing is millisecond precision. Use MOV for larger jobs or subframe retiming.
+
+To create an edit batch, use the source file referenced by the selected clip and write the cutout inside the project directory. For a shot on track 0 with text on track 1, use an empty track 2.
+
+```sh
+python3 scripts/person_matte.py shot.mp4 person.webp --model rvm_mobilenetv3_fp32.onnx \
+  --project cut.json --clip shot-001 --track 2 --grow 1 --feather 0.8 > overlay.json
+video-editor check-edits cut.json overlay.json
+video-editor apply cut.json overlay.json
+```
+
+The batch checks the original clip window and copies its source offset, transforms, grade and timing to a separate silent clip. Apply before pairing cut transitions. Changes to the original after that point must also be made to the copy. For a standalone inverted cutout, hide or replace the underlying footage so the hole shows through.
+
+Each invocation resets temporal state. Split at hard cuts and bake in rotation first. The default analysis scale targets a 480-pixel long edge. Increase `--ratio` up to 1 for fine detail. Adjust `--grow` in signed pixels and `--feather` in pixels of Gaussian sigma. Scrub hair, fast limbs and occlusions against a contrasting background. Source colors are preserved, so edges can carry some of the original background when moved to a different scene.
+
 ### Optional local tools
 
 Run from the source checkout. Install NumPy, OpenCV and FFmpeg for vision work. Text sampling also requires Tesseract. The box is normalized x, y, width, height. Start on a constant-rate trimmed shot at the target clip's first frame. Limit processing with `--count` (default 300). Check tracks at occlusions and scene changes.
