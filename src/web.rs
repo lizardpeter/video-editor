@@ -361,3 +361,34 @@ impl BrowserProject{
         js((||Ok(serde_json::to_string(&crate::rhythm::montage(&self.project,&serde_json::from_str::<Vec<String>>(ids)?,&serde_json::from_str::<Vec<i64>>(ticks)?,track,prefix)?)?))())
     }
 }
+
+#[wasm_bindgen]
+pub struct SubjectTracker(crate::follow::Tracker);
+#[wasm_bindgen]
+impl SubjectTracker {
+    pub fn step(&mut self, rgb: &[u8]) -> std::result::Result<bool, JsValue> {
+        js(self.0.step(rgb))
+    }
+    pub fn path(&self) -> std::result::Result<String, JsValue> {
+        js(serde_json::to_string(&self.0.path).map_err(Into::into))
+    }
+}
+#[wasm_bindgen]
+impl BrowserProject {
+    pub fn tracking_size(&self) -> Vec<u32> {
+        let (w,h) = crate::follow::resolution(&self.project);
+        vec![w as u32,h as u32]
+    }
+    pub fn begin_tracking(&self, first: u32, rect: &str, rgb: &[u8]) -> std::result::Result<SubjectTracker, JsValue> {
+        js((|| {
+            let rect = serde_json::from_str(rect)?;
+            Ok(SubjectTracker(crate::follow::Tracker::new(&self.project, first.into(), rect, rgb)?))
+        })())
+    }
+    pub fn tracking_edits(&self, tracker: &SubjectTracker, source: &str, id: &str, output: &str) -> std::result::Result<String, JsValue> {
+        js((|| {
+            let ops = tracker.0.path.edits(&self.project, source, id, serde_json::from_str(output)?)?;
+            Ok(serde_json::to_string(&ops)?)
+        })())
+    }
+}

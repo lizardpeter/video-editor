@@ -13,11 +13,14 @@ use video_editor::{
 };
 mod draft;
 mod joins;
+mod track;
 mod library;
 mod review;
 mod study;
 #[derive(Subcommand)]
 pub enum Tool {
+    /// Track a detail in a full draft and propose an editable overlay or follow layer.
+    TrackSubject(track::Request),
     /// Suggest paired transitions from motion and audio in a full-length, same-rate draft.
     SuggestCuts {
         project: PathBuf,
@@ -157,6 +160,7 @@ pub fn mix(p: &Project, path: &Path) -> Result<Analysis> {
 }
 pub fn run(tool: Tool) -> Result<Value> {
     match tool {
+        Tool::TrackSubject(req) => track::run(req),
         Tool::SuggestCuts {
             project,
             draft,

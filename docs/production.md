@@ -60,6 +60,25 @@ video-editor apply edit.json proposed.json --expect-revision REVISION_FROM_CHECK
 
 Render the full current timeline at project frame rate before suggesting cuts. Review decisions and the proposed batch before applying. Matching frame count and rate cannot prove that a draft is current. The tool estimates movement separately on both sides, looks for a nearby cue in the project mix and limits repeated moves. Adjust the cue window with `--tolerance-ms` and minimum separation with `--spacing-ms`. Subject motion can resemble a pan. Check the result in motion with sound. It is fine to keep a straight cut.
 
+## Track a subject
+
+In the browser select a picture clip and pause on a frame with a clear view. Open **Track • Subject & mask**, click **Load frame** and drag a box around a distinctive detail. Set the number of frames and output, then **Track forward**. Inspect the path, use **View last match** and check where the tracker stopped before **Apply track**. Cancel leaves the timeline unchanged. Undo removes the whole transaction.
+
+- A spotlight or opaque rectangle creates a separate generated matte with four editable mask curves. Delete the matte clip to remove the effect. Verify every frame before relying on a cover for privacy.
+- To follow with a title, sticker or other unpinned picture, position it on a higher track at the first frame. Choose it under Result. The new layer adds the tracked displacement to the overlay's own animation only during the matched interval. Trim the overlay to that interval if it should disappear afterward. Keep it clear of the detail during analysis.
+
+Try the portable moving target in [examples/follow.json](../examples/follow.json). In the browser select the dot at frame zero, draw a box around it and track 60 frames. For an automated pass use a new output directory.
+
+```sh
+video-editor render examples/follow.json dot.mp4 --acceleration cpu
+video-editor track-subject examples/follow.json dot.mp4 matte.json --source dot --first 0 --frames 60 --rect 0.12,0.35,0.16,0.30 --track 2 --id light > path.json
+video-editor check-edits examples/follow.json matte.json
+```
+
+Use a current full-length render with matching cadence, framing and frame count. A matching clock alone cannot verify content. The rectangle uses normalized canvas left, top, width and height. First is an absolute zero-based frame. Stay within a single visible source shot for 2–600 frames. Use an empty track above it, add `--cover` for a rectangle or replace `--track 2` with `--attach overlay-id`. Check the path and apply to a copy using the checked revision. A partial result ends before the first unmatched frame. Start another pass there if needed.
+
+The shared Rust tracker compares a fixed-size patch with the initial and previous views, using brightness or a color difference. For a strong isolated color it can instead follow the center of that color. It measures translation on a 320-pixel long edge. It does not infer a silhouette, rotation or scale. Repetitive textures, occlusion, cuts and abrupt movements can stop or mislead it. The browser analyzes composited frames directly. Compression and resizing can change the match in an encoded draft.
+
 ## Motion and compositing
 
 Example edit batch for a muted video clip. The speed change holds both endpoints and preserves clip duration. Set bias to null to reset. Add effects and edit intensity curves in the browser inspector. The project upgrades to version 3 for effects and ramps. Keep a backup for older players.

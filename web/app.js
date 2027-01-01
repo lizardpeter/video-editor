@@ -14,6 +14,7 @@ import {mountGenerator} from "./generator-panel.js";
 import {mountTitle} from "./title-panel.js";
 import {mountTimeline,updateTimelinePlayhead} from "./timeline.js";
 import {mountWorkspace} from "./workspace.js";
+import {mountFollow} from "./follow.js";
 import {mountShots} from "./shot-tools.js";
 import {mountEffects} from "./clip-fx.js";
 import {rhythmPanel,updateRhythm,clearRhythm} from "./rhythm.js";
@@ -198,6 +199,8 @@ function refresh(){
     edit,seek:seekFrame,tick:()=>Math.floor(frame*T*p.fps.den/p.fps.num),status});
   mountProperties($("inspect"),p,c,()=>Math.floor(frame*T*p.fps.den/p.fps.num),edit,status);
   if(p.assets[c.asset].kind!=="audio"){
+    mountFollow(section($("inspect"),"Track • Subject & mask"),{p,clip:c,engine,edit,seek:seekFrame,
+      current:()=>frame,valid:()=>generationAtMount===projectGeneration,run:runTracking});
     mountShots(section($("inspect"),"Shot • Transition & source",!!c.effects?.some(f=>f.edge?.side==="out")),{p,clip:c,edit,status,seek:seekFrame});
     mountEffects(section($("inspect"),"Effects • Motion & speed",!!c.effects?.length||!!c.ramp),{clip:c,asset:p.assets[c.asset],edit,status,tick:()=>Math.floor(frame*T*p.fps.den/p.fps.num)});
     mountSurface(section($("inspect"),"Perspective • Corner pin",!!c.surface),c,engine,
@@ -521,6 +524,29 @@ function publishVideoExport(result,name,hasAudio,q){
   $("last-export").hidden=false;
   if(previous)URL.revokeObjectURL(previous.url);
   showExportResult();
+}
+async function runTracking(task){
+  if(exporting||modeChanging||importing)throw Error("Finish the current operation first.");
+  sourceViewer?.pause();stopPlayback();
+  const controller=new AbortController(),generation=projectGeneration;
+  exporting=controller;
+  const cancel=$("cancel"),old=cancel.textContent;
+  cancel.hidden=false;cancel.textContent="Cancel tracking";
+  $("workspace").inert=true;$("toolbar").inert=true;$("export").disabled=true;$("wav").disabled=true;
+  try{
+    while(busy)await new Promise(r=>setTimeout(r,10));
+    await task(async f=>{
+      controller.signal.throwIfAborted();
+      const {rgba}=await framePixels(f,generation,controller.signal);
+      controller.signal.throwIfAborted();
+      return rgba;
+    },status);
+    controller.signal.throwIfAborted();
+  }finally{
+    exporting=null;cancel.hidden=true;cancel.textContent=old;
+    $("workspace").inert=false;$("toolbar").inert=false;$("export").disabled=false;$("wav").disabled=false;
+    request();
+  }
 }
 async function startExport(){
   if(exporting||modeChanging||importing)return;

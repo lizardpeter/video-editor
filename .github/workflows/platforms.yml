@@ -59,6 +59,7 @@ jobs:
           node surface-smoke.mjs
           node rhythm-smoke.mjs
           node cut-smoke.mjs
+          node follow-smoke.mjs
           node title-smoke.mjs
           node workspace-smoke.mjs
       - uses: actions/upload-artifact@v4

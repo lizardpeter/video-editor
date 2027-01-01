@@ -85,24 +85,7 @@ pub fn suggest(path: &Path, draft: &Path, dest: &Path, opt: Options) -> Result<V
     shots.sort_by_key(|c| c.start);
     ensure!(shots.len() >= 2, "Need two or more shots");
     let draft = draft.canonicalize()?;
-    let expected = video_editor::diagnostics::project_summary(&p)?["frame_count"]
-        .as_u64()
-        .context("No frame count")?;
-    ensure!(expected <= 60000, "Analyze at most 60000 frames");
-    let hash = draft::digest(&draft)?;
-    let pts = study::times(&draft, "v:0")?;
-    ensure!(
-        pts.len() == expected as usize && !pts.is_empty(),
-        "Draft frame count differs from the full project"
-    );
-    let tolerance = (p.fps.frame_tick(1)? / 8).max(1);
-    for (i, t) in pts.iter().enumerate() {
-        ensure!(
-            (i128::from(*t) - i128::from(pts[0]) - i128::from(p.fps.frame_tick(i as u64)?)).abs()
-                <= i128::from(tolerance),
-            "Draft must match the project cadence"
-        );
-    }
+    let (hash, pts) = study::check_draft(&p, &draft)?;
     let data = study::raw(
         &draft,
         &[

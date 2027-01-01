@@ -84,6 +84,27 @@ pub(super) fn times(file: &Path, stream: &str) -> Result<Vec<i64>> {
     }
     Ok(result)
 }
+pub(super) fn check_draft(p: &Project, draft: &Path) -> Result<(String, Vec<i64>)> {
+    let expected = video_editor::diagnostics::project_summary(p)?["frame_count"]
+        .as_u64()
+        .context("No frame count")?;
+    ensure!(expected <= 60000, "Analyze at most 60000 frames");
+    let hash = draft::digest(draft)?;
+    let pts = study::times(draft, "v:0")?;
+    ensure!(
+        pts.len() == expected as usize && !pts.is_empty(),
+        "Draft frame count differs from the full project"
+    );
+    let tolerance = (p.fps.frame_tick(1)? / 8).max(1);
+    for (i, t) in pts.iter().enumerate() {
+        ensure!(
+            (i128::from(*t) - i128::from(pts[0]) - i128::from(p.fps.frame_tick(i as u64)?)).abs()
+                <= i128::from(tolerance),
+            "Draft must match the project cadence"
+        );
+    }
+    Ok((hash, pts))
+}
 fn interval(a: &[i64]) -> i64 {
     let mut d: Vec<_> = a.windows(2).map(|x| x[1] - x[0]).collect();
     d.sort_unstable();

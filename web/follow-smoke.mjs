@@ -1,0 +1,44 @@
+import {chromium} from "playwright";
+import assert from "node:assert/strict";
+import {fileURLToPath} from "node:url";
+const browser=await chromium.launch({headless:true,args:["--disable-gpu"],executablePath:process.env.CHROMIUM_PATH});
+const errors=[];
+try {
+  const page=await browser.newPage({viewport:{width:1440,height:900}});
+  page.setDefaultTimeout(15000);
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.goto((process.env.TEST_ORIGIN??"http://127.0.0.1:8080")+"/web/");
+  await page.waitForSelector('body[data-ready="true"]');
+  await page.selectOption("#mode","cpu");
+  await page.setInputFiles("#open",fileURLToPath(new URL("../examples/follow.json",import.meta.url)));
+  await page.locator('[data-clip-id="dot"]').click();
+  await page.locator("#inspect summary").filter({hasText:"Track •"}).click();
+  const box=page.locator(".track-box");
+  const panel=box.locator("..");
+  const button=name=>panel.getByRole("button",{name,exact:true});
+  await button("Load frame").click();
+  await panel.getByText(/Frame 0 ·/).waitFor();
+  await box.scrollIntoViewIfNeeded();
+  const {x,y,width:w,height:h}=await box.boundingBox();
+  await page.mouse.move(x+.12*w,y+.35*h);
+  await page.mouse.down();
+  await page.mouse.move(x+.28*w,y+.65*h,{steps:8});
+  await page.mouse.up();
+  await panel.getByLabel("Frames",{exact:true}).fill("60");
+  await button("Track forward").click();
+  await panel.getByText(/60 of 60/).waitFor();
+  await button("View last match").click();
+  await button("Apply track").click();
+  const clips=()=>page.evaluate(()=>window.editorTest.getProject().clips);
+  const matte=(await clips()).find(c=>c.track===2);
+  assert.equal(matte.mask.kind,"ellipse");
+  const keys=matte.mask.left.layers[0].keys;
+  assert.equal(keys.length,60);
+  assert.ok(Math.abs(keys.at(-1).value-keys[0].value-.6)<.012);
+  await page.evaluate(async()=>{const e=window.editorTest;for(const f of [0,29,59])
+    await e.deliveryFrame({width:480,height:270,start:0,end:480000,fpsNum:30,fpsDen:1},"fit",f)});
+  await page.click("#undo");
+  assert.equal((await clips()).length,2);
+  assert.deepEqual(errors,[]);
+  console.log("Tracked 60 frames, applied matte, rendered and undid.");
+} finally {await browser.close()}
