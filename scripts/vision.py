@@ -171,7 +171,7 @@ def main():
                     continue
                 if writer is None:
                     rate=fps if a.command=="matte" else fps*2
-                    writer=sp.Popen([a.ffmpeg,"-v","error","-n","-f","rawvideo","-pix_fmt","bgra" if a.command=="matte" else "bgr24","-s",f"{w}x{h}","-r",str(rate),"-i","-","-an","-c:v","png","-threads","2",str(movie)],stdin=sp.PIPE)
+                    writer=sp.Popen([a.ffmpeg,"-v","error","-n","-f","rawvideo","-pix_fmt","bgra" if a.command=="matte" else "bgr24","-s",f"{w}x{h}","-r",str(rate),"-i","-","-an","-c:v","qtrle","-pix_fmt","argb" if a.command=="matte" else "rgb24","-threads","2",str(movie)],stdin=sp.PIPE)
                 if a.command=="matte":
                     fg,state=matte(f,a.box,state)
                     writer.stdin.write(fg.tobytes())

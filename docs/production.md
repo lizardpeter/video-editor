@@ -64,7 +64,7 @@ python3 scripts/vision.py text shot.mp4 words.json --step 10
 blender -b -noaudio --python-exit-code 1 -P scripts/blender-title.py -- examples/title-scene.json title
 ```
 
-Tracking emits a set_surface batch. Camera estimates and OCR are analysis data. GrabCut and optical flow produce a silent alpha pass or silent double-rate video (2N−1 frames). Inspect edges and fast motion. Blender 4.3 renders real beveled type, lights and camera keys to an editable title.blend, PNG sequence and transparent title.mov. Supply a font path relative to the JSON if desired. Use a new output directory and `--scene-only` to skip rendering. Import the MOV on a higher track in the native editor. Use a high sample count for delivery.
+Tracking emits a set_surface batch. Camera estimates and OCR are analysis data. GrabCut and optical flow produce a silent alpha pass or silent double-rate video (2N−1 frames). Inspect edges and fast motion. Blender 4.3 renders real beveled type, lights and camera keys to an editable title.blend, PNG sequence and transparent QuickTime Animation (ARGB) title.mov. Supply a font path relative to the JSON if desired. Use a new output directory and `--scene-only` to skip rendering. Import the MOV on a higher track in the native editor. Use a high sample count for delivery.
 
 ## Review and reuse
 

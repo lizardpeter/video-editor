@@ -32,3 +32,9 @@ with tempfile.TemporaryDirectory() as directory:
     run(cli, "library-add", "vault", project, "--name", "cuts", "--kind", "project")
     run(cli, "library-find", "vault", "cuts", "--restore", "saved.json")
     assert project.read_bytes() == (project.parent / "saved.json").read_bytes()
+    # Native SDK builds disable automatic dependency detection, including zlib.
+    # Exercise the alpha format emitted by the optional title and vision tools.
+    run(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=red@0.5:s=64x64:d=0.2,format=argb",
+        "-c:v", "qtrle", "-pix_fmt", "argb", "alpha.mov")
+    frame = run(cli, "decode-frame", "alpha.mov", "alpha.ppm", "--frame", "1")
+    assert frame["width"] == 64 and frame["height"] == 64

@@ -99,5 +99,5 @@ if not args.scene_only:
     bpy.ops.render.render(animation=True)
     subprocess.run([exe, "-nostdin", "-loglevel", "error", "-n", "-framerate",
                     str(scene.render.fps), "-start_number", "1", "-i",
-                    str(dest / "frame-%04d.png"), "-c:v", "png", "-pix_fmt", "rgba",
+                    str(dest / "frame-%04d.png"), "-c:v", "qtrle", "-pix_fmt", "argb",
                     str(dest / "title.mov")], check=True)
