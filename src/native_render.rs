@@ -78,13 +78,13 @@ impl Session{
                         if self.titles.values().map(|r|r.memory_bytes()).sum::<usize>()+raster.memory_bytes()>64*1024*1024{self.titles.clear();}
                         self.titles.insert(c.asset.clone(),raster);
                     }
-                    let source_tick=c.source_in+local;
+                    let source_tick=c.visual_tick(local);
                     if !title.reveal.settled_at(source_tick){self.titles[&c.asset].render_at(source_tick)}
                     else{
                         if !self.generated.contains_key(&c.asset){let image=self.titles[&c.asset].render_at(source_tick);if self.generated.values().map(|v|v.as_raw().len()).sum::<usize>()+image.as_raw().len()>128*1024*1024{self.generated.clear();}self.generated.insert(c.asset.clone(),image);}
                         self.generated[&c.asset].clone()
                     }
-                }else if generator.animated(){generator.render(c.source_in+local)?}else{
+                }else if generator.animated(){generator.render(c.visual_tick(local))?}else{
                     if !self.generated.contains_key(&c.asset){let image=generator.render(0)?;if self.generated.values().map(|v|v.as_raw().len()).sum::<usize>()+image.as_raw().len()>128*1024*1024{self.generated.clear();}self.generated.insert(c.asset.clone(),image);}
                     self.generated[&c.asset].clone()
                 }
@@ -93,12 +93,13 @@ impl Session{
                     let used:usize=self.animations.values().filter_map(|v|v.as_ref()).map(|a|a.memory_bytes()).sum();
                     anyhow::ensure!(used+animation.as_ref().map_or(0,|a|a.memory_bytes())<=crate::animated_image::LIMIT,"Concurrent portable image cache exceeds 128 MiB");
                     self.animations.insert(c.asset.clone(),animation);}
-                if let Some(animation)=&self.animations[&c.asset]{animation.frame(if a.kind==MediaKind::Image{0}else{c.source_in+local}).clone()}else{
+                if let Some(animation)=&self.animations[&c.asset]{animation.frame(if a.kind==MediaKind::Image{0}else{c.visual_tick(local)}).clone()}else{
                 if !self.sources.contains_key(&c.id){self.sources.insert(c.id.clone(),Source::open(&self.root.join(&a.path),self.mode!=Acceleration::Cpu&&a.kind==MediaKind::Video)?);}
-                let f=self.sources.get_mut(&c.id).unwrap().at(c.source_in+local,a.kind==MediaKind::Image)?;
+                let f=self.sources.get_mut(&c.id).unwrap().at(c.visual_tick(local),a.kind==MediaKind::Image)?;
                 RgbaImage::from_raw(f.width(),f.height(),f.rgba().to_vec()).context("Invalid frame buffer")?
                 }
             };
+            let img=if c.effects.is_empty(){img}else{crate::effects::process(img,&c.effects,local)?};
             let img=if let Some(pin)=&c.surface {
                 crate::surface::project(img,p.width,p.height,pin,local,c.sampling)?
             }else{img};

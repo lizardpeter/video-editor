@@ -42,6 +42,7 @@ jobs:
           node font-smoke.mjs
           node preset-smoke.mjs
           node generator-smoke.mjs
+          node rhythm-smoke.mjs
           node title-smoke.mjs
           node workspace-smoke.mjs
       - run: bash scripts/package-web.sh

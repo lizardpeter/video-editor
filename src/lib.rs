@@ -52,3 +52,6 @@ pub mod master_audio;
 
 #[cfg(feature="native-media")]
 pub mod loudness_plan;
+
+pub mod rhythm;
+pub mod effects;

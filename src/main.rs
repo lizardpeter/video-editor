@@ -3,11 +3,16 @@ use video_editor::compositor::{Acceleration,Compositor};
 use clap::{Parser,Subcommand};
 use std::{path::PathBuf,fs};
 use video_editor::{Project,Rate,Edit,Clip,probe,TICKS_PER_SECOND,render};
+#[cfg(feature="native-media")]
+mod studio;
 #[derive(Parser)]
 #[command(version,about="Non-destructive, agent-first video editor")]
 struct Args{#[command(subcommand)] command:Commands}
 #[derive(Subcommand)]
 enum Commands{
+    #[cfg(feature="native-media")]
+    #[command(flatten)]
+    Studio(studio::Tool),
     AccelerationInfo{#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     FontList,
     PresetList,
@@ -65,6 +70,8 @@ enum Commands{
 }
 fn main()->Result<()>{
     match Args::parse().command{
+        #[cfg(feature="native-media")]
+        Commands::Studio(tool)=>println!("{}",serde_json::to_string_pretty(&studio::run(tool)?)?),
         Commands::AccelerationInfo{acceleration}=>println!("{}",serde_json::to_string_pretty(Compositor::new(acceleration)?.backend())?),
         Commands::FontDefault{id}=>video_editor::fonts::Library::portable()?.set_default(&id)?,
         Commands::PresetList=>println!("{}",serde_json::to_string_pretty(&video_editor::presets::Catalog::portable()?)?),

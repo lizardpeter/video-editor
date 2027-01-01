@@ -7,3 +7,5 @@
 
 /web/pkg/
 /web/node_modules/
+
+*.render-cache/

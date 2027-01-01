@@ -14,6 +14,8 @@ import {mountGenerator} from "./generator-panel.js";
 import {mountTitle} from "./title-panel.js";
 import {mountTimeline,updateTimelinePlayhead} from "./timeline.js";
 import {mountWorkspace} from "./workspace.js";
+import {mountEffects} from "./clip-fx.js";
+import {rhythmPanel,updateRhythm,clearRhythm} from "./rhythm.js";
 import {mountSurface,updateSurface,clearSurface} from "./surface-panel.js";
 import {mountProperties,updateProperties,section} from "./property-panel.js";
 import {SourceViewer,thumbnail} from "./source-viewer.js";
@@ -29,7 +31,7 @@ let engine,comp,library=null,defaultFont=null,fontMetadata=new Map(),saveChain=P
 const canvas=$("view"),ctx=canvas.getContext("2d",{alpha:true}),scratch=document.createElement("canvas"),sc=scratch.getContext("2d",{willReadFrequently:true});
 const status=s=>$("status").textContent=s;
 function timecode(f,p){const nominal=Math.max(1,Math.round(p.fps.num/p.fps.den));const sec=Math.floor(f/nominal);return [Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60,f%nominal].map(v=>String(v).padStart(2,"0")).join(":");}
-function updateTransport(p=model()){if($("out-size"))refreshOutputPlan();updateValueGraph();updateProperties(Math.floor(frame*T*p.fps.den/p.fps.num));updateSurface();$("time").textContent=timecode(frame,p);$("total-time").textContent=timecode(maxFrame(p)+1,p);$("viewer-format").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps";$("delivery-summary").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps · "+(p.duration/T).toFixed(2)+" s · "+(maxFrame(p)+1)+" frames";updateTimelinePlayhead($("timeline"),Math.floor(frame*T*p.fps.den/p.fps.num),p.duration);const c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);$("split-tool").disabled=!c||p.tracks?.[c.track]?.locked||tick<=c.start||tick>=c.start+c.duration;$("delete-tool").disabled=!c||!!p.tracks?.[c.track]?.locked;const split=$("inspector-split");if(split)split.disabled=$("split-tool").disabled;}
+function updateTransport(p=model()){if($("out-size"))refreshOutputPlan();updateValueGraph();updateProperties(Math.floor(frame*T*p.fps.den/p.fps.num));updateSurface();updateRhythm();$("time").textContent=timecode(frame,p);$("total-time").textContent=timecode(maxFrame(p)+1,p);$("viewer-format").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps";$("delivery-summary").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps · "+(p.duration/T).toFixed(2)+" s · "+(maxFrame(p)+1)+" frames";updateTimelinePlayhead($("timeline"),Math.floor(frame*T*p.fps.den/p.fps.num),p.duration);const c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);$("split-tool").disabled=!c||p.tracks?.[c.track]?.locked||tick<=c.start||tick>=c.start+c.duration;$("delete-tool").disabled=!c||!!p.tracks?.[c.track]?.locked;const split=$("inspector-split");if(split)split.disabled=$("split-tool").disabled;}
 function splitSelected(){const p=model(),c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);if(!c||tick<=c.start||tick>=c.start+c.duration)return;const newId=id("clip");edit([{op:"split_clip",id:c.id,new_id:newId,tick}]);selected=newId;refresh();}
 function deleteSelected(){if(!selected)return;const id=selected;selected=null;edit([{op:"remove_clip",id}]);}
 function seekFrame(f){stopPlayback();setFrame(f);updateTransport();}
@@ -47,7 +49,7 @@ function model(){if(modelEngine!==engine||modelVersion!==projectGeneration||!mod
 function maxFrame(p=model()){return Math.max(0,Math.ceil(p.duration*p.fps.num/(T*p.fps.den))-1);}
 function stopPlayback(){playing=false;epoch++;audio.stop();preparing?.abort();preparing=null;$("play").textContent="Play";}
 function pushHistory(stack,json){if(json.length*2>HISTORY_LIMIT){stack.length=0;return;}stack.push(json);let size=stack.reduce((n,v)=>n+v.length*2,0);while(stack.length>64||size>HISTORY_LIMIT){size-=stack.shift().length*2;}}
-function clearHistory(){undoStack.length=0;redoStack.length=0;}
+function clearHistory(){clearRhythm();undoStack.length=0;redoStack.length=0;}
 function edit(ops){stopPlayback();ops=ops.map(op=>(op.op==="add_caption"||op.op==="add_linked_caption")&&!op.caption.font_id&&defaultFont?{...op,caption:{...op.caption,font_id:defaultFont}}:op);const before=engine.json();engine.apply(JSON.stringify(ops));pushHistory(undoStack,before);redoStack.length=0;projectGeneration++;refresh();request();saveDraft();}
 function restoreHistory(from,to){
   if(!from.length||exporting||modeChanging)return;
@@ -189,8 +191,13 @@ function refresh(){
   if(!c){$("inspect").textContent="Select a clip in the timeline to edit its properties.";drawCaptionFonts();return;}
   if(p.tracks?.[c.track]?.locked){$("inspect").textContent="This track is locked. Unlock the track in the timeline to edit clips.";drawCaptionFonts();return;}
   if(p.assets[c.asset].generator?.title){mountTitle(section($("inspect"),"Title source",true),{generator:p.assets[c.asset].generator,...titleContext(),action:"Apply title changes",save:g=>edit([{op:"set_generator",id:c.asset,generator:g}])});}
+  const generationAtMount=projectGeneration;
+  rhythmPanel(section($("inspect"),"Rhythm • Sound & markers"),{p,clip:c,engine,
+    read:()=>audio.mix(engine,p,media),valid:()=>generationAtMount===projectGeneration,
+    edit,seek:seekFrame,tick:()=>Math.floor(frame*T*p.fps.den/p.fps.num),status});
   mountProperties($("inspect"),p,c,()=>Math.floor(frame*T*p.fps.den/p.fps.num),edit,status);
   if(p.assets[c.asset].kind!=="audio"){
+    mountEffects(section($("inspect"),"Effects • Motion & speed",!!c.effects?.length||!!c.ramp),{clip:c,asset:p.assets[c.asset],edit,status,tick:()=>Math.floor(frame*T*p.fps.den/p.fps.num)});
     mountSurface(section($("inspect"),"Perspective • Corner pin",!!c.surface),c,engine,
       ()=>Math.max(0,Math.min(c.duration,Math.floor(frame*T*p.fps.den/p.fps.num)-c.start)),edit,status);
   }
@@ -371,6 +378,7 @@ async function framePixelsAt(tick,generation,p,signal,captionEngine=engine){
     }else{if(!media.has(clip.asset))throw Error("Relink "+asset.path+" before preview");pixels=await read(media.get(clip.asset),clip.source_tick);}
     if(generation!==projectGeneration)throw Error("Project changed during frame rendering");
     signal?.throwIfAborted();
+    if(clip.filtered)pixels={...pixels,rgba:captionEngine.process_source(clip.clip,tick,pixels.src_width,pixels.src_height,pixels.rgba)};
     if(clip.pinned){
       const rgba=captionEngine.project_surface(clip.clip,tick,pixels.src_width,pixels.src_height,pixels.rgba);
       pixels={src_width:p.width,src_height:p.height,rgba};

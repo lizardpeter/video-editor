@@ -61,3 +61,7 @@ h2{font-size:12px;font-weight:650;margin:0 0 10px}.media-actions{display:flex;fl
 .surface-grid { display:grid; grid-template-columns:minmax(72px,1.4fr) repeat(2,minmax(48px,1fr)); gap:5px; align-items:center; font-size:12px; margin:5px 0; }
 .surface-grid input { width:100%; min-width:0; padding:4px; font-variant-numeric:tabular-nums; }
 .surface-actions { display:flex; flex-wrap:wrap; gap:5px; margin-top:4px; }
+.rhythm{display:grid;gap:8px;min-width:0}.rhythm canvas{width:100%;cursor:crosshair;border-radius:5px;display:block}
+.rhythm-head{display:flex;justify-content:space-between;align-items:center;font-variant-numeric:tabular-nums}
+.rhythm-head span{color:#50dfc9}.rhythm select,.cue-list{min-width:0;max-width:100%}.cue-list select{width:100%}
+.rhythm input[type=range]{min-width:65px;flex:1;width:95px}.rhythm small{line-height:1.4}

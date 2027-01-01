@@ -46,6 +46,15 @@ impl BrowserProject{
     })())}
     pub fn delivery_ticks(&self,frame:u32,num:u32,den:u32,start:f64,end:f64)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::temporal::export_ticks(&self.project,u64::from(frame),Rate{num,den},tick_value(start)?,tick_value(end)?)?)?))())}
     pub fn frame_ticks(&self,frame:u32)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::temporal::frame_ticks(&self.project,u64::from(frame))?)?))())}
+    pub fn process_source(&self,id:&str,tick:f64,sw:u32,sh:u32,rgba:Vec<u8>)->std::result::Result<Vec<u8>,JsValue>{
+        js((||{
+            let t=tick_value(tick)?;
+            let c=self.project.clips.iter().find(|c|c.id==id).context("Missing clip")?;
+            if t<c.start||t>=c.end().context("Invalid clip")?||sw==0||sh==0||sw>16384||sh>16384||rgba.len()!=sw as usize*sh as usize*4{bail!("Invalid source effect input")}
+            let img=RgbaImage::from_raw(sw,sh,rgba).context("Invalid source")?;
+            Ok(crate::effects::process(img,&c.effects,t-c.start)?.into_raw())
+        })())
+    }
     /// Surface coordinates use the current composition size, including a delivery variant.
     pub fn project_surface(&self,id:&str,tick:f64,sw:u32,sh:u32,rgba:Vec<u8>)->std::result::Result<Vec<u8>,JsValue>{
         js((||{
@@ -340,4 +349,15 @@ impl BrowserAudioMixer{
     if offset!=pcm.len()||index!=lengths.len(){bail!("Extra PCM input")}
     let limit=if headroom{f32::MAX as f64}else{1.0};Ok(result.into_iter().map(|v|v.clamp(-limit,limit) as f32).collect())
  })())}
+}
+
+#[wasm_bindgen]
+pub fn rhythm_analysis(pcm:&[f32])->std::result::Result<String,JsValue>{
+    js((||Ok(serde_json::to_string(&crate::rhythm::analyze(pcm,2,48000)?)?))())
+}
+#[wasm_bindgen]
+impl BrowserProject{
+    pub fn montage(&self,ids:&str,ticks:&str,track:i32,prefix:&str)->std::result::Result<String,JsValue>{
+        js((||Ok(serde_json::to_string(&crate::rhythm::montage(&self.project,&serde_json::from_str::<Vec<String>>(ids)?,&serde_json::from_str::<Vec<i64>>(ticks)?,track,prefix)?)?))())
+    }
 }

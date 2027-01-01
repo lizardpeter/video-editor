@@ -58,6 +58,7 @@ jobs:
           cargo test --features native-media,desktop --lib playback::tests
           cargo build --release --features native-media
           bash scripts/native-smoke.sh
+          python3 scripts/studio-smoke.py target/release/video-editor
       - uses: actions/upload-artifact@v4
         with:
           name: native-media-smoke

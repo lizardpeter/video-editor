@@ -49,13 +49,15 @@ pub struct Clip {
     #[serde(default)]pub mask:crate::raster::Mask,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub surface:Option<crate::surface::SurfacePin>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")] pub effects:Vec<crate::effects::Effect>,
+    #[serde(default,skip_serializing_if="Option::is_none")] pub ramp:Option<crate::effects::Ramp>,
 }
 fn one()->f64{1.0}
 fn half()->f64{0.5}
 fn zero()->Curve{Curve::constant(0.0)}
 fn unit_curve()->Curve{Curve::constant(1.0)}
 impl Clip {
-    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,audio_effects:Default::default(),volume:unit_curve(),pan:zero(),fade_in:0,fade_out:0,fade_window:None,anchor_x:0.5,anchor_y:0.5,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero(),grade:Default::default(),blend:Default::default(),sampling:Default::default(),mask:Default::default(),surface:None}}
+    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,audio_effects:Default::default(),volume:unit_curve(),pan:zero(),fade_in:0,fade_out:0,fade_window:None,anchor_x:0.5,anchor_y:0.5,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero(),grade:Default::default(),blend:Default::default(),sampling:Default::default(),mask:Default::default(),surface:None,effects:vec![],ramp:None}}
     pub fn envelope(&self)->FadeWindow{self.fade_window.unwrap_or(FadeWindow{offset:0,duration:self.duration})}
     pub fn end(&self)->Option<i64>{self.start.checked_add(self.duration)}
     /// Stable group order (first occurrence by property, then layer stack).
@@ -228,6 +230,7 @@ impl DuckingRule{
 pub struct TimelineRange{pub start:i64,pub end:i64}
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct Project {
+    #[serde(default,skip_serializing_if="Vec::is_empty")]pub markers:Vec<crate::rhythm::Cue>,
     pub version:u32,pub width:u32,pub height:u32,pub fps:Rate,pub duration:i64,
     #[serde(default,skip_serializing_if="Option::is_none")]pub timeline_range:Option<TimelineRange>,
     #[serde(default,skip_serializing_if="is_false")]pub transparent:bool,
@@ -259,6 +262,11 @@ pub struct MotionLayerSummary{pub id:String,pub priority:u32,pub settings:LayerS
 #[derive(Debug,Clone,Serialize,Deserialize)]
 #[serde(tag="op",rename_all="snake_case")]
 pub enum Edit {
+    AddEffect{id:String,kind:crate::effects::Kind},
+    SetEffects{id:String,effects:Vec<crate::effects::Effect>},
+    SetRamp{id:String,bias:Option<f64>},
+    SetMarkers{markers:Vec<crate::rhythm::Cue>},
+    AccentMarkers{id:String,effect:crate::rhythm::Accent,strength:f64,layer_id:String},
     AddAsset {id:String,asset:Asset},
     SetGenerator {id:String,generator:crate::generator::Generator},
     RelinkAsset {id:String,asset:Asset},
@@ -313,9 +321,10 @@ pub enum Edit {
     RemoveCaption {id:String},
 }
 impl Project {
-    pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{version:1,width,height,fps,duration,timeline_range:None,transparent:false,motion_blur:Default::default(),assets:BTreeMap::new(),clips:vec![],tracks:BTreeMap::new(),ducking:vec![],master_audio:Default::default(),track_audio:BTreeMap::new(),captions:vec![],caption_links:BTreeMap::new()}}
+    pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{markers:vec![],version:1,width,height,fps,duration,timeline_range:None,transparent:false,motion_blur:Default::default(),assets:BTreeMap::new(),clips:vec![],tracks:BTreeMap::new(),ducking:vec![],master_audio:Default::default(),track_audio:BTreeMap::new(),captions:vec![],caption_links:BTreeMap::new()}}
     pub fn validate(&self)->Result<()> {
-        if self.version!=1 && self.version!=2 {bail!("Unsupported project version {}",self.version)}
+        crate::rhythm::validate(&self.markers,self.duration)?;
+        if !(1..=3).contains(&self.version) {bail!("Unsupported project version {}",self.version)}
         if self.width==0 || self.height==0 || self.width%2!=0 || self.height%2!=0 || self.width>16384 || self.height>16384 {bail!("Canvas must have positive even dimensions at most 16384")}
         if self.fps.num==0 || self.fps.den==0 || self.fps.num as f64/self.fps.den as f64>240.0 || self.duration<=0 {bail!("Invalid frame rate or duration")}
         if let Some(r)=self.timeline_range{if r.start<0||r.end<=r.start||r.end>self.duration{bail!("Invalid timeline in/out range")}}
@@ -336,8 +345,13 @@ impl Project {
             let env=c.envelope();
             if env.offset<0||env.duration<=0||env.offset.checked_add(c.duration).is_none_or(|t|t>env.duration){bail!("Invalid audio envelope {}",c.id)}
             if c.id.is_empty()||!ids.insert(&c.id)||c.start<0||c.source_in<0||c.duration<=0||c.end().filter(|e|*e<=self.duration).is_none()||c.source_in.checked_add(c.duration).filter(|e|a.kind==MediaKind::Image||*e<=a.duration).is_none()||!c.gain.is_finite()||c.gain<0.0||c.gain>64.0||c.fade_in<0||c.fade_out<0||c.fade_in>env.duration||c.fade_out>env.duration||!(0.0..=1.0).contains(&c.anchor_x)||!(0.0..=1.0).contains(&c.anchor_y)||!c.x.valid()||!c.y.valid()||!c.scale_x.valid()||!c.scale_y.valid()||!c.opacity.valid()||!c.rotation.valid()||!c.grade.valid()||!c.mask.valid()||!c.volume.valid()||!c.pan.valid(){bail!("Invalid clip {}",c.id)}
+            if c.ramp.is_some()||!c.effects.is_empty(){
+                if self.version<3 {bail!("Source effects require project version 3")}
+                c.validate_fx(a.kind,a.has_audio)?;
+                if let Some(r)=&c.ramp{if c.source_in-r.offset+r.length>a.duration||self.caption_links.values().any(|l|l.clip_id==c.id){bail!("Invalid ramp source or linked narration")}}
+            }
             if let Some(pin)=&c.surface {
-                if self.version!=2 || a.kind==MediaKind::Audio {bail!("Surface pin needs a visual clip and project version 2")}
+                if self.version<2 || a.kind==MediaKind::Audio {bail!("Surface pin needs a visual clip and project version 2")}
                 if u64::from(self.width)*u64::from(self.height)>16_777_216 {bail!("Surface canvas exceeds 16 Mi pixels")}
                 pin.validate().with_context(||format!("Invalid surface on {}",c.id))?;
             }
@@ -376,6 +390,7 @@ impl Project {
         self.fps.frame_tick(u64::try_from(frames.max(1))?)
     }
     fn clamp_timeline_range(&mut self){
+        self.markers.retain(|m|m.tick<self.duration);
         if let Some(mut r)=self.timeline_range{r.end=r.end.min(self.duration);self.timeline_range=if r.start<r.end{Some(r)}else{None};}
     }
     pub fn track(&self,track:i32)->TrackSettings{self.tracks.get(&track).cloned().unwrap_or_default()}
@@ -421,6 +436,17 @@ impl Project {
         let mut p=self.clone();
         for edit in edits {
             match edit {
+                Edit::SetRamp{id,bias}=>{let c=p.clip_mut(id)?;c.ramp=bias.map(|bias|crate::effects::Ramp{bias,length:c.duration,offset:0});},
+                Edit::AddEffect{id,kind}=>{let c=p.clip_mut(id)?;c.effects.push(crate::effects::pulse(*kind,c.duration));},
+                Edit::SetEffects{id,effects}=>p.clip_mut(id)?.effects=effects.clone(),
+                Edit::SetMarkers{markers}=>p.markers=markers.clone(),
+                Edit::AccentMarkers{id,effect,strength,layer_id}=>{
+                    crate::rhythm::validate(&p.markers,p.duration)?;
+                    let c=p.clips.iter().find(|c|&c.id==id).context("Missing clip")?;
+                    if p.assets.get(&c.asset).is_none_or(|a|a.kind==MediaKind::Audio){bail!("Select a visual clip")}
+                    let op=crate::rhythm::accent(c,&p.markers,*effect,*strength,layer_id)?;
+                    p.apply(&[op])?;
+                },
                 Edit::AddAsset{id,asset}=>{if p.assets.insert(id.clone(),asset.clone()).is_some(){bail!("Duplicate asset {id}")}},
                 Edit::SetGenerator{id,generator}=>{let a=p.assets.get_mut(id).ok_or_else(||anyhow!("Unknown asset {id}"))?;if a.generator.is_none(){bail!("Cannot replace file-backed asset with a generator")};a.generator=Some(generator.clone());},
                 Edit::RelinkAsset{id,asset}=>{
@@ -536,8 +562,10 @@ impl Project {
                 Edit::SetCaptionFont{id,font_id}=>{if let Some(l)=p.caption_links.get_mut(id){l.source.font_id=Some(font_id.clone());}else{p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.font_id=Some(font_id.clone());}},
             }
         }
-        if p.version==1 && p.clips.iter().any(|c|c.surface.is_some()){p.version=2;}
-        else if p.version==2 && !p.clips.iter().any(|c|c.surface.is_some()){p.version=1;}
+        if (1..=3).contains(&p.version){
+            p.version=if p.clips.iter().any(|c|!c.effects.is_empty()||c.ramp.is_some()){3}
+                else if p.clips.iter().any(|c|c.surface.is_some()){2}else{1};
+        }
         p.sync_captions()?;
         p.validate()?; *self=p; Ok(())
     }

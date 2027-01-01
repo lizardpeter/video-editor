@@ -1,5 +1,7 @@
 # Agent-facing editing contract
 
+See [short-form production](production.md) for reference timelines, marker transactions, effects, proxy drafts and output checks.
+
 The editor is a deterministic execution and inspection engine. The external agent owns research, licensing decisions, scriptwriting, footage selection, narration generation, shot timing, design and revision. No AI inference is embedded in these commands.
 
 Use [perspective corner pins](surface-pin.md) for screen replacements or transitions into a moving surface. The batch operations are `fly_to_full_frame` for an editable preset and `set_surface` for a custom path.
