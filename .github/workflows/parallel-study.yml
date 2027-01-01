@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       max-parallel: 16
       matrix:
-        worker: [0]
+        worker: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,7 +73,13 @@ jobs:
           GHIDRA_HEADLESS_MAXMEM: 9G
         run: |
           set -euo pipefail
-          python3 .github/study/worker.py > "$RUNNER_TEMP/study.log" 2>&1
+          python3 .github/study/worker.py > "$RUNNER_TEMP/study.log" 2>&1 &
+          pid=$!
+          while kill -0 "$pid" 2>/dev/null; do
+            sleep 60
+            find "$RUNNER_TEMP/results" -maxdepth 1 -type f -name '*.jsonl' -exec wc -l {} + | awk 'END {print "Records so far", $1+0}'
+          done
+          wait "$pid"
       - name: Encrypt checkpoint
         if: always() && !cancelled()
         run: |
