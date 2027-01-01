@@ -236,3 +236,15 @@ python3 scripts/studio-smoke.py target/release/video-editor
 ```
 
 Review expects a full-length export. It checks frame count, holds around joins, audio overloads before limiting, missing audio and caption boundaries. Verify intentional pauses and watch with sound. Library records include file hashes, paths, dates and notes. Use `--restore new-file.json` on a unique match. Each snapshot covers a single file. Save linked media and fonts separately.
+
+## Compare native CPU renderers
+
+The CPU renderer composites layers as they arrive, reuses a full-size opaque first layer as the canvas when possible, and shares decoding for clips at the same source time on the same asset. Filters and grades stay independent. Staggered clips still need separate decoders. GPU dispatch retains its layer stack for fallback.
+
+On Linux, compare two optimized native-media builds with the same FFmpeg SDK, project, assets and fonts. Run on an idle machine. The end frame is exclusive.
+
+```sh
+RAYON_NUM_THREADS=4 python3 scripts/compare-cpu.py ./before ./after project.json --end 46
+```
+
+This runs the CPU frame audit three times per build in alternating order. Each run opens a new editor process. The script compares every rendered RGBA hash and stops at the first difference. It reports median wall time and median peak resident memory for each build. The audit includes project loading, decoding, compositing, hashing and diagnostic output. Video encoding and audio mixing are separate. Include a single clip, an actual layered project and a repeated-source stress test when judging performance.

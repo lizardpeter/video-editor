@@ -27,7 +27,63 @@ pub fn cpu(w:u32,h:u32,layers:&[Layer<'_>])->Result<RgbaImage>{
 pub fn cpu_with_alpha(w:u32,h:u32,layers:&[Layer<'_>],transparent:bool)->Result<RgbaImage>{
     validate(w,h,layers)?;
     let mut img=RgbaImage::from_pixel(w,h,Rgba([0,0,0,if transparent{0}else{255}]));
-    for l in layers{
+    for l in layers { draw_validated(&mut img,l,!transparent && direct(l)); }
+    Ok(img)
+}
+
+#[cfg(all(feature="native-media",not(target_arch="wasm32")))]
+pub(crate) fn draw_cpu(img:&mut RgbaImage,l:&Layer<'_>,transparent:bool)->Result<()> {
+    validate(img.width(),img.height(),std::slice::from_ref(l))?;
+    draw_validated(img,l,!transparent && direct(l));
+    Ok(())
+}
+
+#[cfg(all(feature="native-media",not(target_arch="wasm32")))]
+pub(crate) fn can_adopt(size:(u32,u32),l:&Layer<'_>)->Result<bool> {
+    if l.x!=0 || l.y!=0 || l.opacity!=255 || size!=l.image.dimensions() || !direct(l) {
+        return Ok(false);
+    }
+    validate(size.0,size.1,std::slice::from_ref(l))?;
+    Ok(l.image.as_raw().chunks_exact(4).all(|p|p[3]==255))
+}
+
+// A 1:1 aligned layer needs no sampling, grading or geometric mask.
+// Restrict to an opaque destination so transparent exports retain straight alpha.
+fn direct(l: &Layer<'_>) -> bool {
+    l.image.dimensions() == (l.width, l.height)
+        && l.cos_q == ROT_Q
+        && l.sin_q == 0
+        && l.raster.offset_x_q8 == 0
+        && l.raster.offset_y_q8 == 0
+        && l.raster.mask == crate::raster::FULL_MASK
+        && l.raster.sampling_code <= 1
+        && l.color == crate::color::Matrix::default()
+        && l.blend == crate::color::BlendMode::Normal
+}
+
+fn direct_row(src: &[u8], dst: &mut [u8], opacity: u8) {
+    if opacity == 255 && src.chunks_exact(4).all(|p| p[3] == 255) {
+        dst.copy_from_slice(src);
+        return;
+    }
+    for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+        let a = (u32::from(s[3]) * u32::from(opacity) + 127) / 255;
+        if a == 0 {
+            continue;
+        }
+        if a == 255 {
+            d.copy_from_slice(s);
+            continue;
+        }
+        for k in 0..3 {
+            d[k] = ((u32::from(s[k]) * a + u32::from(d[k]) * (255 - a) + 127) / 255) as u8;
+        }
+    }
+}
+
+fn draw_validated(img:&mut RgbaImage,l:&Layer<'_>,aligned:bool) {
+        let w=img.width();
+        if l.opacity==0 {return}
         let process=|(y,row):(usize,&mut [u8])|{
             let dy=y as i32-l.y;
             let rotated=l.cos_q!=ROT_Q||l.sin_q!=0||l.raster.offset_x_q8!=0||l.raster.offset_y_q8!=0;
@@ -42,6 +98,13 @@ pub fn cpu_with_alpha(w:u32,h:u32,layers:&[Layer<'_>],transparent:bool)->Result<
             };
             let left=left.clamp(0,w as i32) as u32;
             let right=right.clamp(0,w as i32) as u32;
+            if left >= right {return}
+            if aligned {
+                let offset=(dy as usize*l.width as usize+(left as i32-l.x) as usize)*4;
+                let dst=&mut row[left as usize*4..right as usize*4];
+                direct_row(&l.image.as_raw()[offset..offset+dst.len()],dst,l.opacity);
+                return
+            }
             for x in left..right{
                 let dx=x as i32-l.x;
                 let (u,v)=if rotated{
@@ -76,8 +139,6 @@ pub fn cpu_with_alpha(w:u32,h:u32,layers:&[Layer<'_>],transparent:bool)->Result<
         img.as_mut().par_chunks_mut(w as usize*4).enumerate().for_each(process);
         #[cfg(target_arch="wasm32")]
         img.as_mut().chunks_mut(w as usize*4).enumerate().for_each(process);
-    }
-    Ok(img)
 }
 pub struct Compositor{
     mode:Acceleration,backend:Backend,
@@ -96,6 +157,13 @@ impl Compositor{
         {this.backend.fallback_reason=Some("GPU feature not built".into());}
         if mode==Acceleration::Gpu{bail!("{}",this.backend.fallback_reason.as_deref().unwrap_or("GPU unavailable"))}
         Ok(this)
+    }
+    #[cfg(all(feature="native-media",not(target_arch="wasm32")))]
+    pub(crate) fn is_cpu(&self)->bool{
+        #[cfg(feature="gpu")]
+        {self.gpu.is_none()}
+        #[cfg(not(feature="gpu"))]
+        {true}
     }
     pub fn backend(&self)->&Backend{&self.backend}
     pub fn compose(&mut self,w:u32,h:u32,layers:&[Layer<'_>])->Result<RgbaImage>{
@@ -221,5 +289,87 @@ mod gpu{
         let a=cpu(3,3,&layers).unwrap();
         assert_eq!(a.get_pixel(0,1).0,[128,0,0,255]);assert_eq!(a.get_pixel(1,1).0,[0,0,0,255]);
         let mut comp=Compositor::new(Acceleration::Cpu).unwrap();assert_eq!(comp.compose(3,3,&layers).unwrap(),a);assert_eq!(comp.backend().name,"cpu");
+    }
+}
+#[cfg(test)]
+mod direct_tests {
+    use super::*;
+
+    #[test]
+    fn aligned_rows_match_general_blending() {
+        // Cover every source alpha, partial layer opacity, off-canvas clips,
+        // nonblack backdrops and opaque row copies.
+        let mixed = RgbaImage::from_fn(259, 3, |x, y| {
+            Rgba([x as u8, 17, 253, if y == 1 { 255 } else { x as u8 }])
+        });
+        for x in [-300, -3, 0, 2, 266] {
+            for opacity in [0, 1, 127, 254, 255] {
+                for code in [0, 1] {
+                    let l = Layer {
+                        image: &mixed,
+                        x,
+                        y: -1,
+                        width: 259,
+                        height: 3,
+                        opacity,
+                        cos_q: ROT_Q,
+                        sin_q: 0,
+                        color: Default::default(),
+                        blend: Default::default(),
+                        raster: crate::raster::Raster {
+                            sampling_code: code,
+                            ..Default::default()
+                        },
+                    };
+                    assert!(direct(&l));
+                    let mut general = RgbaImage::from_pixel(263, 2, Rgba([17, 192, 4, 255]));
+                    let mut fast = general.clone();
+                    draw_validated(&mut general, &l, false);
+                    draw_validated(&mut fast, &l, true);
+                    assert_eq!(fast, general);
+                }
+            }
+        }
+    }
+    #[test]
+    fn aligned_path_requires_plain_geometry_and_an_opaque_canvas() {
+        let image = RgbaImage::from_pixel(2, 2, Rgba([255, 25, 50, 128]));
+        let mut l = Layer {
+            image: &image,
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 2,
+            opacity: 255,
+            cos_q: ROT_Q,
+            sin_q: 0,
+            color: Default::default(),
+            blend: Default::default(),
+            raster: Default::default(),
+        };
+        assert_eq!(
+            cpu_with_alpha(2, 2, std::slice::from_ref(&l), true).unwrap(),
+            image
+        );
+        l.raster.sampling_code = 2;
+        assert!(!direct(&l));
+        l.raster.sampling_code = 1;
+        l.raster.offset_x_q8 = 1;
+        assert!(!direct(&l));
+        l.raster.offset_x_q8 = 0;
+        l.raster.mask[2] = 1024;
+        assert!(!direct(&l));
+        l.raster = Default::default();
+        l.blend = crate::color::BlendMode::Screen;
+        assert!(!direct(&l));
+        l.blend = Default::default();
+        l.color.0[0] = 512;
+        assert!(!direct(&l));
+        l.color = Default::default();
+        l.width = 3;
+        assert!(!direct(&l));
+        l.width = 2;
+        l.sin_q = 1;
+        assert!(!direct(&l));
     }
 }

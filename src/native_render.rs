@@ -3,6 +3,7 @@
 use anyhow::{bail,Context,Result};
 use std::{collections::{BTreeMap,BTreeSet},path::{Path,PathBuf},io::{Write,BufWriter},process::Stdio};
 use image::RgbaImage;
+use crate::frame_plan::Geometry;
 use crate::{Project,MediaKind,project_root,TICKS_PER_SECOND,seconds,native_media::{Decoder,DecodedFrame},compositor::{Acceleration,Compositor,Layer,Backend},text::CaptionRaster};
 /// Source-clock frame sampler shared by export and offline analysis.
 pub struct Source{decoder:Decoder,current:Option<DecodedFrame>,next:Option<DecodedFrame>,eof:bool,last_request:Option<i64>}
@@ -28,6 +29,88 @@ impl Source{
             self.current=self.next.take();
         }
         self.current.as_ref().context("Empty video")
+    }
+}
+// CPU compositing consumes each filtered image immediately. A GPU submission
+// still needs the complete stack for dispatch and for a possible CPU retry.
+enum FrameLayers {
+    Cpu {
+        size: (u32, u32),
+        transparent: bool,
+        canvas: Option<RgbaImage>,
+    },
+    Gpu(Vec<(RgbaImage, Geometry)>),
+}
+
+fn layer<'a>(image: &'a RgbaImage, g: &Geometry) -> Result<Layer<'a>> {
+    Ok(Layer {
+        image,
+        x: g.x,
+        y: g.y,
+        width: g.width,
+        height: g.height,
+        opacity: g.opacity,
+        cos_q: g.cos_q,
+        sin_q: g.sin_q,
+        color: g.color,
+        blend: crate::color::BlendMode::from_code(g.blend_code)?,
+        raster: g.raster,
+    })
+}
+
+impl FrameLayers {
+    fn new(p: &Project, compositor: &Compositor) -> Self {
+        if compositor.is_cpu() {
+            Self::Cpu {
+                size: (p.width, p.height),
+                transparent: p.transparent,
+                canvas: None,
+            }
+        } else {
+            Self::Gpu(Vec::new())
+        }
+    }
+    fn push(&mut self, img: RgbaImage, geometry: Geometry) -> Result<()> {
+        match self {
+            Self::Gpu(pending) => pending.push((img, geometry)),
+            Self::Cpu {
+                size,
+                transparent,
+                canvas,
+            } => {
+                let l = layer(&img, &geometry)?;
+                // An opaque full-size first layer is already a finished canvas.
+                if canvas.is_none() && crate::compositor::can_adopt(*size, &l)? {
+                    *canvas = Some(img);
+                } else if let Some(dst) = canvas {
+                    crate::compositor::draw_cpu(dst, &l, *transparent)?;
+                } else {
+                    *canvas = Some(crate::compositor::cpu_with_alpha(
+                        size.0,
+                        size.1,
+                        &[l],
+                        *transparent,
+                    )?);
+                }
+            }
+        }
+        Ok(())
+    }
+    fn finish(self, p: &Project, compositor: &mut Compositor) -> Result<RgbaImage> {
+        let pending = match self {
+            Self::Cpu {
+                canvas: Some(img), ..
+            } => return Ok(img),
+            Self::Cpu { canvas: None, .. } => {
+                return crate::compositor::cpu_with_alpha(p.width, p.height, &[], p.transparent)
+            }
+            Self::Gpu(layers) => layers,
+        };
+        let layers = pending
+            .iter()
+            .map(|(img, g)| layer(img, g))
+            .collect::<Result<Vec<_>>>()?;
+        compositor.compose_with_alpha(p.width, p.height, &layers, p.transparent)
     }
 }
 pub struct Session{
@@ -64,10 +147,21 @@ impl Session{
         let p=&self.project;
         if tick<0||tick>=p.duration{bail!("Time outside project")}
         let active=p.active_clips(tick);
-        let ids:BTreeSet<_>=active.iter().map(|c|c.id.as_str()).collect();
+        // Share only the decoded source, never the mutable output of a filter.
+        // Choose an owner per exact source time on every frame so diverging
+        // ramps and independent trims can never reuse another layer's pixels.
+        let mut owners = BTreeMap::new();
+        for c in &active {
+            let a=&p.assets[&c.asset];
+            if a.generator.is_none() && a.kind!=MediaKind::Audio && p.track_visible(c.track) {
+                let t=if a.kind==MediaKind::Image {0} else {c.visual_tick(tick-c.start)};
+                owners.entry((c.asset.as_str(),t)).or_insert(c.id.as_str());
+            }
+        }
+        let ids:BTreeSet<_>=owners.values().copied().collect();
         self.sources.retain(|id,_|ids.contains(id.as_str()));
         let active_assets:BTreeSet<_>=active.iter().map(|c|c.asset.as_str()).collect();self.generated.retain(|id,_|active_assets.contains(id.as_str()));self.animations.retain(|id,_|active_assets.contains(id.as_str()));self.titles.retain(|id,_|active_assets.contains(id.as_str()));
-        let mut images:Vec<(RgbaImage,i32,i32,u32,u32,u8,i32,i32,crate::color::Matrix,crate::color::BlendMode,crate::raster::Raster)>=vec![];
+        let mut images=FrameLayers::new(p,&self.compositor);
         for c in active{
             let a=&p.assets[&c.asset];if a.kind==MediaKind::Audio||!p.track_visible(c.track){continue}
             let local=tick-c.start;
@@ -95,8 +189,13 @@ impl Session{
                     anyhow::ensure!(used+animation.as_ref().map_or(0,|a|a.memory_bytes())<=crate::animated_image::LIMIT,"Concurrent portable image cache exceeds 128 MiB");
                     self.animations.insert(c.asset.clone(),animation);}
                 if let Some(animation)=&self.animations[&c.asset]{animation.frame(if a.kind==MediaKind::Image{0}else{c.visual_tick(local)}).clone()}else{
-                if !self.sources.contains_key(&c.id){self.sources.insert(c.id.clone(),Source::open(&self.root.join(&a.path),self.mode!=Acceleration::Cpu&&a.kind==MediaKind::Video)?);}
-                let f=self.sources.get_mut(&c.id).unwrap().at(c.visual_tick(local),a.kind==MediaKind::Image)?;
+                let still=a.kind==MediaKind::Image;
+                let t=if still {0} else {c.visual_tick(local)};
+                let owner=owners[&(c.asset.as_str(),t)];
+                if !self.sources.contains_key(owner){
+                    self.sources.insert(owner.to_owned(),Source::open(&self.root.join(&a.path),self.mode!=Acceleration::Cpu&&!still)?);
+                }
+                let f=self.sources.get_mut(owner).unwrap().at(t,still)?;
                 RgbaImage::from_raw(f.width(),f.height(),f.rgba().to_vec()).context("Invalid frame buffer")?
                 }
             };
@@ -105,17 +204,21 @@ impl Session{
                 crate::surface::project(img,p.width,p.height,pin,local,c.sampling)?
             }else{img};
             let sample=crate::frame_plan::Sample::from_clip(c,tick);
-            if let Some(g)=sample.geometry(p.width,p.height,img.width(),img.height())?{images.push((img,g.x,g.y,g.width,g.height,g.opacity,g.cos_q,g.sin_q,g.color,crate::color::BlendMode::from_code(g.blend_code)?,g.raster));}
+            if let Some(g)=sample.geometry(p.width,p.height,img.width(),img.height())?{images.push(img,g)?;}
         }
         for (cap,raster) in p.captions.iter().zip(&self.captions){
             if tick<cap.words[0].start||tick>=cap.words.last().unwrap().end{continue}
             let img=raster.render_at(tick);let (w,h)=img.dimensions();
             let (x,y)=cap.style.position(p.width,p.height,w,h);
-            if let Some(spill)=raster.light_spill_at(tick){images.push((spill,x,y,w,h,255,crate::compositor::ROT_Q,0,Default::default(),crate::color::BlendMode::LinearAdd,Default::default()));}
-            images.push((img,x,y,w,h,255,crate::compositor::ROT_Q,0,Default::default(),Default::default(),Default::default()));
+            let mut geometry=Geometry{x,y,width:w,height:h,opacity:255,cos_q:crate::compositor::ROT_Q,sin_q:0,color:Default::default(),blend_code:crate::color::BlendMode::Normal as u32,raster:Default::default()};
+            if let Some(spill)=raster.light_spill_at(tick){
+                geometry.blend_code=crate::color::BlendMode::LinearAdd as u32;
+                images.push(spill,geometry.clone())?;
+                geometry.blend_code=crate::color::BlendMode::Normal as u32;
+            }
+            images.push(img,geometry)?;
         }
-        let layers:Vec<_>=images.iter().map(|(image,x,y,width,height,opacity,cos_q,sin_q,color,blend,raster)|Layer{image,x:*x,y:*y,width:*width,height:*height,opacity:*opacity,cos_q:*cos_q,sin_q:*sin_q,color:*color,blend:*blend,raster:*raster}).collect();
-        self.compositor.compose_with_alpha(p.width,p.height,&layers,p.transparent)
+        images.finish(p,&mut self.compositor)
     }
 }
 fn report(session:&Session){eprintln!("{}",serde_json::to_string(session.backend()).unwrap_or_default());}
@@ -304,4 +407,48 @@ pub fn render_webp_interval(p:&Project,path:&Path,out:&Path,mode:Acceleration,st
     file.write_all(&writer.finish()?)?;
     file.persist_noclobber(out).map_err(|e|e.error)?;
     report(&session);Ok(())
+}
+#[cfg(test)]
+mod layer_tests {
+    use super::*;
+    use crate::{probe, Clip, Edit, Project, Rate};
+
+    #[test]
+    fn shared_decoder_only_for_matching_source_times() -> Result<()> {
+        let Ok(path) = std::env::var("VE_SEEK_TEST_MEDIA") else {
+            return Ok(());
+        };
+        let path = PathBuf::from(path).canonicalize()?;
+        let duration = TICKS_PER_SECOND * 4;
+        let p = Project::new(160, 90, Rate { num: 30, den: 1 }, duration);
+        let mut reference = p.clone();
+        let base = Clip::new("base".into(), "v".into(), 0, 0, duration, 0);
+        reference.apply(&[
+            Edit::AddAsset {
+                id: "v".into(),
+                asset: probe(&path, None)?,
+            },
+            Edit::AddClip { clip: base.clone() },
+        ])?;
+        let mut original = Session::new(&reference, &path, Acceleration::Cpu)?;
+        let mut duplicate = base;
+        duplicate.id = "foreground".into();
+        duplicate.track = 1;
+        let mut matching = reference.clone();
+        matching.apply(&[Edit::AddClip {
+            clip: duplicate.clone(),
+        }])?;
+        let mut shared = Session::new(&matching, &path, Acceleration::Cpu)?;
+        duplicate.source_in = TICKS_PER_SECOND;
+        let mut offset = reference.clone();
+        offset.apply(&[Edit::AddClip { clip: duplicate }])?;
+        let mut separate = Session::new(&offset, &path, Acceleration::Cpu)?;
+        for i in [0, 1, 87, 4, 29] {
+            assert_eq!(shared.frame(i)?, original.frame(i)?);
+            assert_eq!(shared.sources.len(), 1);
+            assert_eq!(separate.frame(i)?, original.frame(i + 30)?);
+            assert_eq!(separate.sources.len(), 2);
+        }
+        Ok(())
+    }
 }
