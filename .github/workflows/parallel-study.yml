@@ -1,0 +1,93 @@
+name: Parallel editor format study
+on:
+  push:
+    branches: [research/parallel-export]
+    paths: ['.github/workflows/parallel-study.yml', '.github/study/**']
+permissions:
+  contents: read
+jobs:
+  export:
+    if: github.repository == 'lizardpeter/video-editor' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        worker: [0]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Install verified decompiler
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y age
+          command -v 7z || sudo apt-get -qq install -y 7zip
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o ghidra.zip https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip
+          echo '2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67  ghidra.zip' | sha256sum -c -
+          unzip -q ghidra.zip
+          echo "HEADLESS=$RUNNER_TEMP/ghidra_12.2_PUBLIC/support/analyzeHeadless" >> "$GITHUB_ENV"
+      - name: Generate ephemeral input key
+        run: |
+          umask 077
+          age-keygen -o "$RUNNER_TEMP/key" 2>/dev/null
+          age-keygen -y "$RUNNER_TEMP/key" > "$RUNNER_TEMP/recipient.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: worker-${{ matrix.worker }}-recipient
+          path: ${{ runner.temp }}/recipient.txt
+          retention-days: 1
+      - name: Receive worker input
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKER: ${{ matrix.worker }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          for _ in {1..80}; do
+            if gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/worker-$WORKER.age?ref=research/input-$GITHUB_RUN_ID" > input.age 2>/dev/null; then
+              age -d -i key -o request.json input.age
+              break
+            fi
+            sleep 10
+          done
+          test -s request.json
+          date -d "+300 minutes" +DEADLINE=%s >> "$GITHUB_ENV"
+      - name: Verify package ranges and extract images
+        run: |
+          python3 .github/study/package.py > "$RUNNER_TEMP/stage.log" 2>&1 || {
+            grep -E '^curl: \(22\) The requested URL returned error: [0-9]+$' "$RUNNER_TEMP/stage.log" | head -1 || true
+            grep -E '^ValueError: (Range|Hash|Entry|Image) failed$' "$RUNNER_TEMP/stage.log" || true
+            exit 1
+          }
+      - name: Export function bodies
+        env:
+          WORKER: ${{ matrix.worker }}
+          GHIDRA_HEADLESS_MAXMEM: 9G
+        run: |
+          set -euo pipefail
+          python3 .github/study/worker.py > "$RUNNER_TEMP/study.log" 2>&1
+      - name: Encrypt checkpoint
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          recipient=$(cat .github/study/recipient)
+          cd "$RUNNER_TEMP"
+          test -d results
+          find results -maxdepth 1 -type f -name '*.jsonl' -exec wc -l {} + | awk 'END {print "Records written", $1}'
+          find results -maxdepth 1 -type f -print0 | tar --zstd -cf - --null -T - | age -r "$recipient" -o checkpoint.age
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: encrypted-${{ matrix.worker }}
+          path: ${{ runner.temp }}/checkpoint.age
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
