@@ -99,6 +99,21 @@ video-editor check-edits examples/recovery.json move.json
 
 In this example expect 57 tracked and 60 covered frames. The report counts explicit guide frames as tracked. Inspect path.interpolated for estimated frames (score zero), path.recovered for automatic restarts, path.guides for explicit boxes including the initial one and path.sizes for output dimensions. first_unmatched identifies the start of any unresolved tail. Keep the report alongside the editable project to reproduce the pass.
 
+## Motion-interpolated speed ramps
+
+For a portable, rendered speed change, the native Studio CLI can create a new silent MP4 and a checked picture replacement. The ordinary Set speed ramp control remains available for quick timing edits. Start with a single uncut progressive shot, reset any existing ramp and mute its source sound. Keep music on its own track. Choose new output paths. The MP4 goes beside the project.
+
+```sh
+video-editor smooth-ramp edit.json take-fast.mp4 swap.json --source shot-001 --bias 0.49 --factor 4 > timing.json
+video-editor check-edits edit.json swap.json
+```
+
+Review the movie, then apply swap.json to a copy with the checked revision. The shot stays the same length. All other clips keep their sources. Retiming a picture changes where the subject is at a given instant, so rerun tracking for any synchronized overlays.
+
+- Positive bias starts slower and accelerates. Negative bias starts faster. The range is −0.95 through 0.95, excluding zero. The curve spans the first and last displayed pictures. The report lists the selected intermediate sample index for each output frame. Divide by the factor for its position in source frames relative to the shot.
+- The bundled FFmpeg motion estimator sees only the trimmed source window. Its extra lookahead comes from the last picture and ends beyond the selected range. Check fast turns, hair, limbs, flashes and lettering for artifacts. To replace individual estimates with the nearest real source pictures, render again with new paths and e.g. `--snap 2,3` for the third and fourth output frames. If two times would coincide the command rejects that choice. Distinct times cannot guarantee distinct pictures in the source.
+- Use 3–600 frame-aligned pictures at the timeline cadence with zero-based source timestamps. The factor is 2–8 and the intermediate rate must be at most 480 fps. Use even-sized SDR yuv420p sources with each dimension between 32 and 4096. The command checks the source hash, output count and timestamps before publishing the file. The MP4 uses H.264 and is re-encoded.
+
 ## Motion and compositing
 
 Example edit batch for a muted video clip. The speed change holds both endpoints and preserves clip duration. Set bias to null to reset. Add effects and edit intensity curves in the browser inspector. The project upgrades to version 3 for effects and ramps. Keep a backup for older players.

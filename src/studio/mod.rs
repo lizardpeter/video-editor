@@ -14,11 +14,14 @@ use video_editor::{
 mod draft;
 mod joins;
 mod track;
+mod ramp;
 mod library;
 mod review;
 mod study;
 #[derive(Subcommand)]
 pub enum Tool {
+    /// Bake a motion-interpolated ramp into a new shot and propose a picture swap.
+    SmoothRamp(ramp::Request),
     /// Track a detail in a full draft and propose an editable overlay or follow layer.
     TrackSubject(track::Request),
     /// Suggest paired transitions from motion and audio in a full-length, same-rate draft.
@@ -161,6 +164,7 @@ pub fn mix(p: &Project, path: &Path) -> Result<Analysis> {
 pub fn run(tool: Tool) -> Result<Value> {
     match tool {
         Tool::TrackSubject(req) => track::run(req),
+        Tool::SmoothRamp(req) => ramp::run(req),
         Tool::SuggestCuts {
             project,
             draft,
