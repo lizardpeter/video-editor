@@ -51,24 +51,24 @@ jobs:
           targets: x86_64-pc-windows-gnu
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           path-type: inherit
           update: true
           install: >-
             base-devel curl tar xz python
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-pkgconf
-            mingw-w64-x86_64-nasm
-            mingw-w64-x86_64-x264
-            mingw-w64-x86_64-libass
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-x264
+            mingw-w64-ucrt-x86_64-libass
       - uses: actions/cache@v4
         with:
           path: target/ffmpeg-sdk
-          key: dist-windows-mingw64-ffmpeg-sdk-9.1-${{ hashFiles('scripts/build-native-ffmpeg.sh') }}
+          key: dist-windows-ucrt64-ffmpeg-sdk-9.1-${{ hashFiles('scripts/build-native-ffmpeg.sh') }}
       - uses: actions/cache@v4
         with:
           path: target/x86_64-pc-windows-gnu/release/media
-          key: dist-windows-mingw64-ffmpeg-tools-9.1-${{ hashFiles('scripts/build-ffmpeg.sh') }}
+          key: dist-windows-ucrt64-ffmpeg-tools-9.1-${{ hashFiles('scripts/build-ffmpeg.sh') }}
       - run: |
           export CARGO_BUILD_TARGET=x86_64-pc-windows-gnu
           export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=gcc

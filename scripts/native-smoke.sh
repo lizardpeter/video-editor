@@ -39,7 +39,9 @@ open('full.yuv','wb').write(bytes([0]*2048+[255]*2048+[128]*2048))
 PY
 for range in limited full; do
   tag=tv; if [ "$range" = full ]; then tag=pc; fi
-  "$ff" -v error -n -f rawvideo -pixel_format yuv420p -video_size 64x64 -framerate 1 -i "$range.yuv" -c:v ffv1 -level 3 -slices 4 -slicecrc 1 -color_range "$tag" -colorspace bt709 "$range.mkv"
+  # Declare the source matrix too. Otherwise FFmpeg 9.1 converts the
+  # untagged input when writing BT.709 and changes the lossless fixture.
+  "$ff" -v error -n -f rawvideo -pixel_format yuv420p -video_size 64x64 -framerate 1 -color_range "$tag" -colorspace bt709 -i "$range.yuv" -c:v ffv1 -level 3 -slices 4 -slicecrc 1 -color_range "$tag" -colorspace bt709 "$range.mkv"
   "$ff" -v error -n -i "$range.mkv" -frames:v 1 -pix_fmt yuv420p -f rawvideo "$range-decoded.yuv"
   cmp "$range.yuv" "$range-decoded.yuv"
   "$bin" decode-frame "$range.mkv" "$range.ppm" --acceleration cpu

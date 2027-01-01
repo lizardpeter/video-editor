@@ -35,9 +35,12 @@ try{
  await page.waitForFunction(()=>window.editorTest.getProject().captions[0]?.font_id);
  assert.equal(await page.evaluate(()=>window.editorTest.getProject().captions[0].font_id),fontId);
  await page.screenshot({path:"web-smoke.png"});
+ // Insert extends the two-second project to include the complete five-second still.
+ const inserted=await page.evaluate(()=>{const p=window.editorTest.getProject();return [p.duration,p.clips[0].duration];});
+ assert.deepEqual(inserted,[1200000,1200000]);
  await page.evaluate(()=>window.editorTest.flushDraft());
  await page.reload();await page.waitForSelector('body[data-ready="true"]');
- assert.equal(await page.evaluate(()=>window.editorTest.getProject().duration),480000);
+ assert.equal(await page.evaluate(()=>window.editorTest.getProject().duration),inserted[0]);
  assert.equal(await page.evaluate(()=>Object.keys(window.editorTest.getProject().assets).length),1);
  await page.getByText("red.png · not linked").waitFor();
  assert.ok((await page.evaluate(()=>window.editorTest.fontIds())).includes(fontId));
