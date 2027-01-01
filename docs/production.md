@@ -37,6 +37,29 @@ video-editor match-sound cut.json music master.wav --search-ms 3000 --edits swap
 
 Match sound requires a separate audio asset and unlocked, unlinked clips. It checks waveform alignment across multiple windows before proposing relinking and source offsets. A different mix, heavy compression, stretch or inadequate source handles can prevent a match.
 
+## Refine individual shots and cuts
+
+Use the Shot inspector on the outgoing clip to preview, adjust or clear a transition. The next shot must touch it on the same track. Each side uses its own existing frames. The effect builds into the cut and decays on the next shot. Neither source timing nor the soundtrack moves. Keep the effect windows short enough to avoid overlap. Five frames per side at 30 fps equals 40,000 ticks per side.
+
+```json
+[
+  {"op":"replace_shot","id":"shot-002","asset":"alternative","source_in":0},
+  {"op":"cut_transition","left":"shot-001","right":"shot-002","style":"whip_left","ticks":40000,"strength":0.55}
+]
+```
+
+Replace picture changes one clip, preserving its placement, animation and effects. Import the alternate source first. Use a muted picture clip with enough replacement footage and keep sound separate. Locked clips, linked captions and invalid speed ramps can block the change. Clear a transition with the same IDs and a null style. Use a current reader for projects containing paired effects.
+
+### Suggest transitions from movement and sound
+
+```sh
+video-editor suggest-cuts edit.json full-draft.mp4 proposed.json --track 0 --frames 5 --strength 0.42 > decisions.json
+video-editor check-edits edit.json proposed.json
+video-editor apply edit.json proposed.json --expect-revision REVISION_FROM_CHECK
+```
+
+Render the full current timeline at project frame rate before suggesting cuts. Review decisions and the proposed batch before applying. Matching frame count and rate cannot prove that a draft is current. The tool estimates movement separately on both sides, looks for a nearby cue in the project mix and limits repeated moves. Adjust the cue window with `--tolerance-ms` and minimum separation with `--spacing-ms`. Subject motion can resemble a pan. Check the result in motion with sound. It is fine to keep a straight cut.
+
 ## Motion and compositing
 
 Example edit batch for a muted video clip. The speed change holds both endpoints and preserves clip duration. Set bias to null to reset. Add effects and edit intensity curves in the browser inspector. The project upgrades to version 3 for effects and ramps. Keep a backup for older players.

@@ -12,11 +12,28 @@ use video_editor::{
     Edit, MediaKind, Project,
 };
 mod draft;
+mod joins;
 mod library;
 mod review;
 mod study;
 #[derive(Subcommand)]
 pub enum Tool {
+    /// Suggest paired transitions from motion and audio in a full-length, same-rate draft.
+    SuggestCuts {
+        project: PathBuf,
+        draft: PathBuf,
+        edits: PathBuf,
+        #[arg(long)]
+        track: i32,
+        #[arg(long, default_value_t = 5)]
+        frames: u64,
+        #[arg(long, default_value_t = 90)]
+        tolerance_ms: u32,
+        #[arg(long, default_value_t = 700)]
+        spacing_ms: u32,
+        #[arg(long, default_value_t = 0.55)]
+        strength: f64,
+    },
     /// Split a reference into editable picture shots over one continuous soundtrack.
     Reconstruct {
         file: PathBuf,
@@ -140,6 +157,27 @@ pub fn mix(p: &Project, path: &Path) -> Result<Analysis> {
 }
 pub fn run(tool: Tool) -> Result<Value> {
     match tool {
+        Tool::SuggestCuts {
+            project,
+            draft,
+            edits,
+            track,
+            frames,
+            tolerance_ms,
+            spacing_ms,
+            strength,
+        } => joins::suggest(
+            &project,
+            &draft,
+            &edits,
+            joins::Options {
+                track,
+                frames,
+                tolerance_ms,
+                spacing_ms,
+                strength,
+            },
+        ),
         Tool::Review { project, file } => review::review(&project, &file),
         Tool::Reconstruct {
             file,

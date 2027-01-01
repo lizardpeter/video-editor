@@ -8,6 +8,16 @@ pub fn trim_window(c:&Clip,start:i64,end:i64)->Result<Clip>{
     out.source_in=c.source_in.checked_add(cut).context("Source time overflow")?;
     if let Some(r)=&mut out.ramp{r.offset=r.offset.checked_add(cut).context("Ramp offset overflow")?;}
     for fx in &mut out.effects{fx.amount=fx.amount.shifted(-cut)?;fx.phase=fx.phase.checked_add(cut).context("Effect clock overflow")?;}
+    // A trimmed edge is no longer a complete preset. Preserve the sampled
+    // motion on the retained interval and release its association with the cut.
+    out.effects.retain_mut(|fx|{
+        if let Some(edge)=fx.edge{
+            let incoming=edge.side==crate::cuts::Side::In;
+            if (incoming && cut>=edge.ticks)||(!incoming && end-c.start<=c.duration-edge.ticks){return false}
+            if (incoming && cut>0)||(!incoming && end-c.start<c.duration)||edge.ticks>out.duration{fx.edge=None;}
+        }
+        true
+    });
     if let Some(pin)=&mut out.surface {
         for key in &mut pin.keys { key.tick=key.tick.checked_sub(cut).context("Surface time overflow")?; }
     }

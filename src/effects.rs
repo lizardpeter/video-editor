@@ -18,6 +18,15 @@ pub enum Kind {
     KeyGreen,
     Sparks,
     Extrude,
+    SlideLeft,
+    SlideRight,
+    SlideUp,
+    SlideDown,
+    TurnLeft,
+    TurnRight,
+    ZoomIn,
+    ZoomOut,
+    Flash,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,6 +35,8 @@ pub struct Effect {
     pub amount: Curve,
     #[serde(default)]
     pub phase: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge: Option<crate::cuts::Edge>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +63,9 @@ impl Clip {
             "Expected a visual source"
         );
         for e in &self.effects {
+            if let Some(edge) = e.edge {
+                ensure!(edge.valid() && e.kind == edge.kind(), "Invalid cut effect");
+            }
             ensure!(
                 e.amount.valid() && e.phase >= 0 && e.phase.checked_add(self.duration).is_some(),
                 "Invalid effect envelope"
@@ -100,7 +114,64 @@ pub fn pulse(kind: Kind, duration: i64) -> Effect {
         kind,
         amount,
         phase: 0,
+        edge: None,
     }
+}
+
+// Mirror at the outer pixel boundaries. Keeps alpha intact when a fast camera
+// move samples past the source, even on single-pixel-wide assets.
+fn mirror(x: f64, n: u32) -> f64 {
+    let size = n as f64;
+    size - ((x + 0.5).rem_euclid(2. * size) - size).abs() - 0.5
+}
+
+#[derive(Clone, Copy)]
+struct Tap {
+    m: f64,
+    n: f64,
+    x: f64,
+    y: f64,
+}
+fn shutter(kind: Kind, a: f64, w: u32, h: u32) -> Vec<Tap> {
+    use Kind::*;
+    if !matches!(
+        kind,
+        SlideLeft | SlideRight | SlideUp | SlideDown | TurnLeft | TurnRight | ZoomIn | ZoomOut
+    ) {
+        return vec![];
+    }
+    // Precompute the inverse affine transforms once per frame. Integrate over
+    // a short shutter interval with more samples as the move approaches impact.
+    let count = 3 + (a * 10.).round() as usize;
+    (0..count)
+        .map(|i| {
+            let u = a * (0.62 + 0.76 * i as f64 / (count - 1) as f64);
+            let mut tap = Tap {
+                m: 1. / (1. + 0.18 * u),
+                n: 0.,
+                x: 0.,
+                y: 0.,
+            };
+            match kind {
+                SlideLeft | SlideRight => {
+                    tap.x = 0.30 * u * w as f64 * if kind == SlideLeft { 1. } else { -1. }
+                }
+                SlideUp | SlideDown => {
+                    tap.y = 0.30 * u * h as f64 * if kind == SlideUp { 1. } else { -1. }
+                }
+                TurnLeft | TurnRight => {
+                    let angle = u * if kind == TurnLeft { 0.60 } else { -0.60 };
+                    let (sin, cos) = angle.sin_cos();
+                    tap.m = cos / (1. + 0.42 * u);
+                    tap.n = sin / (1. + 0.42 * u);
+                }
+                ZoomIn => tap.m = 1. / (1. + 0.87 * u),
+                ZoomOut => tap.m = 1. + 0.21 * u,
+                _ => unreachable!(),
+            }
+            tap
+        })
+        .collect()
 }
 pub fn process(mut img: RgbaImage, effects: &[Effect], tick: i64) -> Result<RgbaImage> {
     let (w, h) = img.dimensions();
@@ -148,6 +219,7 @@ pub fn process(mut img: RgbaImage, effects: &[Effect], tick: i64) -> Result<Rgba
             }
             continue;
         }
+        let taps = shutter(fx.kind, a, w, h);
         let mut out = RgbaImage::new(w, h);
         let render = |(row, line): (usize, &mut [u8])| {
             let y = row as f64;
@@ -169,6 +241,35 @@ pub fn process(mut img: RgbaImage, effects: &[Effect], tick: i64) -> Result<Rgba
                 let x = x as f64;
                 let cx = x + 0.5 - w as f64 * 0.5;
                 match fx.kind {
+                    Kind::SlideLeft
+                    | Kind::SlideRight
+                    | Kind::SlideUp
+                    | Kind::SlideDown
+                    | Kind::TurnLeft
+                    | Kind::TurnRight
+                    | Kind::ZoomIn
+                    | Kind::ZoomOut => {
+                        let mut sum = [0u32; 4];
+                        for t in &taps {
+                            let sx = t.m * cx - t.n * cy + t.x + w as f64 * 0.5 - 0.5;
+                            let sy = t.n * cx + t.m * cy + t.y + h as f64 * 0.5 - 0.5;
+                            let q = sample(mirror(sx, w), mirror(sy, h));
+                            let alpha = u32::from(q[3]);
+                            for i in 0..3 {
+                                sum[i] += u32::from(q[i]) * alpha;
+                            }
+                            sum[3] += alpha;
+                        }
+                        for k in 0..3 {
+                            p[k] = ((sum[k] + sum[3] / 2) / sum[3].max(1)) as u8;
+                        }
+                        p[3] = ((sum[3] + taps.len() as u32 / 2) / taps.len() as u32) as u8;
+                    }
+                    Kind::Flash => {
+                        for v in &mut p.0[..3] {
+                            *v = (*v as f64 + (255. - *v as f64) * a).round() as u8;
+                        }
+                    }
                     Kind::KeyGreen => {
                         let green = (p[1] as f64 - p[0].max(p[2]) as f64 - 10.) / 65.;
                         let key = green.clamp(0., 1.) * a;

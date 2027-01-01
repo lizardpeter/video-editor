@@ -1,5 +1,5 @@
 import {sample_curve} from "./pkg/video_editor.js";
-const kinds={push:"Zoom blur",prism:"RGB split",ripple:"Ripple",key_green:"Green screen",sparks:"Embers",extrude:"Extruded shadow"};
+const kinds={slide_left:"Slide left",slide_right:"Slide right",slide_up:"Slide up",slide_down:"Slide down",zoom_in:"Zoom in",zoom_out:"Zoom out",turn_left:"Turn left",turn_right:"Turn right",flash:"Flash",push:"Zoom blur",prism:"RGB split",ripple:"Ripple",key_green:"Green screen",sparks:"Embers",extrude:"Extruded shadow"};
 export function mountEffects(root,{clip,asset,edit,status,tick}){
  const id=clip.id;
  const row=()=>{const div=document.createElement("div");div.className="surface-actions";root.append(div);return div};
@@ -18,6 +18,7 @@ export function mountEffects(root,{clip,asset,edit,status,tick}){
  const local=()=>Math.max(0,Math.min(clip.duration,tick()-clip.start));
  for(const [i,fx] of effects.entries()){
    const head=row();label(head,kinds[fx.kind]+" · "+fx.amount.keys.length+" keys");
+   if(fx.edge){label(head,"Transition "+fx.edge.side+" · "+Math.round(fx.edge.strength*100)+"%");continue;}
    button(head,"Remove",()=>replace(effects.filter((_,k)=>k!==i)));
    const controls=row();
    const value=slider(controls,kinds[fx.kind]+" intensity",Math.round(100*sample_curve(JSON.stringify(fx.amount),local())),0,100);

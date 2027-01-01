@@ -14,6 +14,7 @@ import {mountGenerator} from "./generator-panel.js";
 import {mountTitle} from "./title-panel.js";
 import {mountTimeline,updateTimelinePlayhead} from "./timeline.js";
 import {mountWorkspace} from "./workspace.js";
+import {mountShots} from "./shot-tools.js";
 import {mountEffects} from "./clip-fx.js";
 import {rhythmPanel,updateRhythm,clearRhythm} from "./rhythm.js";
 import {mountSurface,updateSurface,clearSurface} from "./surface-panel.js";
@@ -197,6 +198,7 @@ function refresh(){
     edit,seek:seekFrame,tick:()=>Math.floor(frame*T*p.fps.den/p.fps.num),status});
   mountProperties($("inspect"),p,c,()=>Math.floor(frame*T*p.fps.den/p.fps.num),edit,status);
   if(p.assets[c.asset].kind!=="audio"){
+    mountShots(section($("inspect"),"Shot • Transition & source",!!c.effects?.some(f=>f.edge?.side==="out")),{p,clip:c,edit,status,seek:seekFrame});
     mountEffects(section($("inspect"),"Effects • Motion & speed",!!c.effects?.length||!!c.ramp),{clip:c,asset:p.assets[c.asset],edit,status,tick:()=>Math.floor(frame*T*p.fps.den/p.fps.num)});
     mountSurface(section($("inspect"),"Perspective • Corner pin",!!c.surface),c,engine,
       ()=>Math.max(0,Math.min(c.duration,Math.floor(frame*T*p.fps.den/p.fps.num)-c.start)),edit,status);

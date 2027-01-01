@@ -5,7 +5,7 @@ use video_editor::media;
 const W: usize = 96;
 const H: usize = 54;
 const N: usize = W * H;
-fn raw(file: &Path, params: &[&str], max: usize) -> Result<Vec<u8>> {
+pub(super) fn raw(file: &Path, params: &[&str], max: usize) -> Result<Vec<u8>> {
     let mut child = media::command("ffmpeg")?
         .args([
             "-v",
@@ -50,7 +50,7 @@ pub fn audio(file: &Path) -> Result<Vec<f32>> {
         .map(|x| f32::from_le_bytes(x.try_into().unwrap()))
         .collect())
 }
-fn times(file: &Path, stream: &str) -> Result<Vec<i64>> {
+pub(super) fn times(file: &Path, stream: &str) -> Result<Vec<i64>> {
     let p = media::command("ffprobe")?
         .args([
             "-v",
@@ -89,14 +89,14 @@ fn interval(a: &[i64]) -> i64 {
     d.sort_unstable();
     d.get(d.len() / 2).copied().unwrap_or(0)
 }
-fn nearest(cues: &[Cue], t: i64) -> Option<i64> {
+pub(super) fn nearest(cues: &[Cue], t: i64) -> Option<i64> {
     let j = cues.partition_point(|m| m.tick < t);
     cues[j.saturating_sub(1)..(j + 1).min(cues.len())]
         .iter()
         .min_by_key(|c| c.tick.abs_diff(t))
         .map(|m| t - m.tick)
 }
-fn motion(a: &[u8], b: &[u8]) -> (i32, i32, f64, f64) {
+pub(super) fn motion(a: &[u8], b: &[u8]) -> (i32, i32, f64, f64) {
     // Sparse block matching at five zoom hypotheses. Always compare against zero motion.
     let mut best = (0, 0, 1., f64::MAX);
     for z in [1., 1.04, 0.96, 1.09, 0.91] {

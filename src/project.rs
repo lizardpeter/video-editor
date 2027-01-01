@@ -262,6 +262,8 @@ pub struct MotionLayerSummary{pub id:String,pub priority:u32,pub settings:LayerS
 #[derive(Debug,Clone,Serialize,Deserialize)]
 #[serde(tag="op",rename_all="snake_case")]
 pub enum Edit {
+    CutTransition{left:String,right:String,style:Option<crate::cuts::Style>,#[serde(default)]ticks:i64,#[serde(default="one")]strength:f64},
+    ReplaceShot{id:String,asset:String,#[serde(default)]source_in:i64},
     AddEffect{id:String,kind:crate::effects::Kind},
     SetEffects{id:String,effects:Vec<crate::effects::Effect>},
     SetRamp{id:String,bias:Option<f64>},
@@ -436,6 +438,8 @@ impl Project {
         let mut p=self.clone();
         for edit in edits {
             match edit {
+                Edit::CutTransition{left,right,style,ticks,strength}=>crate::cuts::transition(&mut p,left,right,*style,*ticks,*strength)?,
+                Edit::ReplaceShot{id,asset,source_in}=>crate::cuts::replace(&mut p,id,asset,*source_in)?,
                 Edit::SetRamp{id,bias}=>{let c=p.clip_mut(id)?;c.ramp=bias.map(|bias|crate::effects::Ramp{bias,length:c.duration,offset:0});},
                 Edit::AddEffect{id,kind}=>{let c=p.clip_mut(id)?;c.effects.push(crate::effects::pulse(*kind,c.duration));},
                 Edit::SetEffects{id,effects}=>p.clip_mut(id)?.effects=effects.clone(),

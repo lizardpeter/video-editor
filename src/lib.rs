@@ -1,5 +1,6 @@
 pub mod animation;
 pub mod project;
+pub mod cuts;
 pub use project::*;
 pub mod fonts;
 pub mod text;
