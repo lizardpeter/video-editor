@@ -14,6 +14,7 @@ import {mountGenerator} from "./generator-panel.js";
 import {mountTitle} from "./title-panel.js";
 import {mountTimeline,updateTimelinePlayhead} from "./timeline.js";
 import {mountWorkspace} from "./workspace.js";
+import {mountSurface,updateSurface,clearSurface} from "./surface-panel.js";
 import {mountProperties,updateProperties,section} from "./property-panel.js";
 import {SourceViewer,thumbnail} from "./source-viewer.js";
 import {ScopesPanel} from "./scopes-panel.js";
@@ -28,7 +29,7 @@ let engine,comp,library=null,defaultFont=null,fontMetadata=new Map(),saveChain=P
 const canvas=$("view"),ctx=canvas.getContext("2d",{alpha:true}),scratch=document.createElement("canvas"),sc=scratch.getContext("2d",{willReadFrequently:true});
 const status=s=>$("status").textContent=s;
 function timecode(f,p){const nominal=Math.max(1,Math.round(p.fps.num/p.fps.den));const sec=Math.floor(f/nominal);return [Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60,f%nominal].map(v=>String(v).padStart(2,"0")).join(":");}
-function updateTransport(p=model()){if($("out-size"))refreshOutputPlan();updateValueGraph();updateProperties(Math.floor(frame*T*p.fps.den/p.fps.num));$("time").textContent=timecode(frame,p);$("total-time").textContent=timecode(maxFrame(p)+1,p);$("viewer-format").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps";$("delivery-summary").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps · "+(p.duration/T).toFixed(2)+" s · "+(maxFrame(p)+1)+" frames";updateTimelinePlayhead($("timeline"),Math.floor(frame*T*p.fps.den/p.fps.num),p.duration);const c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);$("split-tool").disabled=!c||p.tracks?.[c.track]?.locked||tick<=c.start||tick>=c.start+c.duration;$("delete-tool").disabled=!c||!!p.tracks?.[c.track]?.locked;const split=$("inspector-split");if(split)split.disabled=$("split-tool").disabled;}
+function updateTransport(p=model()){if($("out-size"))refreshOutputPlan();updateValueGraph();updateProperties(Math.floor(frame*T*p.fps.den/p.fps.num));updateSurface();$("time").textContent=timecode(frame,p);$("total-time").textContent=timecode(maxFrame(p)+1,p);$("viewer-format").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps";$("delivery-summary").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps · "+(p.duration/T).toFixed(2)+" s · "+(maxFrame(p)+1)+" frames";updateTimelinePlayhead($("timeline"),Math.floor(frame*T*p.fps.den/p.fps.num),p.duration);const c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);$("split-tool").disabled=!c||p.tracks?.[c.track]?.locked||tick<=c.start||tick>=c.start+c.duration;$("delete-tool").disabled=!c||!!p.tracks?.[c.track]?.locked;const split=$("inspector-split");if(split)split.disabled=$("split-tool").disabled;}
 function splitSelected(){const p=model(),c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);if(!c||tick<=c.start||tick>=c.start+c.duration)return;const newId=id("clip");edit([{op:"split_clip",id:c.id,new_id:newId,tick}]);selected=newId;refresh();}
 function deleteSelected(){if(!selected)return;const id=selected;selected=null;edit([{op:"remove_clip",id}]);}
 function seekFrame(f){stopPlayback();setFrame(f);updateTransport();}
@@ -150,6 +151,7 @@ function masterAudioControls(p){
  if(p.tracks?.[clip?.track??track]?.locked)for(const el of root.querySelectorAll("input,button"))el.disabled=true;
 }
 function refresh(){
+  clearSurface();
   const p=model();syncTimelineRange(p);frame=Math.min(frame,maxFrame(p));$("scrub").max=maxFrame(p);$("scrub").value=frame;
   $("canvas-transparent").checked=!!p.transparent;canvas.classList.toggle("transparent-canvas",!!p.transparent);
   $("canvas-width").value=p.width;$("canvas-height").value=p.height;$("fps-num").value=p.fps.num;$("fps-den").value=p.fps.den;
@@ -188,6 +190,10 @@ function refresh(){
   if(p.tracks?.[c.track]?.locked){$("inspect").textContent="This track is locked. Unlock the track in the timeline to edit clips.";drawCaptionFonts();return;}
   if(p.assets[c.asset].generator?.title){mountTitle(section($("inspect"),"Title source",true),{generator:p.assets[c.asset].generator,...titleContext(),action:"Apply title changes",save:g=>edit([{op:"set_generator",id:c.asset,generator:g}])});}
   mountProperties($("inspect"),p,c,()=>Math.floor(frame*T*p.fps.den/p.fps.num),edit,status);
+  if(p.assets[c.asset].kind!=="audio"){
+    mountSurface(section($("inspect"),"Perspective • Corner pin",!!c.surface),c,engine,
+      ()=>Math.max(0,Math.min(c.duration,Math.floor(frame*T*p.fps.den/p.fps.num)-c.start)),edit,status);
+  }
   let group=section($("inspect"),"Timing",true);
   const field=(name,value,apply)=>{const l=document.createElement("label");l.className="field";l.textContent=name;const input=document.createElement("input");input.type="number";input.step="0.01";input.value=value;input.onchange=()=>{try{apply(Number(input.value));}catch(e){status(String(e));}};l.append(input);group.append(l);};
   field("Start (s)",c.start/T,v=>edit([{op:"move_clip",id:c.id,start:Math.round(v*T),track:c.track}]));
@@ -364,7 +370,13 @@ async function framePixelsAt(tick,generation,p,signal,captionEngine=engine){
       }
     }else{if(!media.has(clip.asset))throw Error("Relink "+asset.path+" before preview");pixels=await read(media.get(clip.asset),clip.source_tick);}
     if(generation!==projectGeneration)throw Error("Project changed during frame rendering");
-    signal?.throwIfAborted();const geometry=JSON.parse(engine.geometry_at_size(tick,clip.clip,asset.generator?.width??pixels.src_width,asset.generator?.height??pixels.src_height,p.width,p.height));
+    signal?.throwIfAborted();
+    if(clip.pinned){
+      const rgba=captionEngine.project_surface(clip.clip,tick,pixels.src_width,pixels.src_height,pixels.rgba);
+      pixels={src_width:p.width,src_height:p.height,rgba};
+    }
+    const generator=clip.pinned?null:asset.generator;
+    const geometry=JSON.parse(engine.geometry_at_size(tick,clip.clip,generator?.width??pixels.src_width,generator?.height??pixels.src_height,p.width,p.height));
     if(geometry)layers.push({...pixels,...geometry});
   }
   for(let i=0;i<p.captions.length;i++){

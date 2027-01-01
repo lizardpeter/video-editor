@@ -2,6 +2,8 @@
 
 Native Rust video editor for humans and AI agents. Read-only media references, non-destructive versioned JSON projects, atomic edit batches, deterministic timeline and animation curves, native desktop timeline/inspector, still-frame preview and MP4 render.
 
+[Animate a perspective corner pin](docs/surface-pin.md) to place footage on a moving surface and fly into the next shot. Try the [example project](examples/surface-pin.json) in the browser or a native-media build.
+
 ## Build (Linux development)
 Install Rust, C build tools, nasm, pkg-config, libx264-dev, libass-dev, and X11/Wayland development libraries.
 

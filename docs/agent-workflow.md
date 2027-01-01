@@ -2,6 +2,8 @@
 
 The editor is a deterministic execution and inspection engine. The external agent owns research, licensing decisions, scriptwriting, footage selection, narration generation, shot timing, design and revision. No AI inference is embedded in these commands.
 
+Use [perspective corner pins](surface-pin.md) for screen replacements or transitions into a moving surface. The batch operations are `fly_to_full_frame` for an editable preset and `set_surface` for a custom path.
+
 ## Read, plan, apply, inspect
 
 Use the native executable (build with `--features native-media` for media audits). All inspection commands produce JSON on stdout. Time is integer ticks (240,000 per second); frame indices are zero-based, end boundaries exclusive. Audio uses 48 kHz stereo, five ticks per sample frame.

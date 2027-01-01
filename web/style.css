@@ -55,3 +55,9 @@ h2{font-size:12px;font-weight:650;margin:0 0 10px}.media-actions{display:flex;fl
 .timeline-range-handle:after{content:"";position:absolute;top:0;left:5px;width:7px;height:8px;background:#9cc8f5}.timeline-range-handle.out:after{left:-1px}
 .timeline-range-handle:hover,.timeline-range-handle:focus-visible{background:#a7c9f04d;outline:1px solid #9cc8f5}.timeline-range-line{position:absolute;top:30px;bottom:0;width:1px;background:#9cc8f580;pointer-events:none;z-index:3}
 @media(max-width:760px){.timeline-range-tools{gap:4px;padding:4px 6px}.timeline-range-tools input{width:96px}}
+
+/* Perspective controls use percentages of the composition canvas. */
+.surface-plane { width:100%; display:block; border-radius:5px; background:#15181d; cursor:crosshair; touch-action:none; }
+.surface-grid { display:grid; grid-template-columns:minmax(72px,1.4fr) repeat(2,minmax(48px,1fr)); gap:5px; align-items:center; font-size:12px; margin:5px 0; }
+.surface-grid input { width:100%; min-width:0; padding:4px; font-variant-numeric:tabular-nums; }
+.surface-actions { display:flex; flex-wrap:wrap; gap:5px; margin-top:4px; }

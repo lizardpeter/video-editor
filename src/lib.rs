@@ -27,6 +27,7 @@ pub mod playback;
 pub mod presets;
 pub mod color;
 pub mod raster;
+pub mod surface;
 pub mod generator;
 pub mod temporal;
 pub mod timeline;

@@ -1,3 +1,5 @@
+#[cfg(feature="native-media")]
+mod surface_ui;
 mod desktop_ui;
 use video_editor::compositor::Acceleration;
 use eframe::egui::{self,Color32,Pos2,Rect,Sense,Vec2};
@@ -325,6 +327,10 @@ impl eframe::App for Editor {
                 if sampling!=c.sampling{self.edit(&[Edit::SetSampling{id:c.id.clone(),sampling}]);}
                 let mut kind=c.mask.kind;let mut invert=c.mask.invert;egui::ComboBox::from_id_salt("mask-shape").selected_text(kind.label()).show_ui(ui,|ui|{for m in video_editor::raster::MaskKind::ALL{ui.selectable_value(&mut kind,m,m.label());}});
                 ui.checkbox(&mut invert,"Invert mask");if kind!=c.mask.kind||invert!=c.mask.invert{self.edit(&[Edit::SetMask{id:c.id.clone(),kind,invert}]);}
+                #[cfg(feature="native-media")]
+                if self.p.assets[&c.asset].kind!=MediaKind::Audio {
+                    if let Some(op)=surface_ui::inspector(ui,&c,local){self.edit(&[op]);}
+                }
                 ui.separator();ui.heading("Animation presets");
                 let previous=self.preset_id.clone();
                 egui::ComboBox::from_id_salt("animation-preset").selected_text(self.presets.animations.get(&self.preset_id).map(|p|p.name.as_str()).unwrap_or("Select preset")).show_ui(ui,|ui|{

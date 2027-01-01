@@ -99,6 +99,9 @@ impl Session{
                 RgbaImage::from_raw(f.width(),f.height(),f.rgba().to_vec()).context("Invalid frame buffer")?
                 }
             };
+            let img=if let Some(pin)=&c.surface {
+                crate::surface::project(img,p.width,p.height,pin,local,c.sampling)?
+            }else{img};
             let sample=crate::frame_plan::Sample::from_clip(c,tick);
             if let Some(g)=sample.geometry(p.width,p.height,img.width(),img.height())?{images.push((img,g.x,g.y,g.width,g.height,g.opacity,g.cos_q,g.sin_q,g.color,crate::color::BlendMode::from_code(g.blend_code)?,g.raster));}
         }

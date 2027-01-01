@@ -1,0 +1,36 @@
+{
+  "version": 2, "width": 640, "height": 360, "duration": 720000,
+  "fps": {"num": 30, "den": 1},
+  "assets": {
+    "stage": {
+      "path": "Midnight", "kind": "image", "duration": 720000,
+      "generator": {
+        "width": 640, "height": 360, "fill": "radial_gradient",
+        "color_a": [35, 65, 110, 255], "color_b": [5, 10, 22, 255]
+      }
+    },
+    "panel": {
+      "path": "Amber grid", "kind": "image", "duration": 720000,
+      "generator": {
+        "width": 640, "height": 360, "fill": "checkerboard",
+        "checker_size": 40, "color_a": [250, 156, 62, 255], "color_b": [205, 67, 37, 255]
+      }
+    }
+  },
+  "clips": [
+    {"id": "stage", "asset": "stage", "start": 0, "source_in": 0, "duration": 720000, "track": 0},
+    {
+      "id": "panel", "asset": "panel", "start": 0, "source_in": 0, "duration": 720000, "track": 1,
+      "surface": {
+        "keys": [
+          {"tick": 0,      "corners": [[0.14,0.10],[0.37,0.34],[0.37,0.66],[0.14,0.90]]},
+          {"tick": 96000,  "corners": [[0.16,0.09],[0.41,0.32],[0.41,0.68],[0.16,0.91]]},
+          {"tick": 192000, "corners": [[0.18,0.07],[0.58,0.27],[0.58,0.73],[0.18,0.93]]},
+          {"tick": 264000, "corners": [[0.12,0.03],[0.84,0.13],[0.84,0.87],[0.12,0.97]]},
+          {"tick": 336000, "corners": [[0.02,0.01],[0.97,0.03],[0.97,0.97],[0.02,0.99]]},
+          {"tick": 384000, "corners": [[0,0],[1,0],[1,1],[0,1]]}
+        ]
+      }
+    }
+  ]
+}

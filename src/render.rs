@@ -22,6 +22,7 @@ fn expr(c:&Curve,start:i64)->Result<String>{
 }
 fn execute(p:&Project,project_path:&Path,output:&Path,frame:Option<u64>)->Result<()> {
     p.validate()?;
+    if p.clips.iter().any(|c|c.surface.is_some()){bail!("Surface pins require the native-media build")}
     if p.motion_blur.enabled(){bail!("Temporal motion blur requires the native-media build")}
     if frame.is_none()&&crate::audio::effects_active(p){bail!("Track/master audio effects require the native-media build")}
     if frame.is_none()&&p.ducking.iter().any(|r|r.enabled){bail!("Audio ducking requires the native-media build")}

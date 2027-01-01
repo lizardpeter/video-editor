@@ -6,6 +6,9 @@ pub fn trim_window(c:&Clip,start:i64,end:i64)->Result<Clip>{
     ensure!(start>=c.start&&end<=c.end().context("Clip end overflow")?&&end>start,"Trim window must be inside the clip");
     let cut=start-c.start;let mut out=c.clone();out.start=start;out.duration=end-start;
     out.source_in=c.source_in.checked_add(cut).context("Source time overflow")?;
+    if let Some(pin)=&mut out.surface {
+        for key in &mut pin.keys { key.tick=key.tick.checked_sub(cut).context("Surface time overflow")?; }
+    }
     for p in Property::ALL{let shifted=p.get(c).shifted(-cut)?;*p.curve(&mut out)=shifted;}
     if c.fade_in!=0||c.fade_out!=0||c.fade_window.is_some(){let env=c.envelope();out.fade_window=Some(FadeWindow{offset:env.offset.checked_add(cut).context("Fade offset overflow")?,duration:env.duration});}
     Ok(out)

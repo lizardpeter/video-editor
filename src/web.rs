@@ -46,6 +46,25 @@ impl BrowserProject{
     })())}
     pub fn delivery_ticks(&self,frame:u32,num:u32,den:u32,start:f64,end:f64)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::temporal::export_ticks(&self.project,u64::from(frame),Rate{num,den},tick_value(start)?,tick_value(end)?)?)?))())}
     pub fn frame_ticks(&self,frame:u32)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&crate::temporal::frame_ticks(&self.project,u64::from(frame))?)?))())}
+    /// Surface coordinates use the current composition size, including a delivery variant.
+    pub fn project_surface(&self,id:&str,tick:f64,sw:u32,sh:u32,rgba:Vec<u8>)->std::result::Result<Vec<u8>,JsValue>{
+        js((||{
+            let t=tick_value(tick)?;
+            let c=self.project.clips.iter().find(|c|c.id==id).context("Missing clip")?;
+            if t<c.start||t>=c.end().context("Invalid clip")? {bail!("Inactive surface clip")}
+            let pin=c.surface.as_ref().context("Missing surface")?;
+            if sw==0||sh==0||sw>16384||sh>16384||rgba.len()!=sw as usize*sh as usize*4 {bail!("Invalid RGBA surface input")}
+            let img=RgbaImage::from_raw(sw,sh,rgba).context("Invalid surface image")?;
+            Ok(crate::surface::project(img,self.project.width,self.project.height,pin,t-c.start,c.sampling)?.into_raw())
+        })())
+    }
+    pub fn surface_corners(&self,id:&str,local:f64)->std::result::Result<String,JsValue>{
+        js((||{
+            let c=self.project.clips.iter().find(|c|c.id==id).context("Missing clip")?;
+            let p=c.surface.as_ref().context("Missing surface")?;
+            Ok(serde_json::to_string(&p.at(tick_value(local)?)?)?)
+        })())
+    }
     pub fn plan_at(&self,tick:f64)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string(&frame_plan::samples_at(&self.project,tick_value(tick)?)?)?))())}
     pub fn geometry_at(&self,tick:f64,clip:&str,width:u32,height:u32)->std::result::Result<String,JsValue>{js((||{let sample=frame_plan::samples_at(&self.project,tick_value(tick)?)?.into_iter().find(|s|s.clip==clip).context("Clip is not active")?;Ok(serde_json::to_string(&sample.geometry(self.project.width,self.project.height,width,height)?)?)})())}
     /// Scale timeline-pixel translations with the fitted composition canvas.

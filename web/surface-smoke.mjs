@@ -1,0 +1,57 @@
+import {chromium} from "playwright";
+import assert from "node:assert/strict";
+import {fileURLToPath} from "node:url";
+const browser=await chromium.launch({headless:true,args:["--disable-gpu"],executablePath:process.env.CHROMIUM_PATH});
+const errors=[];
+try {
+  const page=await browser.newPage({viewport:{width:1440,height:900}});
+  page.setDefaultTimeout(12000);
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.goto((process.env.TEST_ORIGIN??"http://127.0.0.1:8080")+"/web/");
+  await page.waitForSelector('body[data-ready="true"]');
+  await page.selectOption("#mode","cpu");
+  await page.setInputFiles("#open",fileURLToPath(new URL("../examples/surface-pin.json",import.meta.url)));
+  await page.waitForFunction(()=>window.editorTest.getProject().assets.panel);
+  const results=await page.evaluate(async()=>{
+    const e=window.editorTest;
+    const q={width:320,height:180,start:0,end:720000,fpsNum:30,fpsDen:1};
+    const read=(frame,x,y)=>frame[(y*320+x)*4];
+    const a=await e.deliveryFrame(q,"fit",0),b=await e.deliveryFrame(q,"fit",50);
+    const c=await e.deliveryFrame(q,"fit",0);
+    return [read(a,4,4),read(a,75,90),read(b,4,4),a.every((v,i)=>v===c[i])];
+  });
+  assert.ok(results[0]<50 && results[1]>190 && results[2]>190 && results[3],JSON.stringify(results));
+  const after=await page.evaluate(()=>{
+    const e=window.editorTest;
+    e.apply([{op:"set_surface",id:"panel",surface:null}]);
+    const v=e.getProject().version;
+    return v;
+  });
+  assert.equal(after,1);
+  await page.locator('[data-clip-id="panel"]').click();
+  await page.locator("#inspect summary").filter({hasText:"Corner pin"}).click();
+  await page.getByRole("button",{name:"Fly to full frame",exact:true}).click();
+  await page.getByRole("button",{name:"Remove corner pin",exact:true}).waitFor();
+  const count=await page.evaluate(()=>window.editorTest.getProject().clips.at(-1).surface.keys.length);
+  assert.equal(count,17);
+  const plane=page.locator(".surface-plane");
+  await plane.scrollIntoViewIfNeeded();
+  const b=await plane.boundingBox();
+  const move=(x,y)=>page.mouse.move(b.x+(30+480*x)*b.width/540,b.y+(17+270*y)*b.height/304);
+  await move(.16,.14);
+  await page.mouse.down();
+  await move(.22,.18);
+  await page.mouse.up();
+  await page.waitForFunction(()=>window.editorTest.getProject().clips.at(-1).surface.keys[0].corners[0][0]>.19);
+  await page.getByRole("button",{name:"Remove corner pin",exact:true}).click();
+  await page.getByRole("button",{name:"Pin to four corners",exact:true}).click();
+  const x=page.getByLabel("Top left X (%)",{exact:true});
+  await x.fill("15");await x.press("Enter");
+  await page.waitForFunction(()=>window.editorTest.getProject().clips.at(-1).surface.keys[0].corners[0][0]===.15);
+  await page.getByRole("button",{name:"Fill frame",exact:true}).click();
+  await page.waitForFunction(()=>window.editorTest.getProject().clips.at(-1).surface.keys[0].corners[0][0]===0);
+  await page.click("#undo");
+  await page.waitForFunction(()=>window.editorTest.getProject().clips.at(-1).surface.keys[0].corners[0][0]===.15);
+  assert.deepEqual(errors,[]);
+  console.log("Corner pin preview, seek, delivery, preset, edits and undo passed");
+} finally {await browser.close();}
