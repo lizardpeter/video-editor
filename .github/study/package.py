@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import csv, hashlib, os, pathlib, shutil, subprocess, sys, tempfile
 from pathlib import Path
 BASE=Path(__file__).resolve().parent
-import json
+import json, time
 ROOT=Path(os.environ['RUNNER_TEMP'])
 REQUEST=json.loads((ROOT/'request.json').read_text())
 MODULES={int(r['id']):r for r in REQUEST['modules']}
@@ -18,6 +18,14 @@ def download(dest):
     with dest.open('wb') as out:
         out.truncate(SIZE)
         def get(bounds):
+            for attempt in range(4):
+                try:
+                    fetch(bounds)
+                    return
+                except (subprocess.CalledProcessError,ValueError) as exc:
+                    if attempt==3:raise
+                    time.sleep(3*2**attempt)
+        def fetch(bounds):
             a,b=bounds
             data=subprocess.check_output(['curl','--fail','--silent','--show-error','--location',
                 '--retry','3','--max-time','150','--max-filesize',str(b-a),'--range',f'{a}-{b-1}',url])
@@ -53,6 +61,9 @@ def unpack(src,folder,ids):
             print(entry,len(batch),flush=True)
 if __name__=='__main__':
     src=ROOT/'payload.7z'
-    download(src)
+    try:download(src)
+    except subprocess.CalledProcessError as exc:
+        print('Transport status',exc.returncode)
+        raise
     unpack(src,ROOT/'images',set(MODULES))
     src.unlink()
