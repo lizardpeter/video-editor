@@ -49,7 +49,7 @@ for name in ("native.rs", "browser.rs"):
     source = (workspace / name).read_text()
     if re.search(r'\begui::(?:Ui|Button|Slider|CentralPanel|SidePanel|Window)\b|impl\s+eframe::App', source):
         raise SystemExit(f"Move widgets from {name} into the shared workspace")
-for name in ("paint.rs", "widgets.rs", "surface.rs"):
+for name in ("paint.rs", "widgets.rs", "surface.rs", "templates.rs"):
     if "#[cfg(" in (workspace / name).read_text():
         raise SystemExit(f"Keep {name} portable and handle platform I/O in adapters")
 print("Shared workspace entry points and controls passed")

@@ -7,6 +7,7 @@ mod paint;
 mod panels;
 mod surface;
 mod widgets;
+mod templates;
 use crate::compositor::Acceleration;
 use crate::{seconds, Clip, Edit, MediaKind, Project, Rate, TICKS_PER_SECOND};
 #[cfg(target_arch = "wasm32")]
@@ -32,6 +33,7 @@ struct Editor {
     last_image: Option<std::sync::Arc<egui::ColorImage>>,
     media_tab: u8,
     inspector_tab: u8,
+    template: crate::templates::SubjectSwitch,
     media_search: String,
     timeline_zoom: f32,
     timeline_snap: bool,
@@ -118,6 +120,7 @@ impl Editor {
             last_image: None,
             media_tab: 0,
             inspector_tab: 0,
+            template: crate::templates::SubjectSwitch { overlap_ticks: 256000, ..Default::default() },
             media_search: String::new(),
             timeline_zoom: 1.0,
             timeline_snap: true,
@@ -829,6 +832,7 @@ impl eframe::App for Editor {
             if ui.add_sized([ui.available_width(),34.],widgets::primary("+   Import local media")).clicked(){
                 self.pick_media(None);
             }
+            ui.collapsing("Templates", |ui| self.template_controls(ui,idle));
             ui.add(egui::TextEdit::singleline(&mut self.media_search).desired_width(f32::INFINITY).hint_text("Search media"));
             if self.p.assets.is_empty(){ui.add_space(14.);ui.vertical_centered(|ui|{ui.label("Drop media files here");ui.weak("Originals stay on your device.");});}
             #[cfg(not(target_arch="wasm32"))]

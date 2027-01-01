@@ -22,3 +22,4 @@ pub mod master_audio;
 pub mod rhythm;
 pub mod effects;
 pub mod roto;
+pub mod templates;

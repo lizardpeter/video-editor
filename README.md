@@ -2,6 +2,8 @@
 
 [Build targets and shared engine](docs/architecture.md) · [Desktop downloads](docs/distribution.md) · [Web editor](https://lizardpeter.github.io/video-editor/)
 
+[Reusable templates](docs/templates.md) · Bind two shots and editable text to a beat with Subject switch.
+
 [Short-form production](docs/production.md) covers reference analysis, beat editing, effects, cached drafts, tracking, 3D titles and export checks.
 
 [Paint a mask](docs/production.md#paint-a-source-mask) on desktop or web. [Rotoscope an object](docs/production.md#rotoscope-an-object) in the browser’s **More tools** view with click selection, paint corrections and forward or backward tracking.

@@ -1,0 +1,8 @@
+{
+  "template": "subject_switch",
+  "outgoing": "person",
+  "incoming": "game",
+  "headline": "ROUND",
+  "accent": "TWO",
+  "overlap_ticks": 256000
+}

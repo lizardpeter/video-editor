@@ -15,6 +15,8 @@ enum Commands{
     Studio(studio::Tool),
     AccelerationInfo{#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     FontList,
+    /// Validate a reusable template and report timing. Pass --apply to save it.
+    Template{project:PathBuf,recipe:PathBuf,#[arg(long)]apply:bool},
     PresetList,
     PresetValidate{file:PathBuf},
     PresetCapture{project:PathBuf,clip:String,id:String,name:String,output:PathBuf},
@@ -74,6 +76,18 @@ fn main()->Result<()>{
         Commands::Studio(tool)=>println!("{}",serde_json::to_string_pretty(&studio::run(tool)?)?),
         Commands::AccelerationInfo{acceleration}=>println!("{}",serde_json::to_string_pretty(Compositor::new(acceleration)?.backend())?),
         Commands::FontDefault{id}=>video_editor::fonts::Library::portable()?.set_default(&id)?,
+        Commands::Template{project,recipe,apply}=>{
+            let original = fs::read(&project)?;
+            let mut p: Project = serde_json::from_slice(&original)?;
+            let recipe: video_editor::templates::Recipe = serde_json::from_slice(&fs::read(recipe)?)?;
+            let plan = recipe.plan(&p)?;
+            p.apply(&plan.edits)?;
+            if apply {
+                anyhow::ensure!(fs::read(&project)? == original, "Project changed during template expansion");
+                p.save(&project)?;
+            }
+            println!("{}",serde_json::json!({"applied":apply,"start":plan.start,"peak":plan.peak,"end":plan.end}));
+        }
         Commands::PresetList=>println!("{}",serde_json::to_string_pretty(&video_editor::presets::Catalog::portable()?)?),
         Commands::PresetValidate{file}=>{let mut catalog=video_editor::presets::Catalog::portable()?;catalog.merge(serde_json::from_slice(&fs::read(file)?)?)?;println!("Valid preset pack");},
         Commands::PresetCapture{project,clip,id,name,output}=>{let pack=video_editor::presets::Catalog::capture(&Project::load(&project)?,&clip,&id,&name)?;let file=fs::OpenOptions::new().create_new(true).write(true).open(output)?;serde_json::to_writer_pretty(file,&pack)?;},
