@@ -106,10 +106,10 @@ impl Editor {
             project.validate()?;
             project
         } else {
-            Project::new(1920, 1080, Rate { num: 30, den: 1 }, 10 * TICKS_PER_SECOND)
+            Project::new(1920, 1080, Rate::STANDARD, 10 * TICKS_PER_SECOND)
         };
         #[cfg(target_arch = "wasm32")]
-        let p = Project::new(1920, 1080, Rate { num: 30, den: 1 }, 10 * TICKS_PER_SECOND);
+        let p = Project::new(1920, 1080, Rate::STANDARD, 10 * TICKS_PER_SECOND);
         Ok(Self {
             paint: None,
             revision: 0,
@@ -188,6 +188,7 @@ impl Editor {
         };
         self.revision += 1;
         self.invalidate_audio();
+        self.frame = self.p.fps.convert_frame(self.frame, p.fps);
         let current = std::mem::replace(&mut self.p, p);
         if redo {
             self.undo.push(current);
@@ -261,6 +262,7 @@ impl Editor {
         self.invalidate_audio();
         match self.p.apply_with_history(ops) {
             Ok(before) => {
+                self.frame = before.fps.convert_frame(self.frame, self.p.fps);
                 self.revision += 1;
                 self.undo.push(before);
                 if self.undo.len() > 64 {
@@ -709,6 +711,10 @@ impl eframe::App for Editor {
                 ui.add_enabled_ui(idle,|ui|{
                     ui.horizontal(|ui|{ui.label("Width");changed|=ui.add(egui::DragValue::new(&mut w).range(2..=16384).speed(2)).changed();});
                     ui.horizontal(|ui|{ui.label("Height");changed|=ui.add(egui::DragValue::new(&mut h).range(2..=16384).speed(2)).changed();});
+                    ui.horizontal(|ui|{
+                        changed |= ui.selectable_value(&mut fps,Rate::STANDARD,"60 fps").changed();
+                        changed |= ui.selectable_value(&mut fps,Rate::HIGH,"120 fps").changed();
+                    });
                     ui.horizontal(|ui|{ui.label("FPS numerator");changed|=ui.add(egui::DragValue::new(&mut fps.num).range(1..=240000)).changed();});
                     ui.horizontal(|ui|{ui.label("FPS denominator");changed|=ui.add(egui::DragValue::new(&mut fps.den).range(1..=100000)).changed();});
                 });

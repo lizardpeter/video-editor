@@ -9,6 +9,15 @@ pub fn seconds(t:i64)->f64 {t as f64/TICKS_PER_SECOND as f64}
 #[derive(Debug,Clone,Copy,Serialize,Deserialize,PartialEq,Eq)]
 pub struct Rate {pub num:u32,pub den:u32}
 impl Rate {
+    pub const STANDARD: Self = Self { num: 60, den: 1 };
+    pub const HIGH: Self = Self { num: 120, den: 1 };
+
+    /// Preserve program time when a project switches frame rates, including undo and redo.
+    pub fn convert_frame(self, frame:u64, target:Self) -> u64 {
+        let n = u128::from(frame) * u128::from(self.den) * u128::from(target.num);
+        let d = u128::from(self.num) * u128::from(target.den);
+        ((n + d / 2) / d.max(1)).min(u128::from(u64::MAX)) as u64
+    }
     pub fn frame_tick(self,frame:u64)->Result<i64> {
         if self.num==0 || self.den==0 {bail!("Invalid frame rate")}
         i64::try_from(i128::from(frame)*i128::from(self.den)*i128::from(TICKS_PER_SECOND)/i128::from(self.num)).context("Frame time overflow")
@@ -612,6 +621,16 @@ pub fn project_root(path:&Path)->&Path{path.parent().filter(|p|!p.as_os_str().is
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_high_frame_rates() {
+        for (rate, step) in [(Rate::STANDARD, 4000), (Rate::HIGH, 2000)] {
+            assert_eq!(rate.frame_tick(1).unwrap(), step);
+            assert_eq!(rate.frame_tick(u64::from(rate.num) * 3600).unwrap(), 3600 * TICKS_PER_SECOND);
+        }
+        assert_eq!(Rate::STANDARD.convert_frame(61, Rate::HIGH), 122);
+        assert_eq!(Rate::HIGH.convert_frame(122, Rate::STANDARD), 61);
+        assert_eq!(Rate {num:30,den:1}.convert_frame(15, Rate::STANDARD), 30);
+    }
     #[test]fn ntsc(){assert_eq!(Rate{num:30000,den:1001}.frame_tick(1).unwrap(),8008)}
     #[test]fn timeline_range_and_fit_are_nondestructive(){
         let mut p=Project::new(1280,720,Rate{num:30,den:1},2400000);

@@ -12,7 +12,7 @@ sha256sum input.mp4 > input.sha256
 # Native probe and decode use the library directly.
 "$bin" media-info input.mp4 > info.json
 "$bin" decode-frame input.mp4 frame.ppm --frame 15 > decoded.json
-"$bin" new project.json --width 160 --height 90 --seconds 1
+"$bin" new project.json --width 160 --height 90 --fps 30 --seconds 1
 "$bin" import project.json input input.mp4
 python3 - <<'PY'
 import json
@@ -71,7 +71,7 @@ w,h=16,16
 row=b'\x00'+bytes([255,0,0,128])*8+bytes([0,0,0,0])*8
 open('alpha.png','wb').write(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(row*h))+chunk(b'IEND',b''))
 PY
-"$bin" new alpha-project.json --width 16 --height 16 --seconds 1
+"$bin" new alpha-project.json --width 16 --height 16 --fps 30 --seconds 1
 "$bin" import alpha-project.json alpha alpha.png
 "$bin" add-clip alpha-project.json alpha-clip alpha --duration 240000
 printf '%s' '[{"op":"set_transparent","transparent":true}]' > smoke-edits.json
@@ -82,7 +82,7 @@ printf '%s' '[{"op":"set_transparent","transparent":true}]' > smoke-edits.json
 python3 -c 'import json; assert json.load(open("alpha-container.json"))["container_layout"]["metadata_before_media"] is True'
 "$bin" render-alpha alpha-project.json alpha.gif --gif --acceleration cpu
 "$bin" render-webp alpha-project.json alpha.webp --acceleration cpu
-"$bin" new roundtrip-webp.json --width 16 --height 16 --seconds 1
+"$bin" new roundtrip-webp.json --width 16 --height 16 --fps 30 --seconds 1
 "$bin" import roundtrip-webp.json webp alpha.webp
 "$bin" add-clip roundtrip-webp.json webp-clip webp --duration 240000
 printf '%s' '[{"op":"set_transparent","transparent":true}]' > smoke-edits.json
@@ -114,7 +114,7 @@ fixtures={
 for path,data in fixtures.items():open(path,'wb').write(base64.b64decode(data))
 PY
 for ext in gif webp; do
-  "$bin" new "timed-$ext.json" --width 4 --height 4 --seconds 1
+  "$bin" new "timed-$ext.json" --width 4 --height 4 --fps 30 --seconds 1
   "$bin" import "timed-$ext.json" timed "timed.$ext"
   "$bin" add-clip "timed-$ext.json" timed-clip timed --duration 72000
   printf '%s' '[{"op":"set_transparent","transparent":true}]' > smoke-edits.json
@@ -124,7 +124,7 @@ for ext in gif webp; do
     "$ff" -v error -n -i "timed-$ext-$frame.png" -frames:v 1 -f rawvideo -pix_fmt rgba "timed-$ext-$frame.rgba"
   done
 done
-"$bin" new still-project.json --width 4 --height 4 --seconds 1
+"$bin" new still-project.json --width 4 --height 4 --fps 30 --seconds 1
 "$bin" import still-project.json still still.jxl
 "$bin" add-clip still-project.json still-clip still --duration 240000
 printf '%s' '[{"op":"set_transparent","transparent":true}]' > smoke-edits.json
@@ -356,7 +356,7 @@ with wave.open('pause.wav','wb') as f:
     f.writeframes(b''.join(struct.pack('<hh',v,v) for i in range(48000)
         for v in [0 if 12000<=i<36000 else round(8192*math.sin(2*math.pi*440*i/48000))]))
 PY
-"$bin" new pause-project.json --width 160 --height 90 --seconds 1
+"$bin" new pause-project.json --width 160 --height 90 --fps 30 --seconds 1
 "$bin" import pause-project.json a pause.wav
 "$bin" add-clip pause-project.json voice a --duration 240000
 sha256sum pause-project.json pause.wav > pause-before.sha256

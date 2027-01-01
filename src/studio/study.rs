@@ -484,7 +484,7 @@ pub fn reconstruct(file: &Path, out: &Path, threshold: f64) -> Result<Value> {
             })
         })
         .filter(|r| r.den > 0 && r.num >= r.den && u64::from(r.num) <= 240 * u64::from(r.den))
-        .unwrap_or(Rate { num: 30, den: 1 });
+        .unwrap_or(Rate::STANDARD);
     let end = src.duration.min(
         report["video_ticks"]
             .as_i64()

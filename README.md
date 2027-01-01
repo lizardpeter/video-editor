@@ -2,6 +2,8 @@
 
 [Build targets and shared engine](docs/architecture.md) · [Desktop downloads](docs/distribution.md) · [Web editor](https://lizardpeter.github.io/video-editor/)
 
+New projects start at **60 fps**. Under **Project → Project format**, select **120 fps** for high-frame-rate work. The CLI accepts `new project.json --fps 120`. Saved projects retain their frame rates.
+
 [Reusable templates](docs/templates.md) · Bind two shots and editable text to a beat with Subject switch.
 
 [Short-form production](docs/production.md) covers reference analysis, beat editing, effects, cached drafts, tracking, 3D titles and export checks.

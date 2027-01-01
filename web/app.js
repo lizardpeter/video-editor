@@ -601,7 +601,7 @@ async function boot(){
 
   $("export-result-image").addEventListener("load",()=>{const img=$("export-result-image");$("export-result-status").textContent= "Animation preview: "+img.naturalWidth+" × "+img.naturalHeight;});
   $("export-result-image").addEventListener("error",()=>{$("export-result-status").textContent="Animation preview unavailable; original file is available for download.";});
-  await init();document.documentElement.style.cssText+=workspace_colors();engine=BrowserProject.empty(1280,720,30,10);await restoreLocal();
+  await init();document.documentElement.style.cssText+=workspace_colors();engine=BrowserProject.standard(1280,720,10);await restoreLocal();
   let catalog=JSON.parse(preset_catalog());
   if(library)try{const custom=await library.get("presetCatalog");if(custom)catalog=JSON.parse(merge_presets(JSON.stringify(catalog),JSON.stringify(custom)));}catch(e){console.warn("Preset library restore failed",e);}
   animationPanel=new AnimationPanel({catalog,engine:()=>engine,edit,status,download,saveCatalog:next=>{if(library)library.set("presetCatalog",next).catch(e=>status(String(e)));refresh();}});
@@ -756,7 +756,7 @@ else startShared().catch(e=>{
 
 async function startShared(){
   await init();
-  engine=BrowserProject.empty(1920,1080,30,10);
+  engine=BrowserProject.standard(1920,1080,10);
   await restoreLocal();
   comp=new BrowserCompositor(composite_cpu_with_alpha,compositor_shader());
   await comp.init();

@@ -15,6 +15,7 @@ pub struct BrowserProject{project:Project,titles:std::collections::BTreeMap<Stri
 impl BrowserProject{
     #[wasm_bindgen(constructor)]
     pub fn new(json:&str)->std::result::Result<BrowserProject,JsValue>{js((||{let project:Project=serde_json::from_str(json)?;project.validate()?;Ok(Self{project,titles:std::collections::BTreeMap::new(),caption_cache:std::collections::VecDeque::new()})})())}
+    pub fn standard(width:u32,height:u32,seconds:u32)->std::result::Result<BrowserProject,JsValue>{Self::empty(width,height,Rate::STANDARD.num,seconds)}
     pub fn empty(width:u32,height:u32,fps:u32,seconds:u32)->std::result::Result<BrowserProject,JsValue>{js((||{let project=Project::new(width,height,Rate{num:fps,den:1},i64::from(seconds)*crate::TICKS_PER_SECOND);project.validate()?;Ok(Self{project,titles:std::collections::BTreeMap::new(),caption_cache:std::collections::VecDeque::new()})})())}
     pub fn json(&self)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string_pretty(&self.project)?))())}
     pub fn apply(&mut self,json:&str)->std::result::Result<(),JsValue>{js((||{let edits:Vec<Edit>=serde_json::from_str(json)?;self.project.apply(&edits)?;self.caption_cache.clear();if edits.iter().any(|e|matches!(e,Edit::SetGenerator{..}|Edit::AddAsset{..}|Edit::RelinkAsset{..})){self.titles.clear();}Ok(())})())}

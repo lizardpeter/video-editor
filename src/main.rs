@@ -36,7 +36,7 @@ enum Commands{
     RenderFrames{project:PathBuf,output_dir:PathBuf,#[arg(long)]start:u64,#[arg(long)]end:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     #[cfg(feature="native-media")]
     DecodeFrame{file:PathBuf,output:PathBuf,#[arg(long,default_value_t=0)]frame:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
-    New{project:PathBuf,#[arg(long,default_value_t=1920)]width:u32,#[arg(long,default_value_t=1080)]height:u32,#[arg(long,default_value_t=30)]fps:u32,#[arg(long,default_value_t=10)]seconds:i64},
+    New{project:PathBuf,#[arg(long,default_value_t=1920)]width:u32,#[arg(long,default_value_t=1080)]height:u32,#[arg(long,default_value_t=Rate::STANDARD.num)]fps:u32,#[arg(long,default_value_t=10)]seconds:i64},
     Validate{project:PathBuf},
     /// Compact machine-readable project structure and exact file revision.
     ProjectReport{project:PathBuf},
