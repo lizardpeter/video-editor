@@ -3,6 +3,8 @@
 mod browser;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+mod performance;
+mod bin;
 mod paint;
 mod panels;
 mod surface;
@@ -34,6 +36,7 @@ struct Editor {
     media_tab: u8,
     inspector_tab: u8,
     template: crate::templates::SubjectSwitch,
+    bin: bin::Bin,
     media_search: String,
     timeline_zoom: f32,
     timeline_snap: bool,
@@ -61,7 +64,14 @@ struct Editor {
     custom_spring: [f64; 2],
     speed_graph: bool,
     fonts: Vec<crate::fonts::FontInfo>,
-    font_scan: web_time::Instant,
+    metrics: performance::Metrics,
+    inspector_clip: Option<(u64, std::sync::Arc<Clip>)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    imports: Option<FileWorker>,
+    #[cfg(not(target_arch = "wasm32"))]
+    next_scan: web_time::Instant,
+    #[cfg(not(target_arch = "wasm32"))]
+    font_scan: Option<Receiver<anyhow::Result<Vec<crate::fonts::FontInfo>>>>,
     #[cfg(feature = "native-media")]
     preview_tx: mpsc::Sender<PreviewRequest>,
     #[cfg(feature = "native-media")]
@@ -88,6 +98,7 @@ struct Editor {
     redo: Vec<Project>,
     texture: Option<egui::TextureHandle>,
     pending: Option<Receiver<Job>>,
+    exporting: bool,
     disk: Option<Vec<u8>>,
 }
 impl Editor {
@@ -121,6 +132,7 @@ impl Editor {
             media_tab: 0,
             inspector_tab: 0,
             template: crate::templates::SubjectSwitch { overlap_ticks: 256000, ..Default::default() },
+            bin: Default::default(),
             media_search: String::new(),
             timeline_zoom: 1.0,
             timeline_snap: true,
@@ -148,7 +160,14 @@ impl Editor {
             custom_spring: [0.72, 2.0],
             speed_graph: true,
             fonts: list_fonts()?,
-            font_scan: web_time::Instant::now(),
+            metrics: Default::default(),
+            inspector_clip: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            imports: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            next_scan: web_time::Instant::now(),
+            #[cfg(not(target_arch = "wasm32"))]
+            font_scan: None,
             #[cfg(feature = "native-media")]
             preview_tx: preview_worker(),
             #[cfg(feature = "native-media")]
@@ -175,6 +194,7 @@ impl Editor {
             redo: vec![],
             texture: None,
             pending: None,
+            exporting: false,
             disk,
         })
     }
@@ -187,6 +207,7 @@ impl Editor {
             return;
         };
         self.revision += 1;
+        self.bin = Default::default();
         self.invalidate_audio();
         self.frame = self.p.fps.convert_frame(self.frame, p.fps);
         let current = std::mem::replace(&mut self.p, p);
@@ -262,6 +283,7 @@ impl Editor {
         self.invalidate_audio();
         match self.p.apply_with_history(ops) {
             Ok(before) => {
+                for op in ops { if let Edit::RelinkAsset{id,..}=op {self.bin.invalidate(id);} }
                 self.frame = before.fps.convert_frame(self.frame, self.p.fps);
                 self.revision += 1;
                 self.undo.push(before);
@@ -269,7 +291,7 @@ impl Editor {
                     self.undo.remove(0);
                 }
                 self.redo.clear();
-                self.texture = None;
+                // Retain the last good texture during continuous property edits.
                 self.requested = None;
                 self.displayed = None;
                 self.status = "Edited".into()
@@ -357,6 +379,7 @@ impl eframe::App for Editor {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         #[cfg(target_arch = "wasm32")]
         self.poll_browser(ctx);
+        self.metrics.update(self.is_playing());
         let done = self.pending.as_ref().and_then(|r| match r.try_recv() {
             Ok(v) => Some(v),
             Err(mpsc::TryRecvError::Disconnected) => {
@@ -366,9 +389,19 @@ impl eframe::App for Editor {
         });
         if let Some(job) = done {
             self.pending = None;
+            self.exporting = false;
             match job {
-                Job::Preview(frame, Ok(_)) if self.requested != Some(frame) => {}
+                Job::Preview(frame, _) if self.requested != Some(frame) => {
+                    // The user edited the project while this request was in flight.
+                    // Never publish either a stale image or its error.
+                    #[cfg(feature = "native-media")]
+                    {self.preview_key = None;}
+                }
+                Job::Preview(frame, Ok(_)) if !self.is_playing() && frame != self.frame => {
+                    self.requested = None;
+                }
                 Job::Preview(frame, Ok(img)) => {
+                    self.metrics.accept(self.is_playing());
                     self.displayed = Some(frame);
                     if self.media_tab == 3 {
                         self.scope_texture = widgets::scope_texture(ctx, self.scope_mode, &img);
@@ -381,7 +414,6 @@ impl eframe::App for Editor {
                         self.texture =
                             Some(ctx.load_texture("preview", img, egui::TextureOptions::LINEAR));
                     }
-                    self.status = "Preview ready".into()
                 }
                 Job::Export(Ok(())) => self.status = "Export complete".into(),
                 Job::Preview(_, Err(e)) | Job::Export(Err(e)) => {
@@ -398,15 +430,10 @@ impl eframe::App for Editor {
             self.paint_window(ctx);
             return;
         }
-        let idle = self.pending.is_none();
         #[cfg(not(target_arch = "wasm32"))]
-        if self.font_scan.elapsed() >= std::time::Duration::from_secs(2) {
-            self.font_scan = web_time::Instant::now();
-            if let Ok(fonts) = list_fonts() {
-                self.fonts = fonts;
-            }
-        }
-        ctx.request_repaint_after(std::time::Duration::from_secs(2));
+        self.poll_files(ctx);
+        // An export owns the output. A replaceable preview never owns the editor.
+        let idle = !self.exporting;
         let max = ((i128::from(self.p.duration) * i128::from(self.p.fps.num) - 1)
             / (i128::from(TICKS_PER_SECOND) * i128::from(self.p.fps.den)))
         .min(i128::from(u64::MAX)) as u64;
@@ -440,7 +467,7 @@ impl eframe::App for Editor {
                         self.frame = max;
                     }
                 }
-                ctx.request_repaint_after(std::time::Duration::from_millis(15));
+                ctx.request_repaint();
             }
         }
         if let Some((start, base)) = self.playing {
@@ -450,7 +477,7 @@ impl eframe::App for Editor {
             if self.frame == max {
                 self.playing = None;
             }
-            ctx.request_repaint_after(std::time::Duration::from_millis(15));
+            ctx.request_repaint();
         }
         let previous_mode = self.acceleration;
         #[cfg(not(target_arch = "wasm32"))]
@@ -470,7 +497,7 @@ impl eframe::App for Editor {
                     self.open_project(path);
                     break;
                 }
-                self.import_path(path);
+                self.import_path(ctx,path);
             }
         }
         self.shortcuts(ctx, idle, max);
@@ -482,13 +509,13 @@ impl eframe::App for Editor {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.heading("Timeline");
-                    ui.checkbox(&mut self.timeline_snap, "Snap");
+                    ui.checkbox(&mut self.timeline_snap, "Snap").on_hover_text("Hold Shift to bypass snapping");
                     ui.label("Zoom");
                     ui.add(egui::Slider::new(&mut self.timeline_zoom, 1.0..=8.0).show_value(false));
                     if ui.button("Fit").clicked() {
                         self.timeline_zoom = 1.0;
                     }
-                    ui.label("Shift disables snap");
+                    ui.weak(self.metrics.label()).on_hover_text("UI updates and accepted preview frames per second during playback. When paused, time from request to a received image. Excludes monitor presentation.");
                     if let Some(track) = self
                         .selected
                         .as_ref()
@@ -534,22 +561,30 @@ impl eframe::App for Editor {
                             Sense::click_and_drag(),
                         );
                         let paint = ui.painter_at(r);
-                        paint.rect_filled(r, 7.0, widgets::rgb(0x0b1323));
+                        paint.rect_filled(r, 1.0, widgets::rgb(0x141518));
                         let duration = self.p.duration;
                         let width = (r.width() - 84.0).max(1.0);
                         let x =
                             |t: i64| r.left() + 84.0 + width * (t as f64 / duration as f64) as f32;
                         widgets::timeline_grid(&paint, r, &tracks, duration);
+                        if let Some(range)=self.p.timeline_range {
+                            paint.rect_filled(Rect::from_min_max(Pos2::new(x(range.start),r.top()+25.),Pos2::new(x(range.end),r.top()+28.)),0.,widgets::rgb(0x69bee8));
+                        }
+                        for marker in &self.p.markers {
+                            let mx=x(marker.tick);
+                            paint.vline(mx,r.top()+14.0..=r.top()+26.,egui::Stroke::new(2_f32, widgets::rgb(0xf1b15a)));
+                        }
                         if tracks.is_empty() {
                             paint.text(
                                 r.center() + Vec2::new(40., 14.),
                                 egui::Align2::CENTER_CENTER,
                                 "Import media, then insert a clip to start editing.",
                                 egui::FontId::proportional(13.),
-                                widgets::rgb(0xa9b5cd),
+                                widgets::rgb(0xa3a8b1),
                             );
                         }
-                        let clips = self.p.clips.clone();
+                        // Borrow heavy clip data only inside hit testing and painting.
+                        let clips = &self.p.clips;
                         let playhead = self.p.fps.frame_tick(self.frame).unwrap_or(0);
                         let hit = |pos: Pos2| {
                             clips.iter().rev().find_map(|c| {
@@ -579,12 +614,22 @@ impl eframe::App for Editor {
                                 }
                             })
                         };
+                        let pressed = ui.input(|i| i.pointer.press_origin());
+                        let hit_now = if response.drag_started() { pressed.and_then(hit) }
+                            else if response.clicked() { response.interact_pointer_pos().and_then(hit) }
+                            else { None };
+                        if (response.dragged() || response.drag_stopped()) && pressed.is_some_and(|pos|pos.y<r.top()+30. && pos.x>=r.left()+84.) {
+                            if let Some(pos)=response.interact_pointer_pos(){
+                                self.stop_playback();
+                                self.frame=(((pos.x-r.left()-84.)/width).clamp(0.,1.) as f64 * max as f64).round() as u64;
+                            }
+                        }
                         if response.drag_started() {
                             self.timeline_drag = None;
                             if idle {
                                 if let Some(origin) = ui.input(|i| i.pointer.press_origin()) {
                                     self.timeline_drag =
-                                        hit(origin).map(|(id, kind)| (id, kind, origin));
+                                        hit_now.clone().map(|(id, kind)| (id, kind, origin));
                                     if let Some((id, _, _)) = &self.timeline_drag {
                                         self.selected = Some(id.clone());
                                         self.stop_playback();
@@ -597,7 +642,7 @@ impl eframe::App for Editor {
                         }
                         if response.clicked() {
                             if let Some(pos) = response.interact_pointer_pos() {
-                                if let Some((id, _)) = hit(pos) {
+                                if let Some((id, _)) = hit_now {
                                     self.selected = Some(id);
                                     self.inspector_tab = 0;
                                 } else if pos.y < r.top() + 30.0 && pos.x >= r.left() + 84.0 {
@@ -611,7 +656,7 @@ impl eframe::App for Editor {
                         }
                         let mut preview = None;
                         if let Some((id, kind, origin)) = self.timeline_drag.clone() {
-                            if let Some(c) = clips.iter().find(|c| c.id == id) {
+                            if let Some(c) = self.p.clips.iter().find(|c| c.id == id) {
                                 let base = if kind == DragKind::TrimEnd {
                                     c.end().unwrap()
                                 } else {
@@ -644,7 +689,7 @@ impl eframe::App for Editor {
                                 }
                             }
                         }
-                        for c in &clips {
+                        for c in &self.p.clips {
                             let (start, end, track) = if let Some((id, v)) = &preview {
                                 if id == &c.id {
                                     (v.start, v.start + v.duration, v.track)
@@ -663,10 +708,12 @@ impl eframe::App for Editor {
                                 Pos2::new(x(start), top),
                                 Pos2::new(x(end), top + 36.0),
                             );
+                            if !rect.intersects(paint.clip_rect()) { continue; }
                             let asset = &self.p.assets[&c.asset];
                             let selected = self.selected.as_ref() == Some(&c.id);
                             widgets::clip(&paint, rect, asset, selected);
-                            let edge = (rect.width() / 3.0).min(5.0);
+                            if !selected && !response.hover_pos().is_some_and(|pos|rect.contains(pos)) { continue; }
+                            let edge = (rect.width() / 3.0).min(3.0);
                             for left in [rect.left(), rect.right() - edge] {
                                 paint.rect_filled(
                                     Rect::from_min_size(
@@ -674,7 +721,7 @@ impl eframe::App for Editor {
                                         Vec2::new(edge, rect.height()),
                                     ),
                                     1.0,
-                                    Color32::from_rgb(110, 165, 215),
+                                    widgets::rgb(if selected{0xf6c96c}else{0xd9dee5}),
                                 );
                             }
                         }
@@ -689,10 +736,12 @@ impl eframe::App for Editor {
                                 }
                             }
                         }
-                        let play = x(playhead);
+                        let play = x(self.p.fps.frame_tick(self.frame).unwrap_or(playhead));
+                        let top=r.top();
+                        paint.add(egui::Shape::convex_polygon(vec![egui::pos2(play-5.,top),egui::pos2(play+5.,top),egui::pos2(play+5.,top+7.),egui::pos2(play,top+12.),egui::pos2(play-5.,top+7.)],widgets::rgb(0xff685e),egui::Stroke::NONE));
                         paint.line_segment(
                             [Pos2::new(play, r.top()), Pos2::new(play, r.bottom())],
-                            egui::Stroke::new(1.5_f32, widgets::rgb(0x52e5ff)),
+                            egui::Stroke::new(1.5_f32, widgets::rgb(0xff685e)),
                         );
                     });
             });
@@ -840,8 +889,8 @@ impl eframe::App for Editor {
                 }
             });
             }else{
-            if ui.add_sized([ui.available_width(),34.],widgets::primary("+   Import local media")).clicked(){
-                self.pick_media(None);
+            if ui.add_enabled_ui(idle,|ui|ui.add_sized([ui.available_width(),34.],widgets::primary("+   Import media"))).inner.clicked(){
+                self.pick_media(ctx,None);
             }
             ui.collapsing("Templates", |ui| self.template_controls(ui,idle));
             ui.add(egui::TextEdit::singleline(&mut self.media_search).desired_width(f32::INFINITY).hint_text("Search media"));
@@ -849,12 +898,9 @@ impl eframe::App for Editor {
             #[cfg(not(target_arch="wasm32"))]
 ui.collapsing("Import by path",|ui|{
                 ui.text_edit_singleline(&mut self.media);
-                if ui.add_enabled(idle,egui::Button::new("Import")).clicked(){self.import_path(PathBuf::from(&self.media))}
+                if ui.add_enabled(idle,egui::Button::new("Import")).clicked(){self.import_path(ctx,PathBuf::from(&self.media))}
             });
-            let assets:Vec<_>=self.p.assets.iter().filter(|(_,a)|a.path.to_string_lossy().to_lowercase().contains(&self.media_search.to_lowercase())).map(|(id,a)|(id.clone(),a.clone())).collect();
-            for (id,a) in assets{ui.separator();ui.strong(a.path.file_name().unwrap_or_default().to_string_lossy());ui.weak(format!("{:?} · {:.2} s",a.kind,seconds(a.duration)));
-            if ui.add_enabled(idle&&a.generator.is_none(),egui::Button::new("Relink…")).clicked(){self.pick_media(Some(&id))}
-            if ui.add_enabled(idle,egui::Button::new("Insert on timeline")).clicked(){let start=self.p.fps.frame_tick(self.frame).unwrap_or(0);let track=self.p.clips.iter().map(|c|c.track).max().unwrap_or(-1).saturating_add(1);let clip=Clip::new(self.unique("clip"),id,start,0,a.duration,track);if let Some(end)=clip.end(){let mut ops=vec![];if end>self.p.duration{ops.push(Edit::SetDuration{duration:end});}self.selected=Some(clip.id.clone());ops.push(Edit::AddClip{clip});self.edit(&ops);}else{self.status="Clip end overflow".into();}}}
+            self.media_rows(ui,idle);
             }
             });
         });
@@ -862,7 +908,10 @@ ui.collapsing("Import by path",|ui|{
             ui.heading("Inspector");widgets::tabs(ui,&mut self.inspector_tab,&["Clip","Captions"]);ui.add_space(4.);
             egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
             if self.inspector_tab==0{
-            if let Some(c)=self.selected.as_ref().and_then(|id|self.p.clips.iter().find(|c|&c.id==id)).cloned(){ui.label(self.p.assets[&c.asset].path.display().to_string());let local=(self.p.fps.frame_tick(self.frame).unwrap_or(c.start)-c.start).clamp(0,c.duration);
+            if self.inspector_clip.as_ref().is_none_or(|(rev,c)|*rev!=self.revision || Some(&c.id)!=self.selected.as_ref()) {
+                self.inspector_clip=self.selected.as_ref().and_then(|id|self.p.clips.iter().find(|c|&c.id==id)).map(|c|(self.revision,std::sync::Arc::new(c.clone())));
+            }
+            if let Some((_,c))=self.inspector_clip.clone(){ui.add(egui::Label::new(self.p.assets[&c.asset].path.file_name().unwrap_or_default().to_string_lossy()).truncate()).on_hover_text(self.p.assets[&c.asset].path.display().to_string());let local=(self.p.fps.frame_tick(self.frame).unwrap_or(c.start)-c.start).clamp(0,c.duration);
                 if self.p.assets[&c.asset].kind!=MediaKind::Audio && self.p.assets[&c.asset].generator.is_none() {
                     if ui.add_enabled(idle&&!self.p.track_locked(c.track),widgets::primary("Paint mask")).clicked(){self.open_paint(ctx,&c);}
                 }
@@ -1080,7 +1129,13 @@ let path=store_pack(&self.stack_capture_id,&bytes)?;Ok((next,path))
         }
         #[cfg(target_arch = "wasm32")]
         self.sync_browser();
+        if self.p.clips.is_empty() && self.p.captions.is_empty() {
+            self.texture=None;
+            self.last_image=None;
+            self.scope_texture=None;
+        }
         if self.paint.is_none()
+            && (!self.p.clips.is_empty() || !self.p.captions.is_empty())
             && self.timeline_drag.is_none()
             && self.pending.is_none()
             && self.requested != Some(self.frame)

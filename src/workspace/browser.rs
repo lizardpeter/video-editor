@@ -34,14 +34,21 @@ fn image(data: JsValue) -> Result<image::RgbaImage, String> {
 pub(super) fn source_frame(
     ctx: &egui::Context,
     _: &Editor,
-    c: &Clip,
+    asset_id: &str,
+    thumbnail: bool,
     tick: i64,
     tx: mpsc::Sender<Result<image::RgbaImage, String>>,
 ) {
-    let future = JsFuture::from(Promise::resolve(&call("source", json!([c.asset, tick]))));
+    let future = JsFuture::from(Promise::resolve(&call("source", json!([asset_id, tick]))));
     let ctx = ctx.clone();
     spawn_local(async move {
-        let _ = tx.send(future.await.map_err(error).and_then(image));
+        let _ = tx.send(future.await.map_err(error).and_then(image).map(|img| {
+            if thumbnail {
+                image::DynamicImage::ImageRgba8(img).thumbnail(160, 90).into_rgba8()
+            } else {
+                img
+            }
+        }));
         ctx.request_repaint();
     });
 }
@@ -95,7 +102,7 @@ impl Editor {
             } else if f >= 0. {
                 self.frame = f as u64;
             }
-            ctx.request_repaint_after(std::time::Duration::from_millis(15));
+            ctx.request_repaint();
         }
         if self.pending.is_some() || self.paint.is_some() {
             return;
@@ -160,6 +167,10 @@ impl Editor {
         let ctx = ctx.clone();
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
+        self.exporting = !preview;
+        if preview {
+            self.metrics.request();
+        }
         if preview {
             self.requested = Some(frame);
         } else {
@@ -196,7 +207,7 @@ impl Editor {
     pub(super) fn pick_project(&mut self) {
         host("open", "null");
     }
-    pub(super) fn pick_media(&mut self, id: Option<&str>) {
+    pub(super) fn pick_media(&mut self, _ctx: &egui::Context, id: Option<&str>) {
         call("pick", json!(id));
     }
     pub(super) fn save(&mut self) {

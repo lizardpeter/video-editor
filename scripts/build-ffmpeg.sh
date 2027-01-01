@@ -8,13 +8,17 @@ curl --fail --location --retry 3 "https://ffmpeg.org/releases/ffmpeg-$version.ta
 tar -xf "$work/ffmpeg.tar.xz" -C "$work"
 cd "$work/ffmpeg-$version"
 hw=()
+text_filters=(--enable-libass)
 case "$(uname -s)" in
   Darwin*) hw+=(--enable-videotoolbox);;
-  MINGW*|MSYS*|UCRT*) hw+=(--target-os=mingw32 --arch=x86_64 --cc=gcc --enable-d3d11va --enable-dxva2);;
+  MINGW*|MSYS*|UCRT*) hw+=(--target-os=mingw32 --arch=x86_64 --cc=gcc --enable-d3d11va --enable-dxva2)
+    # Editor titles and captions are shaped in Rust. Keep the helper's
+    # dependency graph independent of fontconfig, libass and desktop VAAPI.
+    text_filters=(--disable-autodetect --enable-zlib --disable-libass --disable-vaapi);;
 esac
 if pkg-config --exists libva libva-drm; then hw+=(--enable-vaapi); fi
 if pkg-config --exists ffnvcodec; then hw+=(--enable-ffnvcodec --enable-nvenc); fi
-./configure "${hw[@]}" --disable-doc --disable-ffplay --enable-gpl --enable-libx264 --enable-libass --disable-debug --disable-shared --enable-static
+./configure "${hw[@]}" --disable-doc --disable-ffplay --enable-gpl --enable-libx264 "${text_filters[@]}" --disable-debug --disable-shared --enable-static
 jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 2)"
 make -j "$jobs"
 suffix=""

@@ -17,7 +17,12 @@ pub(super) fn preview_worker() -> mpsc::Sender<PreviewRequest> {
         while let Ok(req) = rx.recv() {
             let result = (|| -> anyhow::Result<egui::ColorImage> {
                 if let Some((project, path, mode)) = req.rebuild {
-                    session = Some(crate::native_render::Session::new(&project, &path, mode)?);
+                    session = Some(crate::native_render::Session::replace_project(
+                        session.take(),
+                        project,
+                        &path,
+                        mode,
+                    )?);
                 }
                 let img = session
                     .as_mut()
@@ -67,12 +72,18 @@ impl Editor {
         }
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
+        self.exporting = !preview;
+        if preview {
+            self.metrics.request();
+        }
         let acceleration = self.acceleration;
 
         let frame = self.frame;
         let output = PathBuf::from(&self.output);
         let ctx = ctx.clone();
-        self.status = if preview { "Previewing" } else { "Exporting" }.into();
+        if !preview {
+            self.status = "Exporting".into();
+        }
         if preview {
             self.requested = Some(frame);
         }
@@ -130,23 +141,18 @@ impl Editor {
             ctx.request_repaint();
         });
     }
-    pub(super) fn pick_media(&mut self, key: Option<&str>) {
+    pub(super) fn pick_media(&mut self, ctx: &egui::Context, key: Option<&str>) {
         if let Some(id) = key {
             let id = id.to_owned();
             let a = &self.p.assets[&id];
             let Some(path) = rfd::FileDialog::new().pick_file() else {
                 return;
             };
-            match probe(&path, Some(a.kind)) {
-                Ok(asset) => self.edit(&[Edit::RelinkAsset {
-                    id: id.clone(),
-                    asset,
-                }]),
-                Err(e) => self.status = e.to_string(),
-            }
+            let task = FileTask::Relink(path, id, a.kind);
+            let _ = self.file_worker(ctx).send(task);
         } else if let Some(paths) = rfd::FileDialog::new().pick_files() {
             for path in paths {
-                self.import_path(path);
+                self.import_path(ctx, path);
             }
         }
     }
@@ -199,16 +205,64 @@ impl Editor {
         }
     }
 
-    pub(super) fn import_path(&mut self, path: PathBuf) {
-        match probe(&path, None) {
-            Ok(asset) => {
-                let id = self.unique("asset");
-                self.edit(&[Edit::AddAsset { id, asset }]);
-                self.media_tab = 0;
-                self.media_search.clear();
+    pub(super) fn import_path(&mut self, ctx: &egui::Context, path: PathBuf) {
+        let tx = self.file_worker(ctx);
+        let _ = tx.send(FileTask::Import(path));
+        self.status = "Reading media…".into();
+    }
+    fn file_worker(&mut self, ctx: &egui::Context) -> &mpsc::Sender<FileTask> {
+        &self
+            .imports
+            .get_or_insert_with(|| FileWorker::start(ctx.clone()))
+            .tx
+    }
+    pub(super) fn poll_files(&mut self, ctx: &egui::Context) {
+        if !self.exporting {
+            let mut error = None;
+            for _ in 0..16 {
+                let Some(result) = self.imports.as_ref().and_then(|w| w.rx.try_recv().ok()) else {
+                    break;
+                };
+                match result {
+                    Ok((Some(id), asset)) => self.edit(&[Edit::RelinkAsset { id, asset }]),
+                    Ok((None, asset)) => {
+                        let id = self.unique("asset");
+                        self.edit(&[Edit::AddAsset { id, asset }]);
+                        self.media_tab = 0;
+                        self.media_search.clear();
+                    }
+                    Err(e) => error = Some(e),
+                }
+                ctx.request_repaint();
             }
-            Err(e) => self.status = format!("Import: {e:#}"),
+            if let Some(e) = error {
+                self.status = e;
+            }
         }
+        if let Some(rx) = &self.font_scan {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.font_scan = None;
+                    match result {
+                        Ok(fonts) => self.fonts = fonts,
+                        Err(e) => self.status = e.to_string(),
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.font_scan = None,
+                _ => {}
+            }
+        }
+        if self.font_scan.is_none() && self.next_scan.elapsed().as_secs() >= 5 {
+            self.next_scan = web_time::Instant::now();
+            let (tx, rx) = mpsc::channel();
+            self.font_scan = Some(rx);
+            let ctx = ctx.clone();
+            thread::spawn(move || {
+                let _ = tx.send(list_fonts());
+                ctx.request_repaint();
+            });
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs(5));
     }
     pub(super) fn pick_project(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
@@ -223,11 +277,12 @@ impl Editor {
 pub(super) fn source_frame(
     ctx: &egui::Context,
     editor: &Editor,
-    c: &Clip,
+    asset_id: &str,
+    thumbnail: bool,
     tick: i64,
     tx: mpsc::Sender<Result<image::RgbaImage, String>>,
 ) {
-    let asset = &editor.p.assets[&c.asset];
+    let asset = &editor.p.assets[asset_id];
     let path = crate::project_root(&editor.path).join(&asset.path);
     let still = asset.kind == MediaKind::Image;
     let ctx = ctx.clone();
@@ -268,7 +323,44 @@ pub(super) fn source_frame(
             }
         })()
         .map_err(|e| format!("{e:#}"));
-        let _ = tx.send(result);
+        let _ = tx.send(result.map(|img| {
+            if thumbnail {
+                image::DynamicImage::ImageRgba8(img).thumbnail(160, 90).into_rgba8()
+            } else {
+                img
+            }
+        }));
         ctx.request_repaint();
     });
+}
+
+enum FileTask {
+    Import(PathBuf),
+    Relink(PathBuf, String, MediaKind),
+}
+pub(super) struct FileWorker {
+    tx: mpsc::Sender<FileTask>,
+    rx: Receiver<Result<(Option<String>, crate::Asset), String>>,
+}
+impl FileWorker {
+    fn start(ctx: egui::Context) -> Self {
+        let (tx, jobs) = mpsc::channel();
+        let (send, rx) = mpsc::channel();
+        thread::spawn(move || {
+            for task in jobs {
+                let (path, id, kind) = match task {
+                    FileTask::Import(path) => (path, None, None),
+                    FileTask::Relink(path, id, kind) => (path, Some(id), Some(kind)),
+                };
+                let result = probe(&path, kind)
+                    .map(|asset| (id, asset))
+                    .map_err(|e| format!("{} · {e:#}", path.display()));
+                if send.send(result).is_err() {
+                    break;
+                }
+                ctx.request_repaint();
+            }
+        });
+        Self { tx, rx }
+    }
 }

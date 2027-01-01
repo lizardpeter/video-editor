@@ -40,6 +40,13 @@ while queue:
                     if candidate.is_dir(): shutil.copytree(candidate,dist/'licenses'/package,dirs_exist_ok=True)
             except Exception: pass
 PY
+# Guard against accidentally pulling the old subtitle/GUI runtime back in.
+if compgen -G "$dist/media/libass-*.dll" >/dev/null; then
+  echo "Unexpected libass dependency in Windows media tools" >&2
+  exit 1
+fi
+printf 'DLLs in editor and media directories: '
+find "$dist" -iname '*.dll' | wc -l
 # Test after removing SDK and MinGW dependency directories from PATH.
 # The bundled executables must resolve their DLLs relative to themselves.
 export PATH="/usr/bin:/c/Windows/System32:/c/Windows"

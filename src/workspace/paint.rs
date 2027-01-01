@@ -215,7 +215,7 @@ impl Editor {
             c.visual_tick(t).max(start + 1).min(span)
         };
         let (tx, source) = mpsc::channel();
-        source_frame(ctx, self, c, start, tx);
+        source_frame(ctx, self, &c.asset, false, start, tx);
         self.paint = Some(Studio {
             clip: c.id.clone(),
             start,

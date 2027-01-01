@@ -33,7 +33,7 @@ try {
   assert.deepEqual((await project()).fps,{num:60,den:1});
   await page.waitForTimeout(500);await snapshot("imported");
   // The collapsed Templates row uses the shared 28 px control height and 7 px gap.
-  await click(85,354); // Insert on timeline
+  await click(85,287); // First media row inserts at playhead
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===1);
   await page.waitForTimeout(800);await snapshot("inserted");
   await click(1117,178);

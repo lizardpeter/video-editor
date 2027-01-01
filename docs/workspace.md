@@ -13,3 +13,11 @@ The web smoke tests exercise the actual controls and capture desktop Edit, Color
 The browser graph samples the actual selected clip property in Rust over its entire clip duration. Drag visible key diamonds to change time and value with one atomic move_keyframe operation; numeric inputs are also available. Easing stays attached to the key, duplicate key times are rejected, and out-of-clip inherited keys remain unchanged. Native presents the same value graph and numeric key editing. The separate easing graph controls interpolation shape.
 
 The scope preview transfers only a center-sampled 320×180 (or smaller) pixel grid into WASM, preserving the Rust scope sampling positions without copying the full program canvas. The property graph caches sampled curve values until the curve changes. Ordinary constant properties do not require WASM sampling per displayed frame. Browser project JSON snapshots are cached by engine instance and transaction generation; the testing accessor returns a fresh snapshot.
+
+## Interactive performance and controls
+
+Click a media row to insert the source at the playhead. Right-click for relinking. The pool requests visible thumbnails one at a time and retains up to 96 small textures. The desktop probes imported files and refreshes the font list in background workers. Drag the timeline ruler to scrub. Hold Shift while moving clips to bypass snapping.
+
+During playback the timeline shows workspace updates per second and preview images accepted per second over a one-second sample. These counters measure application activity. Monitor presentation, GPU queueing and display latency require a platform trace. When paused the readout is the last accepted preview's request-to-receipt time, including worker setup on a cold start. Use a sustained playback sample when comparing machines. Project cadence controls media timing independently.
+
+The native renderer keeps its compositor across revisions with the same acceleration setting. It rebuilds project-specific source and raster caches. GPU preview still reads back pixels before uploading the UI texture. The next performance measurement should isolate decode, compositing, readback and presentation costs on the same footage.

@@ -31,14 +31,14 @@ impl Editor {
         egui::TopBottomPanel::top("toolbar")
             .frame(
                 egui::Frame::new()
-                    .fill(widgets::rgb(0x05070c))
+                    .fill(widgets::rgb(0x111215))
                     .inner_margin(egui::Margin::symmetric(14, 10)),
             )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.set_height(34.);
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(31.), Sense::hover());
-                    ui.painter().rect_filled(r, 9., widgets::rgb(0x1f5cff));
+                    ui.painter().rect_filled(r, 3., widgets::rgb(0x236bc3));
                     let p = r.center();
                     for y in [-5., 0., 5.] {
                         ui.painter().add(egui::Shape::line(
@@ -101,7 +101,7 @@ impl Editor {
         egui::TopBottomPanel::bottom("status")
             .frame(
                 egui::Frame::new()
-                    .fill(widgets::rgb(0x05070c))
+                    .fill(widgets::rgb(0x111215))
                     .inner_margin(egui::Margin::symmetric(14, 8)),
             )
             .show(ctx, |ui| {
@@ -120,7 +120,10 @@ impl Editor {
                     .on_hover_text(&self.status);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .add_enabled(idle, widgets::primary("Export MP4"))
+                            .add_enabled(
+                                idle && self.pending.is_none(),
+                                widgets::primary("Export MP4"),
+                            )
                             .clicked()
                         {
                             self.stop_playback();
@@ -129,10 +132,11 @@ impl Editor {
                         if self.p.timeline_range.is_some()
                             && ui
                                 .add_enabled(
-                                    idle && cfg!(any(
-                                        feature = "native-media",
-                                        target_arch = "wasm32"
-                                    )),
+                                    idle && self.pending.is_none()
+                                        && cfg!(any(
+                                            feature = "native-media",
+                                            target_arch = "wasm32"
+                                        )),
                                     egui::Button::new("Export marked"),
                                 )
                                 .clicked()
@@ -159,17 +163,19 @@ impl Editor {
     pub(super) fn shot_tools(&mut self, ui: &mut egui::Ui, c: &Clip) {
         if let Some(m) = &c.roto {
             ui.collapsing(format!("Rotoscope · {} masks", m.frames.len()), |ui| {
-                let mut next = m.clone();
-                let mut changed = ui.checkbox(&mut next.invert, "Invert mask").changed();
-                changed |= ui
-                    .checkbox(&mut next.passthrough, "Show outside masks")
-                    .changed();
+                let (mut invert, mut pass) = (m.invert, m.passthrough);
+                let mut changed = ui.checkbox(&mut invert, "Invert mask").changed();
+                changed |= ui.checkbox(&mut pass, "Show outside masks").changed();
                 if changed {
                     self.action(
                         &c.id,
                         Action::Mask {
                             new_id: None,
-                            matte: next,
+                            matte: crate::roto::Matte {
+                                invert,
+                                passthrough: pass,
+                                ..m.clone()
+                            },
                         },
                     )
                 }
@@ -282,8 +288,42 @@ impl Editor {
                     Vec2::new(ui.available_width(), (ui.available_height() - 72.).max(30.)),
                     Sense::hover(),
                 );
-                ui.painter().rect_filled(r, 9., widgets::rgb(0x04070e));
-                if let Some(t) = &self.texture {
+                ui.painter().rect_filled(r, 3., widgets::rgb(0x08090a));
+                if self.p.clips.is_empty() && self.p.captions.is_empty() {
+                    let center = r.center();
+                    let p = ui.painter();
+                    let icon =
+                        Rect::from_center_size(center - Vec2::new(0., 32.), Vec2::new(42., 28.));
+                    p.rect_stroke(
+                        icon,
+                        4.,
+                        egui::Stroke::new(1.6_f32, widgets::rgb(0x798491)),
+                        egui::StrokeKind::Inside,
+                    );
+                    p.add(egui::Shape::convex_polygon(
+                        vec![
+                            icon.center() + Vec2::new(-3., -6.),
+                            icon.center() + Vec2::new(6., 0.),
+                            icon.center() + Vec2::new(-3., 6.),
+                        ],
+                        widgets::rgb(0x9da8b6),
+                        egui::Stroke::NONE,
+                    ));
+                    p.text(
+                        center + Vec2::new(0., 6.),
+                        egui::Align2::CENTER_CENTER,
+                        "No clips on the timeline",
+                        egui::FontId::proportional(15.),
+                        widgets::rgb(0xe7e9eb),
+                    );
+                    p.text(
+                        center + Vec2::new(0., 28.),
+                        egui::Align2::CENTER_CENTER,
+                        "Insert a shot from the media pool",
+                        egui::FontId::proportional(12.),
+                        widgets::rgb(0x9298a2),
+                    );
+                } else if let Some(t) = &self.texture {
                     let sz = t.size_vec2();
                     let k = ((r.width() - 12.) / sz.x)
                         .min((r.height() - 12.) / sz.y)
@@ -308,25 +348,27 @@ impl Editor {
                     ui.label(
                         egui::RichText::new(widgets::timecode(self.frame, self.p.fps))
                             .monospace()
-                            .color(widgets::rgb(0x52e5ff)),
+                            .color(widgets::rgb(0x71c1ff)),
                     );
-                    ui.add_space(((ui.available_width() - 280.) * 0.5).max(0.));
-                    if ui.button("|<").clicked() {
+                    ui.add_space(((ui.available_width() - 288.) * 0.5).max(0.));
+                    if widgets::transport(ui, -3, "First frame  ·  Home") {
                         self.stop_playback();
                         self.frame = 0;
                     }
-                    if ui.button("<").clicked() {
+                    if widgets::transport(ui, -2, "Previous frame  ·  Left") {
                         self.stop_playback();
                         self.frame = self.frame.saturating_sub(1);
                     }
-                    if ui
-                        .add(widgets::primary(if self.is_playing() {
-                            "Pause"
+                    let playing = self.is_playing();
+                    if widgets::transport(
+                        ui,
+                        i32::from(playing),
+                        if playing {
+                            "Pause  ·  Space"
                         } else {
-                            "Play"
-                        }))
-                        .clicked()
-                    {
+                            "Play  ·  Space"
+                        },
+                    ) {
                         if self.is_playing() {
                             self.stop_playback();
                         } else {
@@ -336,11 +378,11 @@ impl Editor {
                             self.start_playback();
                         }
                     }
-                    if ui.button(">").clicked() {
+                    if widgets::transport(ui, 2, "Next frame  ·  Right") {
                         self.stop_playback();
                         self.frame = self.frame.saturating_add(1).min(max);
                     }
-                    if ui.button(">|").clicked() {
+                    if widgets::transport(ui, 3, "Last frame  ·  End") {
                         self.stop_playback();
                         self.frame = max;
                     }

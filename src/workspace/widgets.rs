@@ -12,16 +12,16 @@ pub fn rgb(value: u32) -> Color32 {
 pub fn panel() -> egui::Frame {
     egui::Frame::new()
         .fill(rgb(palette::PANEL))
-        .inner_margin(12)
-        .outer_margin(5)
-        .corner_radius(15)
+        .inner_margin(15)
+        .outer_margin(2)
+        .corner_radius(3)
         .stroke(Stroke::new(1.0_f32, rgb(palette::EDGE)))
 }
 pub fn primary(label: &str) -> egui::Button<'_> {
     egui::Button::new(egui::RichText::new(label).color(Color32::WHITE).strong())
         .fill(rgb(palette::PRIMARY))
-        .stroke(Stroke::new(1.0_f32, rgb(0x538fff)))
-        .corner_radius(9.0)
+        .stroke(Stroke::new(1.0_f32, rgb(0x3984d8)))
+        .corner_radius(4.0)
 }
 pub fn theme(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
@@ -48,8 +48,8 @@ pub fn theme(ctx: &egui::Context) {
     let v = &mut style.visuals;
     v.panel_fill = rgb(palette::BACKGROUND);
     v.window_fill = rgb(palette::PANEL);
-    v.extreme_bg_color = rgb(0x070e1e);
-    v.faint_bg_color = rgb(0x111e34);
+    v.extreme_bg_color = rgb(0x111215);
+    v.faint_bg_color = rgb(0x23252a);
     v.window_stroke = Stroke::new(1.0_f32, rgb(palette::EDGE));
     v.selection.bg_fill = rgb(palette::SELECTED);
     v.selection.stroke = Stroke::new(1.0_f32, rgb(palette::LIVE));
@@ -67,13 +67,13 @@ pub fn theme(ctx: &egui::Context) {
             palette::INK,
             palette::EDGE,
         ),
-        (&mut w.hovered, 0x283d64, palette::INK, 0x44679b),
-        (&mut w.active, palette::SELECTED, palette::LIVE, 0x528dff),
-        (&mut w.open, palette::SELECTED, palette::INK, 0x3c62aa),
+        (&mut w.hovered, 0x373b43, palette::INK, 0x535a66),
+        (&mut w.active, palette::SELECTED, palette::LIVE, 0x4e9ce4),
+        (&mut w.open, palette::SELECTED, palette::INK, 0x355781),
     ] {
         widget.bg_fill = rgb(bg);
         widget.weak_bg_fill = rgb(bg);
-        widget.corner_radius = egui::CornerRadius::same(8);
+        widget.corner_radius = egui::CornerRadius::same(4);
         widget.bg_stroke = Stroke::new(1.0_f32, rgb(edge));
         widget.fg_stroke = Stroke::new(1.3_f32, rgb(fg));
         widget.expansion = 0.;
@@ -97,26 +97,103 @@ pub fn theme(ctx: &egui::Context) {
 }
 pub fn tabs(ui: &mut egui::Ui, value: &mut u8, names: &[&str]) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 3.;
-        ui.spacing_mut().button_padding.x = 3.;
-        let unit = (ui.available_width() - (names.len() - 1) as f32 * 3.)
-            / names.iter().map(|s| s.len() + 3).sum::<usize>() as f32;
+        ui.spacing_mut().item_spacing.x = 0.;
+        let unit = ui.available_width() / names.iter().map(|s| s.len() + 3).sum::<usize>() as f32;
         for (i, name) in names.iter().enumerate() {
-            let active = *value == i as u8;
-            let label = egui::RichText::new(*name)
-                .color(rgb(if active { palette::INK } else { palette::MUTED }))
-                .size(12.);
-            let btn = egui::Button::new(label)
-                .selected(active)
-                .fill(rgb(if active { palette::SELECTED } else { 0x0d1525 }));
-            if ui
-                .add_sized([unit * (name.len() + 3) as f32, 29.], btn)
-                .clicked()
-            {
-                *value = i as u8
+            let (r, response) = ui.allocate_exact_size(
+                Vec2::new(unit * (name.len() + 3) as f32, 29.),
+                egui::Sense::click(),
+            );
+            if response.clicked() {
+                *value = i as u8;
             }
+            let active = *value == i as u8;
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, *name)
+            });
+            let hover = ui.ctx().animate_bool_with_time(
+                response.id.with("hover"),
+                response.hovered() || response.has_focus(),
+                0.13,
+            );
+            let weight =
+                ui.ctx()
+                    .animate_bool_with_time(response.id.with("selected"), active, 0.16);
+            let p = ui.painter();
+            p.rect_filled(r, 0., rgb(palette::CONTROL).gamma_multiply(hover));
+            p.hline(r.x_range(), r.bottom(), Stroke::new(1_f32, rgb(palette::EDGE)));
+            let width = (r.width() - 6.) * weight * 0.5;
+            if width > 0. {
+                p.hline(
+                    r.center().x - width..=r.center().x + width,
+                    r.bottom(),
+                    Stroke::new(2_f32, rgb(palette::LIVE)),
+                );
+            }
+            p.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                *name,
+                FontId::proportional(12.),
+                rgb(if active || response.hovered() {
+                    palette::INK
+                } else {
+                    palette::MUTED
+                }),
+            );
+            response.on_hover_cursor(egui::CursorIcon::PointingHand);
         }
     });
+}
+
+pub fn transport(ui: &mut egui::Ui, index: i32, tooltip: &str) -> bool {
+    let (r, response) = ui.allocate_exact_size(
+        Vec2::new(if index.abs() < 2 { 38. } else { 29. }, 28.),
+        egui::Sense::click(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tooltip));
+    let p = ui.painter();
+    let c = r.center();
+    let hot = ui.ctx().animate_bool_with_time(
+        response.id,
+        response.hovered() || response.has_focus(),
+        0.12,
+    );
+    p.rect_filled(r, 4., rgb(0x41454e).gamma_multiply(hot));
+    let ink = rgb(if index.abs() < 2 {
+        palette::LIVE
+    } else {
+        palette::SECONDARY
+    });
+    let d = if index < 0 { -1. } else { 1. };
+    if index == 1 {
+        for x in [-3., 3.] {
+            p.rect_filled(
+                Rect::from_center_size(c + Vec2::new(x, 0.), Vec2::new(3., 13.)),
+                0.,
+                ink,
+            );
+        }
+    } else {
+        let h = if index == 0 { 7. } else { 5. };
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                c + Vec2::new(-h * 0.65 * d, -h),
+                c + Vec2::new(h * d, 0.),
+                c + Vec2::new(-h * 0.65 * d, h),
+            ],
+            ink,
+            Stroke::NONE,
+        ));
+        if index != 0 {
+            let x = c.x + if index.abs() == 3 { 6. * d } else { -6. * d };
+            p.vline(x, c.y - 5.5..=c.y + 5.5, Stroke::new(1.7_f32, ink));
+        }
+    }
+    response
+        .on_hover_text(tooltip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 pub fn timecode(frame: u64, rate: Rate) -> String {
     let fps = (rate.num as f64 / rate.den as f64).round().max(1.0) as u64;
@@ -136,17 +213,17 @@ pub fn timeline_grid(p: &egui::Painter, r: Rect, tracks: &[i32], duration: i64) 
     p.rect_filled(
         Rect::from_min_size(r.min, Vec2::new(r.width(), 28.0)),
         0.0,
-        Color32::from_rgb(18, 29, 50),
+        rgb(0x202227),
     );
     p.rect_filled(
         Rect::from_min_size(r.min, Vec2::new(head, r.height())),
         0.0,
-        Color32::from_rgb(22, 34, 58),
+        rgb(0x24262b),
     );
     p.text(
         r.min + Vec2::new(9.0, 8.0),
         Align2::LEFT_TOP,
-        "Time",
+        "TRACKS",
         FontId::proportional(11.0),
         Color32::LIGHT_GRAY,
     );
@@ -164,17 +241,38 @@ pub fn timeline_grid(p: &egui::Painter, r: Rect, tracks: &[i32], duration: i64) 
             [Pos2::new(x, r.top() + 20.0), Pos2::new(x, r.bottom())],
             Stroke::new(1.0_f32, Color32::from_gray(54)),
         );
+        for j in 1..5 {
+            let minor = x + w * ticks as f32 / duration as f32 * j as f32 / 5.;
+            if minor < r.right() {
+                p.vline(
+                    minor,
+                    r.top() + 23.0..=r.top() + 28.,
+                    Stroke::new(1_f32, rgb(0x62656b)),
+                );
+            }
+        }
         let s = t as f64 / TICKS_PER_SECOND as f64;
         p.text(
             Pos2::new(x + 3.0, r.top() + 3.0),
             Align2::LEFT_TOP,
-            format!("{s:.1}s"),
+            if s >= 60. {
+                format!("{:02}:{:02}", s as u64 / 60, s as u64 % 60)
+            } else {
+                format!("{s:.2}")
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+                    .to_string()
+                    + "s"
+            },
             FontId::monospace(10.0),
             Color32::LIGHT_GRAY,
         );
     }
     for (i, t) in tracks.iter().enumerate() {
         let y = r.top() + 30.0 + i as f32 * 42.0;
+        if y > p.clip_rect().bottom() || y + 42. < p.clip_rect().top() {
+            continue;
+        }
         p.line_segment(
             [Pos2::new(r.left(), y), Pos2::new(r.right(), y)],
             Stroke::new(1.0_f32, Color32::from_gray(19)),
@@ -198,12 +296,27 @@ pub fn clip(p: &egui::Painter, r: Rect, a: &Asset, selected: bool) {
             MediaKind::Video => Color32::from_rgb(36, 78, 148),
         }
     };
-    p.rect_filled(r, 4.0, color);
+    let strip = if a.generator.is_some() {
+        rgb(0xbc9afa)
+    } else {
+        match a.kind {
+            MediaKind::Audio => rgb(0x60d4b5),
+            MediaKind::Image => rgb(0x76c8e0),
+            MediaKind::Video => rgb(0x76acf9),
+        }
+    };
+    p.rect_filled(r, 3.0, color);
+    let p = &p.with_clip_rect(r);
+    p.rect_filled(
+        Rect::from_min_size(r.min, Vec2::new(r.width(), 3.)),
+        1.,
+        strip,
+    );
     if selected {
         p.rect_stroke(
             r,
             4.0,
-            Stroke::new(2.0_f32, Color32::from_rgb(82, 229, 255)),
+            Stroke::new(2.0_f32, rgb(0xf6c96c)),
             egui::StrokeKind::Inside,
         );
     }
@@ -272,22 +385,30 @@ pub fn properties(ui: &mut egui::Ui, c: &Clip, local: i64) -> Vec<Edit> {
                     let key = curve.keys.iter().find(|k| k.tick == local);
                     let (min, max) = property.range();
                     ui.horizontal(|ui| {
-                        ui.label(if curve.layers.is_empty() {
-                            property.label().to_owned()
-                        } else {
-                            format!("{} · base", property.label())
-                        });
+                        ui.add_sized(
+                            [(ui.available_width() - 102.).clamp(74., 150.), 24.],
+                            egui::Label::new(if curve.layers.is_empty() {
+                                property.label().to_owned()
+                            } else {
+                                format!("{} · base", property.label())
+                            })
+                            .truncate()
+                            .halign(egui::Align::Min),
+                        );
                         if ui
-                            .add(egui::DragValue::new(&mut value).range(min..=max).speed(
-                                if matches!(
-                                    property,
-                                    Property::X | Property::Y | Property::Rotation
-                                ) {
-                                    1.0
-                                } else {
-                                    0.01
-                                },
-                            ))
+                            .add_sized(
+                                [58., 24.],
+                                egui::DragValue::new(&mut value).range(min..=max).speed(
+                                    if matches!(
+                                        property,
+                                        Property::X | Property::Y | Property::Rotation
+                                    ) {
+                                        1.0
+                                    } else {
+                                        0.01
+                                    },
+                                ),
+                            )
                             .changed()
                         {
                             if curve.keys.is_empty() {
@@ -424,18 +545,14 @@ pub fn value_graph(ui: &mut egui::Ui, c: &Clip, property: Property, tick: i64) -
             Pos2::new(x(tick), rect.top()),
             Pos2::new(x(tick), rect.bottom()),
         ],
-        Stroke::new(1.0_f32, Color32::from_rgb(82, 229, 255)),
+        Stroke::new(1.0_f32, rgb(0xf6c96c)),
     );
     for k in curve
         .keys
         .iter()
         .filter(|k| k.tick >= 0 && k.tick <= c.duration)
     {
-        p.circle_filled(
-            Pos2::new(x(k.tick), y(k.value)),
-            3.5,
-            Color32::from_rgb(82, 229, 255),
-        );
+        p.circle_filled(Pos2::new(x(k.tick), y(k.value)), 3.5, rgb(0xf6c96c));
     }
     if !curve.layers.is_empty() {
         ui.label("Blue: composed value · Amber: editable base");

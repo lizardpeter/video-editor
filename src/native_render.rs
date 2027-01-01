@@ -119,13 +119,22 @@ pub struct Session{
 }
 impl Session{
     pub fn new(project:&Project,path:&Path,mode:Acceleration)->Result<Self>{
+        Self::replace_project(None,project.clone(),path,mode)
+    }
+    // Keep the graphics device and pipelines warm. Media and raster caches are
+    // project-dependent and must be reset on every revision.
+    pub(crate) fn replace_project(previous:Option<Self>,project:Project,path:&Path,mode:Acceleration)->Result<Self>{
         project.validate()?;
         let mut captions=vec![];
         if !project.captions.is_empty(){
             let library=crate::fonts::Library::portable()?;
             for c in &project.captions{captions.push(CaptionRaster::new(c,&library,project.width,project.height)?);}
         }
-        Ok(Self{project:project.clone(),root:project_root(path).canonicalize()?,compositor:Compositor::new(mode)?,mode,sources:BTreeMap::new(),animations:BTreeMap::new(),captions,generated:BTreeMap::new(),titles:BTreeMap::new()})
+        let compositor=match previous {
+            Some(old) if old.mode==mode=>old.compositor,
+            _=>Compositor::new(mode)?,
+        };
+        Ok(Self{project,root:project_root(path).canonicalize()?,compositor,mode,sources:BTreeMap::new(),animations:BTreeMap::new(),captions,generated:BTreeMap::new(),titles:BTreeMap::new()})
     }
     pub fn backend(&self)->&Backend{self.compositor.backend()}
     pub fn frame(&mut self,frame:u64)->Result<RgbaImage>{
@@ -412,6 +421,26 @@ pub fn render_webp_interval(p:&Project,path:&Path,out:&Path,mode:Acceleration,st
 mod layer_tests {
     use super::*;
     use crate::{probe, Clip, Edit, Project, Rate};
+
+    #[test]
+    fn preview_revision_invalidates_generated_frames() -> Result<()> {
+        let dir=tempfile::tempdir()?;
+        let path=dir.path().join("fixture.json");
+        let mut p=Project::new(160,90,Rate::STANDARD,TICKS_PER_SECOND);
+        let make=|color| crate::generator::Generator {
+            width:160,height:90,color_a:color,..Default::default()
+        };
+        p.apply(&[
+            Edit::AddAsset{id:"g".into(),asset:crate::Asset::generated("g".into(),p.duration,make([255,0,0,255]))},
+            Edit::AddClip{clip:Clip::new("c".into(),"g".into(),0,0,p.duration,0)}
+        ])?;
+        let mut s=Session::new(&p,&path,Acceleration::Cpu)?;
+        assert_eq!(s.frame(0)?.get_pixel(80,45).0,[255,0,0,255]);
+        p.apply(&[Edit::SetGenerator{id:"g".into(),generator:make([0,255,0,255])}])?;
+        let mut s=Session::replace_project(Some(s),p,&path,Acceleration::Cpu)?;
+        assert_eq!(s.frame(0)?.get_pixel(80,45).0,[0,255,0,255]);
+        Ok(())
+    }
 
     #[test]
     fn shared_decoder_only_for_matching_source_times() -> Result<()> {
