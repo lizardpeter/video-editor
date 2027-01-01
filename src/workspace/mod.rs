@@ -711,10 +711,15 @@ impl eframe::App for Editor {
                 ui.add_enabled_ui(idle,|ui|{
                     ui.horizontal(|ui|{ui.label("Width");changed|=ui.add(egui::DragValue::new(&mut w).range(2..=16384).speed(2)).changed();});
                     ui.horizontal(|ui|{ui.label("Height");changed|=ui.add(egui::DragValue::new(&mut h).range(2..=16384).speed(2)).changed();});
-                    ui.horizontal(|ui|{
-                        changed |= ui.selectable_value(&mut fps,Rate::STANDARD,"60 fps").changed();
-                        changed |= ui.selectable_value(&mut fps,Rate::HIGH,"120 fps").changed();
-                    });
+                    let current=Rate::PRESETS.iter().find(|(_,r)|*r==fps)
+                        .map(|(name,_)|format!("{name} fps"))
+                        .unwrap_or_else(||format!("{}/{} fps",fps.num,fps.den));
+                    egui::ComboBox::from_id_salt("project-rate").selected_text(current)
+                        .width(ui.available_width()).show_ui(ui,|ui|{
+                            for &(name,rate) in Rate::PRESETS {
+                                changed |= ui.selectable_value(&mut fps,rate,format!("{name} fps")).changed();
+                            }
+                        });
                     ui.horizontal(|ui|{ui.label("FPS numerator");changed|=ui.add(egui::DragValue::new(&mut fps.num).range(1..=240000)).changed();});
                     ui.horizontal(|ui|{ui.label("FPS denominator");changed|=ui.add(egui::DragValue::new(&mut fps.den).range(1..=100000)).changed();});
                 });

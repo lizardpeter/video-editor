@@ -36,7 +36,7 @@ enum Commands{
     RenderFrames{project:PathBuf,output_dir:PathBuf,#[arg(long)]start:u64,#[arg(long)]end:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     #[cfg(feature="native-media")]
     DecodeFrame{file:PathBuf,output:PathBuf,#[arg(long,default_value_t=0)]frame:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
-    New{project:PathBuf,#[arg(long,default_value_t=1920)]width:u32,#[arg(long,default_value_t=1080)]height:u32,#[arg(long,default_value_t=Rate::STANDARD.num)]fps:u32,#[arg(long,default_value_t=10)]seconds:i64},
+    New{project:PathBuf,#[arg(long,default_value_t=1920)]width:u32,#[arg(long,default_value_t=1080)]height:u32,#[arg(long,default_value_t=Rate::STANDARD.num.to_string(),help="Frame rate, e.g. 24, 60, 120, 23.976 or 24000/1001")]fps:String,#[arg(long,default_value_t=10)]seconds:i64},
     Validate{project:PathBuf},
     /// Compact machine-readable project structure and exact file revision.
     ProjectReport{project:PathBuf},
@@ -120,7 +120,7 @@ fn main()->Result<()>{
             let rgb:Vec<u8>=f.rgba().chunks_exact(4).flat_map(|p|[p[0],p[1],p[2]]).collect();out.write_all(&rgb)?;
             println!("{}",serde_json::json!({"width":f.width(),"height":f.height(),"pts_us":f.pts_us(),"decoder":d.backend()}));
         },
-        Commands::New{project,width,height,fps,seconds}=>{anyhow::ensure!(!project.exists(),"Project already exists");let duration=seconds.checked_mul(TICKS_PER_SECOND).ok_or_else(||anyhow::anyhow!("Duration overflow"))?;Project::new(width,height,Rate{num:fps,den:1},duration).save(&project)?;},
+        Commands::New{project,width,height,fps,seconds}=>{anyhow::ensure!(!project.exists(),"Project already exists");let duration=seconds.checked_mul(TICKS_PER_SECOND).ok_or_else(||anyhow::anyhow!("Duration overflow"))?;Project::new(width,height,Rate::parse(&fps)?,duration).save(&project)?;},
         Commands::Validate{project}=>{Project::load(&project)?;println!("{}",serde_json::json!({"valid":true}));},
         Commands::ProjectReport{project}=>{
             let bytes=fs::read(&project)?;let p:Project=serde_json::from_slice(&bytes)?;

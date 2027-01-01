@@ -2,7 +2,7 @@
 
 [Build targets and shared engine](docs/architecture.md) · [Desktop downloads](docs/distribution.md) · [Web editor](https://lizardpeter.github.io/video-editor/)
 
-New projects start at **60 fps**. Under **Project → Project format**, select **120 fps** for high-frame-rate work. The CLI accepts `new project.json --fps 120`. Saved projects retain their frame rates.
+New projects start at **60 fps**. Under **Project → Project format**, choose a frame rate from 24 presets or enter a custom numerator and denominator. The CLI accepts whole rates, standard fractional labels and exact ratios such as `--fps 120`, `--fps 23.976` and `--fps 24000/1001`. Saved projects retain their frame rates.
 
 [Reusable templates](docs/templates.md) · Bind two shots and editable text to a beat with Subject switch.
 

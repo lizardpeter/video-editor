@@ -12,6 +12,27 @@ impl Rate {
     pub const STANDARD: Self = Self { num: 60, den: 1 };
     pub const HIGH: Self = Self { num: 120, den: 1 };
 
+    pub const PRESETS: &'static [(&'static str, Self)] = &[
+        ("12", Self::whole(12)), ("15", Self::whole(15)), ("20", Self::whole(20)),
+        ("23.976", Self{num:24000, den:1001}), ("24", Self::whole(24)), ("25", Self::whole(25)),
+        ("29.97", Self{num:30000, den:1001}), ("30", Self::whole(30)),
+        ("47.952", Self{num:48000, den:1001}), ("48", Self::whole(48)), ("50", Self::whole(50)),
+        ("59.94", Self{num:60000, den:1001}), ("60", Self::STANDARD),
+        ("72", Self::whole(72)), ("90", Self::whole(90)), ("96", Self::whole(96)),
+        ("100", Self::whole(100)), ("119.88", Self{num:120000, den:1001}), ("120", Self::HIGH),
+        ("144", Self::whole(144)), ("165", Self::whole(165)), ("180", Self::whole(180)),
+        ("200", Self::whole(200)), ("240", Self::whole(240)),
+    ];
+    const fn whole(num:u32) -> Self { Self{num,den:1} }
+
+    pub fn parse(value:&str) -> Result<Self> {
+        if let Some((_,rate)) = Self::PRESETS.iter().find(|(label,_)|*label==value) { return Ok(*rate); }
+        let (n,d)=value.split_once('/').unwrap_or((value,"1"));
+        let rate=Self{num:n.parse().context("Expected fps or an exact ratio such as 24000/1001")?,den:d.parse()?};
+        if rate.num==0 || rate.den==0 || u64::from(rate.num)>240*u64::from(rate.den) { bail!("Frame rate must be positive and at most 240 fps") }
+        Ok(rate)
+    }
+
     /// Preserve program time when a project switches frame rates, including undo and redo.
     pub fn convert_frame(self, frame:u64, target:Self) -> u64 {
         let n = u128::from(frame) * u128::from(self.den) * u128::from(target.num);
@@ -630,6 +651,16 @@ mod tests {
         assert_eq!(Rate::STANDARD.convert_frame(61, Rate::HIGH), 122);
         assert_eq!(Rate::HIGH.convert_frame(122, Rate::STANDARD), 61);
         assert_eq!(Rate {num:30,den:1}.convert_frame(15, Rate::STANDARD), 30);
+    }
+    #[test]
+    fn project_rate_choices() {
+        for &(label,rate) in Rate::PRESETS {
+            assert_eq!(Rate::parse(label).unwrap(),rate);
+            assert_eq!(Rate::parse(&format!("{}/{}",rate.num,rate.den)).unwrap(),rate);
+        }
+        assert_eq!(Rate::parse("59.94").unwrap(),Rate{num:60000,den:1001});
+        assert_eq!(Rate::parse("55/2").unwrap(),Rate{num:55,den:2});
+        for bad in ["0","1/0","241","invalid","30/1/1"] {assert!(Rate::parse(bad).is_err());}
     }
     #[test]fn ntsc(){assert_eq!(Rate{num:30000,den:1001}.frame_tick(1).unwrap(),8008)}
     #[test]fn timeline_range_and_fit_are_nondestructive(){
