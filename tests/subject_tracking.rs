@@ -144,3 +144,114 @@ fn attach_is_additive_and_reversible() {
     assert!(p.apply(&ops).is_err());
     assert!(p.clips[2].x.layers.is_empty());
 }
+
+use video_editor::follow::{Guide, Guided};
+
+fn region(left: usize, width: usize) -> [f64; 4] {
+    [
+        left as f64 / 320.,
+        60. / 180.,
+        width as f64 / 320.,
+        20. / 180.,
+    ]
+}
+
+#[test]
+fn short_loss_recovers_only_after_a_new_match() {
+    let p = project();
+    let blank = vec![80; 320 * 180 * 3];
+    for red in [false, true] {
+        let mut t = Guided::new(&p, 3, region(80, 20), &image_at(85, red), 2).unwrap();
+        assert!(t.step(&image_at(86, red)).unwrap());
+        assert!(t.step(&blank).unwrap());
+        assert!(t.step(&blank).unwrap());
+        assert_eq!(t.report.path.points.len(), 2);
+        assert!(t.report.path.stop.is_some());
+        assert!(t.step(&image_at(89, red)).unwrap());
+        assert_eq!(t.report.interpolated, [5, 6]);
+        assert_eq!(t.report.recovered, [7]);
+        assert_eq!(t.report.path.points[2].score, 0.);
+        assert!((t.report.path.points[3].x * 320. - 93.).abs() < 1e-6);
+        assert_eq!(t.report.path.stop, None);
+        assert!(t
+            .edits(&p, "dot", "blocked", Output::Cover { track: 2 })
+            .is_err());
+        assert!(t.step(&blank).unwrap());
+        assert!(t.step(&blank).unwrap());
+        assert!(!t.step(&blank).unwrap());
+        assert!(!t.step(&image_at(93, red)).unwrap());
+        assert_eq!(t.report.path.points.len(), 5);
+        assert!(t.report.path.stop.is_some());
+    }
+}
+
+#[test]
+fn correction_resumes_after_loss_and_animates_size() {
+    let mut p = project();
+    let mut t = Guided::new(&p, 0, region(80, 20), &image_at(85, false), 0).unwrap();
+    assert!(t.step(&image_at(87, false)).unwrap());
+    assert!(!t.step(&vec![80; 320 * 180 * 3]).unwrap());
+    let g = Guide {
+        frame: 4,
+        rect: region(105, 30),
+    };
+    assert!(t.correct(&p, g, &[]).is_err());
+    assert_eq!(t.report.guides.len(), 1);
+    t.correct(&p, g, &image_at(115, false)).unwrap();
+    assert_eq!(t.report.interpolated, [2, 3]);
+    assert!(t.correct(&p, g, &image_at(115, false)).is_err());
+    assert!(t.step(&image_at(118, false)).unwrap());
+    assert_eq!(t.report.sizes.len(), 6);
+    assert_eq!(t.report.sizes[2][0], 25. / 320.);
+    assert_eq!(t.report.sizes[5][0], 30. / 320.);
+    let ops = t
+        .edits(
+            &p,
+            "dot",
+            "light",
+            Output::Spotlight {
+                track: 2,
+                opacity: 0.5,
+                feather: 0.03,
+            },
+        )
+        .unwrap();
+    p.apply(&ops).unwrap();
+    let mask = &p.clips[2].mask;
+    let tick = p.fps.frame_tick(2).unwrap();
+    assert!((mask.right.sample(tick) - mask.left.sample(tick) - 25. / 320.).abs() < 1e-9);
+    let mut tag = Clip::new("tag".into(), "subject".into(), 0, 0, 300000, 3);
+    tag.scale_x.default = 0.4;
+    p.clips.push(tag);
+    let attach = t
+        .edits(
+            &p,
+            "dot",
+            "move",
+            Output::Attach {
+                target: "tag".into(),
+            },
+        )
+        .unwrap();
+    p.apply(&attach).unwrap();
+    assert!((p.clips[3].scale_x.sample(tick) - 0.5).abs() < 1e-9);
+    assert_eq!(p.clips[3].scale_y.sample(tick), 1.);
+    assert_eq!(p.clips[3].scale_x.sample(p.fps.frame_tick(6).unwrap()), 0.4);
+}
+
+#[test]
+fn guides_and_retry_bounds_are_checked() {
+    let p = project();
+    let rgb = image_at(85, true);
+    let rect = region(80, 20);
+    assert!(Guided::new(&p, 0, rect, &rgb, 13).is_err());
+    let mut t = Guided::new(&p, 0, rect, &rgb, 0).unwrap();
+    for frame in [0, 60, 600, u64::MAX] {
+        assert!(t.correct(&p, Guide { frame, rect }, &rgb).is_err());
+    }
+    t.correct(&p, Guide { frame: 1, rect }, &rgb).unwrap();
+    assert!(t.report.interpolated.is_empty());
+    assert!(t
+        .edits(&p, "dot", "cover", Output::Cover { track: 2 })
+        .is_ok());
+}

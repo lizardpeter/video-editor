@@ -1,5 +1,5 @@
 use super::*;
-use video_editor::follow::{self, Output, Tracker};
+use video_editor::follow::{self, Guide, Guided, Output};
 
 #[derive(clap::Args)]
 pub struct Request {
@@ -16,6 +16,12 @@ pub struct Request {
     first: u64,
     #[arg(long)]
     frames: usize,
+    /// Retry up to this many missing frames (0–12). Zero stops immediately.
+    #[arg(long, default_value_t = 0)]
+    recover: usize,
+    /// JSON array of {frame, rect} corrections in increasing absolute frame order.
+    #[arg(long)]
+    guides: Option<PathBuf>,
     #[arg(long)]
     id: String,
     /// Follow the subject with an existing overlay instead of creating a matte.
@@ -64,6 +70,19 @@ pub fn run(req: Request) -> Result<Value> {
         },
         _ => anyhow::bail!("Choose --attach or --track"),
     };
+    let guides: Vec<Guide> = match req.guides {
+        Some(file) => serde_json::from_slice(&fs::read(file)?)?,
+        None => vec![],
+    };
+    ensure!(req.recover <= 12, "Recovery must be 0–12 frames");
+    let mut previous = req.first;
+    for guide in &guides {
+        ensure!(
+            guide.frame > previous && guide.frame < end,
+            "Order guides after the first frame inside this pass"
+        );
+        previous = guide.frame;
+    }
     let draft = req.draft.canonicalize()?;
     let (hash, pts) = study::check_draft(&p, &draft)?;
     ensure!(end <= pts.len() as u64, "Draft too short");
@@ -93,22 +112,33 @@ pub fn run(req: Request) -> Result<Value> {
         "Decode mismatch or draft changed"
     );
     let mut images = data.chunks_exact(w * h * 3);
-    let mut tracker = Tracker::new(&p, req.first, rect, images.next().unwrap())?;
-    for frame in images {
-        if !tracker.step(frame)? {
-            break;
+    let mut tracker = Guided::new(&p, req.first, rect, images.next().unwrap(), req.recover)?;
+    let mut next = guides.into_iter().peekable();
+    let mut active = true;
+    for (i, frame) in images.enumerate() {
+        if next
+            .peek()
+            .is_some_and(|g| g.frame == req.first + 1 + i as u64)
+        {
+            tracker.correct(&p, next.next().unwrap(), frame)?;
+            active = true;
+        } else if active {
+            active = tracker.step(frame)?;
+            if !active && next.peek().is_none() {
+                break;
+            }
         }
     }
-    let path = tracker.path;
-    let count = path.points.len();
+    let path = &tracker.report;
+    let count = path.path.points.len();
     ensure!(
         count > 1,
         "Lost subject on frame {}. Choose a more distinctive detail",
         req.first + 1
     );
-    let ops = path.edits(&p, &req.source, &req.id, output)?;
+    let ops = tracker.edits(&p, &req.source, &req.id, output)?;
     write_new(&req.edits, &ops)?;
     Ok(
-        json!({"draft_sha256":hash,"requested":req.frames,"tracked":count,"first_unmatched":path.stop.as_ref().map(|_|req.first+count as u64),"path":path}),
+        json!({"draft_sha256":hash,"requested":req.frames,"tracked":count-path.interpolated.len(),"covered":count,"first_unmatched":path.path.stop.as_ref().map(|_|req.first+count as u64),"path":path}),
     )
 }

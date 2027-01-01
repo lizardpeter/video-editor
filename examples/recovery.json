@@ -1,0 +1,166 @@
+{
+  "version": 1,
+  "width": 480,
+  "height": 270,
+  "duration": 480000,
+  "fps": {
+    "num": 30,
+    "den": 1
+  },
+  "assets": {
+    "field": {
+      "path": "Navy field",
+      "kind": "image",
+      "duration": 480000,
+      "generator": {
+        "width": 480,
+        "height": 270,
+        "fill": "linear_gradient",
+        "color_a": [
+          8,
+          15,
+          41,
+          255
+        ],
+        "color_b": [
+          35,
+          67,
+          98,
+          255
+        ]
+      }
+    },
+    "subject": {
+      "path": "Moving dot",
+      "kind": "image",
+      "duration": 480000,
+      "generator": {
+        "width": 80,
+        "height": 80,
+        "shape": "ellipse",
+        "fill": "linear_gradient",
+        "color_a": [
+          250,
+          134,
+          26,
+          255
+        ],
+        "color_b": [
+          255,
+          239,
+          150,
+          255
+        ]
+      }
+    }
+  },
+  "clips": [
+    {
+      "id": "field",
+      "asset": "field",
+      "start": 0,
+      "source_in": 0,
+      "duration": 480000,
+      "track": 0
+    },
+    {
+      "id": "dot",
+      "asset": "subject",
+      "start": 0,
+      "source_in": 0,
+      "duration": 480000,
+      "track": 1,
+      "scale_x": {
+        "default": 1,
+        "keys": [
+          {
+            "tick": 0,
+            "value": 0.2
+          },
+          {
+            "tick": 360000,
+            "value": 0.27
+          },
+          {
+            "tick": 472000,
+            "value": 0.27
+          }
+        ]
+      },
+      "scale_y": {
+        "default": 1,
+        "keys": [
+          {
+            "tick": 0,
+            "value": 0.2
+          },
+          {
+            "tick": 360000,
+            "value": 0.27
+          },
+          {
+            "tick": 472000,
+            "value": 0.27
+          }
+        ]
+      },
+      "x": {
+        "default": 0,
+        "keys": [
+          {
+            "tick": 0,
+            "value": -144
+          },
+          {
+            "tick": 472000,
+            "value": 144
+          }
+        ]
+      },
+      "y": {
+        "default": 0,
+        "keys": [
+          {
+            "tick": 0,
+            "value": 0,
+            "easing": {
+              "type": "sine_in_out"
+            }
+          },
+          {
+            "tick": 232000,
+            "value": -72,
+            "easing": {
+              "type": "sine_in_out"
+            }
+          },
+          {
+            "tick": 472000,
+            "value": 0
+          }
+        ]
+      },
+      "opacity": {
+        "default": 1,
+        "keys": [
+          {
+            "tick": 184000,
+            "value": 1
+          },
+          {
+            "tick": 192000,
+            "value": 0
+          },
+          {
+            "tick": 208000,
+            "value": 0
+          },
+          {
+            "tick": 216000,
+            "value": 1
+          }
+        ]
+      }
+    }
+  ]
+}

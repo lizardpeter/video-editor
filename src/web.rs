@@ -363,14 +363,14 @@ impl BrowserProject{
 }
 
 #[wasm_bindgen]
-pub struct SubjectTracker(crate::follow::Tracker);
+pub struct SubjectTracker(crate::follow::Guided);
 #[wasm_bindgen]
 impl SubjectTracker {
     pub fn step(&mut self, rgb: &[u8]) -> std::result::Result<bool, JsValue> {
         js(self.0.step(rgb))
     }
     pub fn path(&self) -> std::result::Result<String, JsValue> {
-        js(serde_json::to_string(&self.0.path).map_err(Into::into))
+        js(serde_json::to_string(&self.0.report).map_err(Into::into))
     }
 }
 #[wasm_bindgen]
@@ -380,14 +380,20 @@ impl BrowserProject {
         vec![w as u32,h as u32]
     }
     pub fn begin_tracking(&self, first: u32, rect: &str, rgb: &[u8]) -> std::result::Result<SubjectTracker, JsValue> {
+        self.begin_guided(first, rect, rgb, 0)
+    }
+    pub fn correct_tracking(&self, tracker: &mut SubjectTracker, guide: &str, rgb: &[u8]) -> std::result::Result<(), JsValue> {
+        js((|| tracker.0.correct(&self.project, serde_json::from_str(guide)?, rgb))())
+    }
+    pub fn begin_guided(&self, first: u32, rect: &str, rgb: &[u8], gap: u32) -> std::result::Result<SubjectTracker, JsValue> {
         js((|| {
             let rect = serde_json::from_str(rect)?;
-            Ok(SubjectTracker(crate::follow::Tracker::new(&self.project, first.into(), rect, rgb)?))
+            Ok(SubjectTracker(crate::follow::Guided::new(&self.project, first.into(), rect, rgb, gap as usize)?))
         })())
     }
     pub fn tracking_edits(&self, tracker: &SubjectTracker, source: &str, id: &str, output: &str) -> std::result::Result<String, JsValue> {
         js((|| {
-            let ops = tracker.0.path.edits(&self.project, source, id, serde_json::from_str(output)?)?;
+            let ops = tracker.0.edits(&self.project, source, id, serde_json::from_str(output)?)?;
             Ok(serde_json::to_string(&ops)?)
         })())
     }

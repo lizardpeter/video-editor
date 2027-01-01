@@ -1,4 +1,4 @@
-//! Translation tracking in the rendered canvas. Keep only two small templates.
+//! Guided translation tracking in the rendered canvas. Keep only two small templates.
 //! Accepted positions become ordinary editable timeline layers.
 use crate::{
     animation::{Curve, Easing, Keyframe, LayerMode, LayerSettings},
@@ -113,6 +113,7 @@ impl Patch {
 struct Accent {
     channel: usize,
     mass: f64,
+    recent_mass: f64,
     center: (f64, f64),
 }
 impl Accent {
@@ -145,6 +146,7 @@ impl Accent {
                 best = Some(Self {
                     channel,
                     mass,
+                    recent_mass: mass,
                     center: (x, y),
                 });
                 highest = inner;
@@ -247,16 +249,30 @@ impl Tracker {
         )
     }
     pub fn step(&mut self, data: &[u8]) -> Result<bool> {
+        self.attempt(data, 0)
+    }
+    fn attempt(&mut self, data: &[u8], gap: usize) -> Result<bool> {
         ensure!(
             self.path.stop.is_none()
                 && self.path.points.len() < LIMIT
                 && data.len() == self.w * self.h * 3,
             "Invalid tracking step"
         );
+        let dt = gap as i32 + 1;
+        let recovering = gap > 0;
+        let predict = |v: i32| v * dt;
+        let speed = |d: f64| (d / dt as f64).round().clamp(-14., 14.) as i32;
         if let Some(accent) = &mut self.accent {
-            let (x, y) = self.pos;
-            let left = (x + self.velocity.0).clamp(0, (self.w - self.bw) as i32) as usize;
-            let top = (y + self.velocity.1).clamp(0, (self.h - self.bh) as i32) as usize;
+            // Search around the observed color, preserving the user's offset in the
+            // output. Centering the search on an off-axis box clips the subject
+            // and compounds the centroid error during a turn.
+            let window = |center: f64, v: i32, extent: usize, limit: usize| {
+                (center + 0.5 + predict(v) as f64 - extent as f64 / 2.)
+                    .round()
+                    .clamp(0., (limit - extent) as f64) as usize
+            };
+            let left = window(accent.center.0, self.velocity.0, self.bw, self.w);
+            let top = window(accent.center.1, self.velocity.1, self.bh, self.h);
             let (mass, cx, cy) =
                 Accent::measure(accent.channel, data, self.w, [left, top, self.bw, self.bh]);
             let ratio = mass / accent.mass;
@@ -270,21 +286,16 @@ impl Tracker {
             };
             let (a, b) = (self.path.size[0] / 2., self.path.size[1] / 2.);
             if !(0.5..=1.9).contains(&ratio)
-                || dx.abs().max(dy.abs()) > 32.
+                || (recovering && !(0.75..=1.33).contains(&(mass / accent.recent_mass)))
+                || dx.abs().max(dy.abs()) > 32. * dt as f64
                 || !(a..=1. - a).contains(&next.x)
                 || !(b..=1. - b).contains(&next.y)
             {
                 self.path.stop = Some("Color area changed or left the frame".into());
                 return Ok(false);
             }
-            self.velocity = (
-                (dx.round() as i32).clamp(-14, 14),
-                (dy.round() as i32).clamp(-14, 14),
-            );
-            self.pos = (
-                ((next.x - a) * self.w as f64).round() as i32,
-                ((next.y - b) * self.h as f64).round() as i32,
-            );
+            self.velocity = (speed(dx), speed(dy));
+            accent.recent_mass = mass;
             accent.center = (cx, cy);
             self.path.points.push(next);
             return Ok(true);
@@ -292,7 +303,8 @@ impl Tracker {
         let pixels = self.channel.project(data);
         let data = &pixels[..];
         let (x, y) = self.pos;
-        let (cx, cy) = (x + self.velocity.0, y + self.velocity.1);
+        let cx = (x + predict(self.velocity.0)).clamp(0, (self.w - self.bw) as i32);
+        let cy = (y + predict(self.velocity.1)).clamp(0, (self.h - self.bh) as i32);
         let mut matches = Vec::with_capacity(37 * 37);
         for j in (cy - 18).max(0)..=(cy + 18).min((self.h - self.bh) as i32) {
             for i in (cx - 18).max(0)..=(cx + 18).min((self.w - self.bw) as i32) {
@@ -310,7 +322,11 @@ impl Tracker {
                 && ((u - i).unsigned_abs() as usize > (self.bw / 3).max(3)
                     || (v - j).unsigned_abs() as usize > (self.bh / 3).max(3))
         });
-        let reason = if recent < 0.68 || anchor < 0.28 || score < 0.61 {
+        let reason = if recent < 0.68
+            || anchor < 0.28
+            || score < 0.61
+            || (recovering && (anchor < 0.72 || recent < 0.8))
+        {
             Some("Lost contrast or appearance changed")
         } else if ambiguous {
             Some("Ambiguous match")
@@ -328,7 +344,7 @@ impl Tracker {
             score: score.min(1.),
         };
         self.prev = Patch::read(data, j as usize * self.w + i as usize, &self.offsets)?;
-        self.velocity = ((i - x).clamp(-14, 14), (j - y).clamp(-14, 14));
+        self.velocity = (speed((i - x) as f64), speed((j - y) as f64));
         self.pos = (i, j);
         self.path.points.push(point);
         Ok(true)
@@ -362,8 +378,19 @@ fn guard(c: &Clip) -> Edit {
 }
 impl Path {
     pub fn edits(&self, p: &Project, source: &str, id: &str, out: Output) -> Result<Vec<Edit>> {
+        self.sized_edits(p, source, id, out, &vec![self.size; self.points.len()])
+    }
+    fn sized_edits(
+        &self,
+        p: &Project,
+        source: &str,
+        id: &str,
+        out: Output,
+        sizes: &[[f64; 2]],
+    ) -> Result<Vec<Edit>> {
         let n = self.points.len();
         ensure!((2..=LIMIT).contains(&n), "Need at least two tracked frames");
+        ensure!(sizes.len() == n, "Missing tracking sizes");
         let [w, h] = self.size;
         ensure!(
             w > 0.
@@ -402,22 +429,23 @@ impl Path {
         let end = end.min(src.end().unwrap());
         let mut ops = vec![guard(src)];
         let mut tracks = vec![];
-        let mut add = |property, mode, origin: i64, eval: &dyn Fn(&Point) -> f64| -> Result<()> {
-            let mut keys = vec![];
-            for (i, pt) in self.points.iter().enumerate() {
-                keys.push(Keyframe {
-                    tick: p.fps.frame_tick(self.first + i as u64)? - origin,
-                    value: eval(pt),
-                    easing: Easing::Linear,
+        let mut add =
+            |property, mode, origin: i64, eval: &dyn Fn(&Point, [f64; 2]) -> f64| -> Result<()> {
+                let mut keys = vec![];
+                for (i, pt) in self.points.iter().enumerate() {
+                    keys.push(Keyframe {
+                        tick: p.fps.frame_tick(self.first + i as u64)? - origin,
+                        value: eval(pt, sizes[i]),
+                        easing: Easing::Linear,
+                    });
+                }
+                tracks.push(MotionLayerTrack {
+                    property,
+                    mode,
+                    keys,
                 });
-            }
-            tracks.push(MotionLayerTrack {
-                property,
-                mode,
-                keys,
-            });
-            Ok(())
-        };
+                Ok(())
+            };
         let mut settings = LayerSettings {
             name: "Subject track".into(),
             ..Default::default()
@@ -431,12 +459,20 @@ impl Path {
                 );
                 ops.push(guard(dst));
                 let first = self.points[0];
-                add(Property::X, LayerMode::Add, dst.start, &|v| {
+                add(Property::X, LayerMode::Add, dst.start, &|v, _| {
                     (v.x - first.x) * p.width as f64
                 })?;
-                add(Property::Y, LayerMode::Add, dst.start, &|v| {
+                add(Property::Y, LayerMode::Add, dst.start, &|v, _| {
                     (v.y - first.y) * p.height as f64
                 })?;
+                if sizes.iter().any(|v| *v != self.size) {
+                    add(Property::ScaleX, LayerMode::Multiply, dst.start, &|_, s| {
+                        s[0] / w
+                    })?;
+                    add(Property::ScaleY, LayerMode::Multiply, dst.start, &|_, s| {
+                        s[1] / h
+                    })?;
+                }
                 target
             }
             Output::Spotlight { track, .. } | Output::Cover { track } => {
@@ -492,18 +528,30 @@ impl Path {
                     asset: Asset::generated("Tracked matte".into(), end - start, g),
                 });
                 ops.push(Edit::AddClip { clip: c });
-                add(Property::MaskLeft, LayerMode::Override, start, &|v| {
-                    v.x - w / 2.
-                })?;
-                add(Property::MaskRight, LayerMode::Override, start, &|v| {
-                    v.x + w / 2.
-                })?;
-                add(Property::MaskTop, LayerMode::Override, start, &|v| {
-                    v.y - h / 2.
-                })?;
-                add(Property::MaskBottom, LayerMode::Override, start, &|v| {
-                    v.y + h / 2.
-                })?;
+                add(
+                    Property::MaskLeft,
+                    LayerMode::Override,
+                    start,
+                    &|v, [w, _]| v.x - w / 2.,
+                )?;
+                add(
+                    Property::MaskRight,
+                    LayerMode::Override,
+                    start,
+                    &|v, [w, _]| v.x + w / 2.,
+                )?;
+                add(
+                    Property::MaskTop,
+                    LayerMode::Override,
+                    start,
+                    &|v, [_, h]| v.y - h / 2.,
+                )?;
+                add(
+                    Property::MaskBottom,
+                    LayerMode::Override,
+                    start,
+                    &|v, [_, h]| v.y + h / 2.,
+                )?;
                 settings.hold_after = true;
                 id.into()
             }
@@ -517,5 +565,139 @@ impl Path {
         let mut trial = p.clone();
         trial.apply(&ops)?;
         Ok(ops)
+    }
+}
+
+/// Absolute, zero-based correction frame and normalized canvas rectangle.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Guide {
+    pub frame: u64,
+    pub rect: [f64; 4],
+}
+
+/// The exported path stays contiguous. Missing samples are never emitted
+/// unless a later measurement or an explicit guide closes the gap.
+#[derive(Serialize)]
+pub struct Report {
+    #[serde(flatten)]
+    pub path: Path,
+    pub sizes: Vec<[f64; 2]>,
+    pub guides: Vec<Guide>,
+    pub interpolated: Vec<u64>,
+    pub recovered: Vec<u64>,
+}
+
+pub struct Guided {
+    tracker: Tracker,
+    next: u64,
+    max_gap: usize,
+    pub report: Report,
+}
+
+impl Guided {
+    pub fn new(
+        p: &Project,
+        first: u64,
+        rect: [f64; 4],
+        data: &[u8],
+        max_gap: usize,
+    ) -> Result<Self> {
+        ensure!(max_gap <= 12, "Recovery must be 0–12 frames");
+        let tracker = Tracker::new(p, first, rect, data)?;
+        let report = Report {
+            path: tracker.path.clone(),
+            sizes: vec![tracker.path.size],
+            guides: vec![Guide { frame: first, rect }],
+            interpolated: vec![],
+            recovered: vec![],
+        };
+        Ok(Self {
+            tracker,
+            next: first.checked_add(1).context("Frame overflow")?,
+            max_gap,
+            report,
+        })
+    }
+
+    /// False means stop, unless the caller has a later explicit guide.
+    pub fn step(&mut self, data: &[u8]) -> Result<bool> {
+        let path = &self.report.path;
+        ensure!(
+            self.next - path.first < LIMIT as u64,
+            "Tracking limit reached"
+        );
+        let gap = (self.next - path.first) as usize - path.points.len();
+        if gap > self.max_gap {
+            return Ok(false);
+        }
+        // Failed attempts leave the templates and velocity untouched.
+        self.tracker.path.stop = None;
+        if !self.tracker.attempt(data, gap)? {
+            if gap == 0 {
+                self.report.path.stop = self.tracker.path.stop.clone();
+            }
+            self.next += 1;
+            return Ok(gap < self.max_gap);
+        }
+        if gap > 0 {
+            self.report.recovered.push(self.next);
+        }
+        self.append(self.next, *self.tracker.path.points.last().unwrap());
+        Ok(true)
+    }
+
+    pub fn correct(&mut self, p: &Project, guide: Guide, data: &[u8]) -> Result<()> {
+        let first = self.report.path.first;
+        ensure!(
+            guide.frame >= self.next && guide.frame - first < LIMIT as u64,
+            "Correction must be later and inside the tracking range"
+        );
+        let tracker = Tracker::new(p, guide.frame, guide.rect, data)?;
+        self.tracker = tracker;
+        self.append(guide.frame, self.tracker.path.points[0]);
+        // Interpolate scale between explicit guides, holding the last size
+        // until a new guide is committed. Never infer zoom from color mass.
+        let start = (self.report.guides.last().unwrap().frame - first) as usize;
+        let end = (guide.frame - first) as usize;
+        let sizes = &mut self.report.sizes;
+        let from = sizes[start];
+        let to = sizes[end];
+        for (i, size) in sizes[start + 1..end].iter_mut().enumerate() {
+            let t = (i + 1) as f64 / (end - start) as f64;
+            *size = std::array::from_fn(|j| from[j] + t * (to[j] - from[j]));
+        }
+        self.report.guides.push(guide);
+        Ok(())
+    }
+
+    fn append(&mut self, frame: u64, pt: Point) {
+        let r = &mut self.report;
+        let last = *r.path.points.last().unwrap();
+        let start = r.path.first + r.path.points.len() as u64 - 1;
+        for f in start + 1..frame {
+            let t = (f - start) as f64 / (frame - start) as f64;
+            r.interpolated.push(f);
+            r.path.points.push(Point {
+                x: last.x + t * (pt.x - last.x),
+                y: last.y + t * (pt.y - last.y),
+                score: 0.,
+            });
+            r.sizes.push(self.tracker.path.size);
+        }
+        r.path.points.push(pt);
+        r.sizes.push(self.tracker.path.size);
+        r.path.stop = None;
+        self.next = frame + 1;
+    }
+
+    pub fn edits(&self, p: &Project, source: &str, id: &str, out: Output) -> Result<Vec<Edit>> {
+        ensure!(
+            self.report.interpolated.is_empty() || !matches!(out, Output::Cover { .. }),
+            "A cover cannot bridge unobserved frames. Mark each missing frame or split the pass."
+        );
+        self.report
+            .path
+            .sized_edits(p, source, id, out, &self.report.sizes)
     }
 }

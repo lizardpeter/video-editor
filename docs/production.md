@@ -77,7 +77,27 @@ video-editor check-edits examples/follow.json matte.json
 
 Use a current full-length render with matching cadence, framing and frame count. A matching clock alone cannot verify content. The rectangle uses normalized canvas left, top, width and height. First is an absolute zero-based frame. Stay within a single visible source shot for 2–600 frames. Use an empty track above it, add `--cover` for a rectangle or replace `--track 2` with `--attach overlay-id`. Check the path and apply to a copy using the checked revision. A partial result ends before the first unmatched frame. Start another pass there if needed.
 
-The shared Rust tracker compares a fixed-size patch with the initial and previous views, using brightness or a color difference. For a strong isolated color it can instead follow the center of that color. It measures translation on a 320-pixel long edge. It does not infer a silhouette, rotation or scale. Repetitive textures, occlusion, cuts and abrupt movements can stop or mislead it. The browser analyzes composited frames directly. Compression and resizing can change the match in an encoded draft.
+### Recover a subject and guide scale
+
+The shared Rust tracker compares the previous and original patches in brightness or color on a 320-pixel long edge. For a strong isolated color it follows the centroid, keeping the box offset separate from the search window. It measures translation. Repetitive textures, rotation, cuts, occlusion and rapid motion can still fool it. Browser analysis uses composited frames. Compression and resizing can change draft matches.
+
+- **Retry frames** defaults to zero. Choose 1–12 to look for a strong match after a short loss. The tracker predicts from the last velocity. A successful match closes the gap with a straight line. An unresolved tail ends at the last match. Amber segments mark estimated positions. Opaque covers reject gaps.
+- To correct drift, enter a later absolute frame under **Inspect frame** and click **Inspect**. Drag a new box to save a correction. Repeat for other frames and click **Track forward** again. Click **Remove** with a frame number to delete a correction. **Return to start** exits inspection without adding a box. **Load frame** clears the pass.
+- Each correction starts a fresh search from that frame, even after a stop. It can bridge a longer gap than the retry limit. Check every estimated frame. Add a guide before an abrupt change if you need a steady size until then. Width and height interpolate independently between boxes and hold after the last one. Attached overlays multiply their own scale by those ratios. Keep the same aspect ratio for uniform zoom. The tracker does not estimate depth or outline a subject.
+
+Try [the recovery example](../examples/recovery.json). It hides a growing target on frames 24–26. Frame 45 provides a new size. Save the following as guides.json. Use a strictly increasing list inside the requested range, excluding the initial frame.
+
+```json
+[{"frame":45,"rect":[0.553,0.15,0.21,0.4]}]
+```
+
+```sh
+video-editor render examples/recovery.json recovery.mp4 --acceleration cpu
+video-editor track-subject examples/recovery.json recovery.mp4 move.json --source dot --first 0 --frames 60 --rect 0.12,0.35,0.16,0.30 --track 2 --id light --recover 3 --guides guides.json > report.json
+video-editor check-edits examples/recovery.json move.json
+```
+
+In this example expect 57 tracked and 60 covered frames. The report counts explicit guide frames as tracked. Inspect path.interpolated for estimated frames (score zero), path.recovered for automatic restarts, path.guides for explicit boxes including the initial one and path.sizes for output dimensions. first_unmatched identifies the start of any unresolved tail. Keep the report alongside the editable project to reproduce the pass.
 
 ## Motion and compositing
 
