@@ -9,3 +9,4 @@
 /web/node_modules/
 
 *.render-cache/
+/web/roto-runtime/

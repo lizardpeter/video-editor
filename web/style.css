@@ -70,3 +70,18 @@ h2{font-size:12px;font-weight:650;margin:0 0 10px}.media-actions{display:flex;fl
 .shot-tools label:has(select) {flex-basis:100%}
 .shot-tools input,.shot-tools select {box-sizing:border-box;min-width:0;width:100%}
 .track-box {display:block;width:100%;height:auto;max-width:320px;cursor:crosshair;touch-action:none;background:#10131a;border-radius:5px;margin:6px auto}
+
+/* Source-space mask editor */
+.roto{width:min(810px,96vw);max-height:94vh;padding:0;background:#202125;color:var(--text);border:1px solid #55575d;border-radius:10px;box-shadow:0 24px 100px #000a}
+.roto::backdrop{background:#06070ac9}
+.roto-bar{display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:10px 15px;border-bottom:1px solid var(--line)}
+.roto-bar strong{font-size:15px;margin-right:6px}
+.roto-bar label{display:inline-flex;align-items:center;gap:4px}
+.roto-bar button[aria-pressed=true]{background:#114b45;color:#96f5da;border-color:#419d8c}
+.roto-bar input[type=range]{width:95px;accent-color:#70e6c5}
+.roto-bar input[type=number]{width:76px}
+.roto-bar:first-child button,.roto-bar:last-child button,.roto-bar select[aria-label="Mask view"]{margin-left:auto}
+.roto .hint{margin:0;padding:10px 15px;background:#282a2f;color:#c4ccd4}
+.roto-stage{display:grid;place-items:center;background:#101114;padding:12px}
+.roto-stage canvas{height:auto;max-width:100%;cursor:crosshair;touch-action:none;background:repeating-conic-gradient(#393a3e 0 25%,#2d2e32 0 50%) 50% / 18px 18px}
+.roto-stage[inert]{cursor:progress}

@@ -2,6 +2,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "stage-roto": "node stage-roto.mjs",
     "test": "node smoke.mjs",
     "stage-ffmpeg": "node stage-ffmpeg.mjs",
     "stage-mp4": "esbuild mp4-entry.mjs --bundle --minify --legal-comments=external --format=esm --outfile=mp4-mux.js"
@@ -11,6 +12,7 @@
     "esbuild": "0.25.12"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "0.10.35",
     "@ffmpeg/core": "0.12.10",
     "mediabunny": "1.66.5"
   }

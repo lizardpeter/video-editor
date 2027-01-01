@@ -6,9 +6,10 @@ use std::io::Cursor;
 pub const LIMIT:usize=128*1024*1024;
 pub const MAX_FRAMES:usize=10000;
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
-pub enum Kind{Gif,Webp,Jxl}
+pub enum Kind{Gif,Webp,Jxl,Png}
 pub fn detect(bytes:&[u8])->Option<Kind>{
- if bytes.starts_with(b"GIF87a")||bytes.starts_with(b"GIF89a"){Some(Kind::Gif)}
+ if bytes.starts_with(b"\x89PNG\r\n\x1a\n"){Some(Kind::Png)}
+ else if bytes.starts_with(b"GIF87a")||bytes.starts_with(b"GIF89a"){Some(Kind::Gif)}
  else if bytes.get(..4)==Some(b"RIFF")&&bytes.get(8..12)==Some(b"WEBP")&&bytes.get(12..16)==Some(b"VP8X")&&bytes.get(20).is_some_and(|v|v&2!=0){Some(Kind::Webp)}
  else if bytes.starts_with(&[0xff,0x0a])||bytes.starts_with(b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a"){Some(Kind::Jxl)}
  else{None}
@@ -17,8 +18,17 @@ pub struct Animation{frames:Vec<RgbaImage>,ends:Vec<i64>}
 impl Animation{
  pub fn decode(bytes:&[u8])->Result<Self>{
   ensure!(bytes.len()<=LIMIT,"Animated image input exceeds 128 MiB");
-  let kind=detect(bytes).context("Not a portable GIF/WebP/JPEG XL image")?;
+  let kind=detect(bytes).context("Not a portable PNG/GIF/WebP/JPEG XL image")?;
   let limits=||{let mut l=image::Limits::default();l.max_image_width=Some(16384);l.max_image_height=Some(16384);l.max_alloc=Some(LIMIT as u64);l};
+  // The minimal FFmpeg SDK can lack zlib. Preserve straight PNG alpha in Rust.
+  if kind==Kind::Png{
+   let d=image::codecs::png::PngDecoder::with_limits(Cursor::new(bytes),limits())?;
+   let (w,h)=d.dimensions();
+   ensure!(w>0&&h>0&&u64::from(w)*u64::from(h)*4<=LIMIT as u64,"PNG exceeds decoded image limit");
+   if d.is_apng()? {anyhow::bail!("Animated PNG requires conversion to WebP")}
+   let frame=image::DynamicImage::from_decoder(d)?.to_rgba8();
+   return Ok(Self{frames:vec![frame],ends:vec![5*crate::TICKS_PER_SECOND]})
+  }
   if kind==Kind::Jxl{
    let mut d=jxl_oxide::integration::JxlDecoder::new(Cursor::new(bytes))?;
    d.set_limits(limits())?;let (w,h)=d.dimensions();
@@ -33,7 +43,7 @@ impl Animation{
   let bytes=normalized.as_deref().unwrap_or(bytes);
   let (dimensions,frames)=match kind{
    Kind::Gif=>{let mut d=image::codecs::gif::GifDecoder::new(Cursor::new(bytes))?;d.set_limits(limits())?;(d.dimensions(),d.into_frames())},
-   Kind::Jxl=>unreachable!(),
+   Kind::Jxl|Kind::Png=>unreachable!(),
    Kind::Webp=>{let mut d=image::codecs::webp::WebPDecoder::new(Cursor::new(bytes))?;d.set_limits(limits())?;ensure!(d.has_animation(),"WebP is not animated");d.set_background_color(image::Rgba([0,0,0,0]))?;(d.dimensions(),d.into_frames())}
   };
   let size=u64::from(dimensions.0)*u64::from(dimensions.1)*4;
@@ -72,6 +82,13 @@ pub fn open(path:&std::path::Path)->Result<Option<Animation>>{
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test]fn png_preserves_straight_alpha(){
+  let mut data=Cursor::new(Vec::new());
+  let img=RgbaImage::from_pixel(8,4,image::Rgba([17,89,213,101]));
+  img.write_to(&mut data,image::ImageFormat::Png).unwrap();
+  let a=Animation::decode(data.get_ref()).unwrap();
+  assert_eq!(a.frame(0),&img);
+ }
  #[test]fn jpeg_xl_signature_and_alpha(){
   // Generated 4x4 lossless RGBA fixture. First pixel red at half opacity,
   // second pixel opaque blue, remaining pixels transparent.

@@ -37,7 +37,7 @@ jobs:
           path: ~/.cargo/bin/wasm-bindgen*
           key: wasm-bindgen-cli-${{ runner.os }}-${{ hashFiles('Cargo.toml') }}
       - run: bash scripts/build-web.sh
-      - run: cd web && npm install && npx playwright install --with-deps chromium
+      - run: cd web && npm install && npm run stage-roto && npx playwright install --with-deps chromium
       - run: |
           curl --fail --location --retry 3 https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.015/NotoSans-v2.015.zip -o /tmp/editor-fonts.zip
           unzip -q /tmp/editor-fonts.zip -d /tmp/editor-fonts
@@ -60,6 +60,7 @@ jobs:
           node rhythm-smoke.mjs
           node cut-smoke.mjs
           node follow-smoke.mjs
+          node roto-smoke.mjs
           node title-smoke.mjs
           node workspace-smoke.mjs
       - uses: actions/upload-artifact@v4

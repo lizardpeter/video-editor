@@ -24,7 +24,7 @@ jobs:
           path: ~/.cargo/bin/wasm-bindgen*
           key: wasm-bindgen-cli-${{ runner.os }}-${{ hashFiles('Cargo.toml') }}
       - run: bash scripts/build-web.sh
-      - run: cd web && npm install && npm run stage-ffmpeg && npm run stage-mp4 && npx playwright install --with-deps chromium
+      - run: cd web && npm install && npm run stage-roto && npm run stage-ffmpeg && npm run stage-mp4 && npx playwright install --with-deps chromium
       - run: |
           python3 -m http.server 8080 > /tmp/video-editor-http.log 2>&1 &
           server=$!
@@ -45,6 +45,7 @@ jobs:
           node rhythm-smoke.mjs
           node cut-smoke.mjs
           node follow-smoke.mjs
+          node roto-smoke.mjs
           node title-smoke.mjs
           node workspace-smoke.mjs
       - run: bash scripts/package-web.sh

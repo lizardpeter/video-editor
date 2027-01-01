@@ -99,7 +99,7 @@ impl Session{
                 RgbaImage::from_raw(f.width(),f.height(),f.rgba().to_vec()).context("Invalid frame buffer")?
                 }
             };
-            let img=if c.effects.is_empty(){img}else{crate::effects::process(img,&c.effects,local)?};
+            let img=c.filter_source(img,local)?;
             let img=if let Some(pin)=&c.surface {
                 crate::surface::project(img,p.width,p.height,pin,local,c.sampling)?
             }else{img};

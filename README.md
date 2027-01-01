@@ -2,6 +2,8 @@
 
 [Short-form production](docs/production.md) covers reference analysis, beat editing, effects, cached drafts, tracking, 3D titles and export checks.
 
+[Rotoscope an object](docs/production.md#rotoscope-an-object) directly in the browser with click selection, paint corrections and forward or backward tracking.
+
 [Put titles behind people](docs/production.md#put-a-title-behind-a-person) with optional local AI cutouts and editable timeline layers.
 
 Native Rust video editor for humans and AI agents. Read-only media references, non-destructive versioned JSON projects, atomic edit batches, deterministic timeline and animation curves, native desktop timeline/inspector, still-frame preview and MP4 render.

@@ -74,7 +74,8 @@ PY
 "$bin" new alpha-project.json --width 16 --height 16 --seconds 1
 "$bin" import alpha-project.json alpha alpha.png
 "$bin" add-clip alpha-project.json alpha-clip alpha --duration 240000
-"$bin" apply alpha-project.json <(printf '%s' '[{"op":"set_transparent","transparent":true}]')
+printf '%s' '[{"op":"set_transparent","transparent":true}]' > smoke-edits.json
+"$bin" apply alpha-project.json smoke-edits.json
 "$bin" preview alpha-project.json alpha-preview.png --acceleration cpu
 "$bin" render-alpha alpha-project.json alpha.mov --acceleration cpu
 "$bin" media-report alpha.mov > alpha-container.json
@@ -84,7 +85,8 @@ python3 -c 'import json; assert json.load(open("alpha-container.json"))["contain
 "$bin" new roundtrip-webp.json --width 16 --height 16 --seconds 1
 "$bin" import roundtrip-webp.json webp alpha.webp
 "$bin" add-clip roundtrip-webp.json webp-clip webp --duration 240000
-"$bin" apply roundtrip-webp.json <(printf '%s' '[{"op":"set_transparent","transparent":true}]')
+printf '%s' '[{"op":"set_transparent","transparent":true}]' > smoke-edits.json
+"$bin" apply roundtrip-webp.json smoke-edits.json
 "$bin" preview roundtrip-webp.json webp-roundtrip.png --acceleration cpu
 cmp alpha-preview.png webp-roundtrip.png
 if "$bin" render alpha-project.json forbidden.mp4 --acceleration cpu; then exit 1; fi
@@ -115,7 +117,8 @@ for ext in gif webp; do
   "$bin" new "timed-$ext.json" --width 4 --height 4 --seconds 1
   "$bin" import "timed-$ext.json" timed "timed.$ext"
   "$bin" add-clip "timed-$ext.json" timed-clip timed --duration 72000
-  "$bin" apply "timed-$ext.json" <(printf '%s' '[{"op":"set_transparent","transparent":true}]')
+  printf '%s' '[{"op":"set_transparent","transparent":true}]' > smoke-edits.json
+  "$bin" apply "timed-$ext.json" smoke-edits.json
   for frame in 0 3 8; do
     "$bin" preview "timed-$ext.json" "timed-$ext-$frame.png" --frame "$frame" --acceleration cpu
     "$ff" -v error -n -i "timed-$ext-$frame.png" -frames:v 1 -f rawvideo -pix_fmt rgba "timed-$ext-$frame.rgba"
@@ -124,7 +127,8 @@ done
 "$bin" new still-project.json --width 4 --height 4 --seconds 1
 "$bin" import still-project.json still still.jxl
 "$bin" add-clip still-project.json still-clip still --duration 240000
-"$bin" apply still-project.json <(printf '%s' '[{"op":"set_transparent","transparent":true}]')
+printf '%s' '[{"op":"set_transparent","transparent":true}]' > smoke-edits.json
+"$bin" apply still-project.json smoke-edits.json
 "$bin" preview still-project.json still-preview.png --acceleration cpu
 "$ff" -v error -n -i still-preview.png -frames:v 1 -f rawvideo -pix_fmt rgba still-preview.rgba
 python3 - <<'PY'
@@ -218,7 +222,8 @@ sha256sum -c agent-before.sha256
 
 # Master DSP must operate on the real mixed signal, before output saturation.
 cp project.json master-project.json
-"$bin" apply master-project.json <(printf '%s' '[{"op":"set_gain","id":"clip","gain":32},{"op":"set_master_audio","settings":{"eq":[{"hz":440,"q":1,"gain_db":6}],"compressor":{"enabled":true,"threshold_db":-18,"ratio":3,"attack_ms":1,"release_ms":80,"makeup_db":6},"limiter":{"enabled":true,"ceiling_db":-12,"release_ms":60}}}]')
+printf '%s' '[{"op":"set_gain","id":"clip","gain":32},{"op":"set_master_audio","settings":{"eq":[{"hz":440,"q":1,"gain_db":6}],"compressor":{"enabled":true,"threshold_db":-18,"ratio":3,"attack_ms":1,"release_ms":80,"makeup_db":6},"limiter":{"enabled":true,"ceiling_db":-12,"release_ms":60}}}]' > smoke-edits.json
+"$bin" apply master-project.json smoke-edits.json
 "$bin" mix-audio master-project.json master.wav
 "$bin" audit-audio master-project.json --window-ms 250 > master-audit.json
 "$bin" audit-audio master-project.json --start 60000 --end 120000 --window-ms 250 > master-range.json
@@ -258,7 +263,8 @@ PY
 sha256sum -c agent-before.sha256
 # Marked export must leave the original timeline and source unchanged.
 cp project.json marked-project.json
-"$bin" apply marked-project.json <(printf '%s' '[{"op":"set_timeline_range","range":{"start":60000,"end":180000}}]')
+printf '%s' '[{"op":"set_timeline_range","range":{"start":60000,"end":180000}}]' > smoke-edits.json
+"$bin" apply marked-project.json smoke-edits.json
 sha256sum marked-project.json > marked-before.sha256
 "$bin" render marked-project.json marked.mp4 --marked --acceleration cpu
 "$bin" mix-audio marked-project.json marked.wav --marked
@@ -329,14 +335,16 @@ PY
 cmp caption-preview.png tts-preview.png
 
 # Moving the source clip also moves its projected captions; trimming is reversible.
-"$bin" apply tts-project.json <(printf '%s' '[{"op":"trim_clip","id":"clip","source_in":60000,"duration":120000}]')
+printf '%s' '[{"op":"trim_clip","id":"clip","source_in":60000,"duration":120000}]' > smoke-edits.json
+"$bin" apply tts-project.json smoke-edits.json
 python3 - <<'PY'
 import json
 p=json.load(open('tts-project.json'))
 assert len(p['caption_links'])==2
 assert [w['text'] for c in p['captions'] for w in c['words']]==['TWO','THREE']
 PY
-"$bin" apply tts-project.json <(printf '%s' '[{"op":"trim_clip","id":"clip","source_in":0,"duration":240000}]')
+printf '%s' '[{"op":"trim_clip","id":"clip","source_in":0,"duration":240000}]' > smoke-edits.json
+"$bin" apply tts-project.json smoke-edits.json
 "$bin" preview tts-project.json tts-restored.png --frame 15 --acceleration cpu
 cmp tts-restored.png caption-preview.png
 

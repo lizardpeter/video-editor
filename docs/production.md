@@ -128,6 +128,22 @@ Example edit batch for a muted video clip. The speed change holds both endpoints
 
 Accents require markers in the chosen clip. Choices include punch, flash, shake and spin. Use `set_effects` with an ordered array of kind, amount curve and optional phase. Effects include ripple, prism, push (zoom blur), key_green, sparks and extrude (simulated depth). Use [corner pins](surface-pin.md) for perspective and [animation layers](animation.md) for independent motion.
 
+### Rotoscope an object
+
+In the web editor select a visual clip and open **Inspector → Rotoscope • Object mask → Open rotoscope**. The canvas shows the source before grading, effects, transforms or titles.
+
+1. Choose **Select** and click a distinctive part of the object. Inspect the green overlay, isolated cutout or black and white matte. A new selection replaces the mask on that frame.
+2. Use **Paint in** and **Paint out** to fix the outline. **Undo stroke** reverses a change on the current frame. Set **Steps**, then track forward or backward. The tracker follows the clicked detail and brush strokes with local RGB patch matching. MediaPipe MagicTouch estimates a fresh silhouette each frame. Inspect fast hands, occlusions and nearby similar objects. Low overlap stops the pass before accepting a suspect frame. **Stop** keeps completed frames in the dialog.
+3. Step through frames to review. Brush edits on a reviewed frame affect that frame alone. To propagate a new correction, select the object again, brush, then track from there. A new pass replaces any masks it crosses. Avoid long passes across cuts.
+4. Choose **New foreground layer** for a silent copy above the other tracks. Put an editable title between this copy and the original. Unmasked frames on the copy default to transparent. For a direct cutout use **Mask selected clip**. **Invert** keeps the background and leaves a hole where the object was. Place a different image underneath to fill the hole.
+5. **Apply masks** saves the edit as one undoable transaction. Select the resulting clip to edit or remove its masks. Save the project and keep the original media. The JSON stores the masks, so reopening, scrubbing and native-media export do not need the model. Changing a shot to a different asset clears its masks.
+
+The model and runtime load on first selection from the editor origin. Frames stay in the browser. Selection needs WebGL 2 even with CPU inference. Manual painting is available without the model. New masks use up to 512 pixels on their long edge. The limits per clip are 600 windows, 96 Mi pixels total and 16 MiB of encoded mask data. Each pass can advance up to 300 frames. Split long shots before tracking.
+
+**Agent workflow.** Use the `set_roto` edit with clip `id` and a `roto` object containing `width`, `height`, `invert`, `passthrough` and `frames`. Clear it with `roto: null`. Each frame has inclusive `start` and exclusive `end` in source ticks (240,000 per second) and `alpha` containing zlib-compressed row-major 8-bit coverage encoded as hex. For example, Python can produce this field with `zlib.compress(mask.tobytes()).hex()` for a single-channel uint8 array. Use sorted non-overlapping windows. The Rust renderer bilinearly samples coverage and multiplies the existing source alpha before effects. This preserves the mask through trimming, splitting and retiming. Projects with masks require schema 4. Older native builds cannot render them.
+
+For a local web build run `npm install` and `npm run stage-roto` inside web after building WASM. Staging checks the model SHA-256. Supply a local copy via `ROTO_MODEL` for offline staging. The model is [MagicTouch float32 v1](https://ai.google.dev/edge/mediapipe/solutions/vision/interactive_segmenter).
+
 ### Put a title behind a person
 
 Use [person_matte.py](../scripts/person_matte.py) on a single constant-rate shot. It runs Robust Video Matting locally on CPU and writes a silent video with transparency. The original picture stays on the bottom track, editable lettering sits above it, and the cutout covers the lettering wherever a person moves in front. The model estimates visible people together. It cannot pick an individual in a crowd or reconstruct a hidden background.

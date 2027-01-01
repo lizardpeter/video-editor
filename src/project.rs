@@ -49,6 +49,8 @@ pub struct Clip {
     #[serde(default)]pub mask:crate::raster::Mask,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub surface:Option<crate::surface::SurfacePin>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub roto:Option<crate::roto::Matte>,
     #[serde(default,skip_serializing_if="Vec::is_empty")] pub effects:Vec<crate::effects::Effect>,
     #[serde(default,skip_serializing_if="Option::is_none")] pub ramp:Option<crate::effects::Ramp>,
 }
@@ -57,7 +59,7 @@ fn half()->f64{0.5}
 fn zero()->Curve{Curve::constant(0.0)}
 fn unit_curve()->Curve{Curve::constant(1.0)}
 impl Clip {
-    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,audio_effects:Default::default(),volume:unit_curve(),pan:zero(),fade_in:0,fade_out:0,fade_window:None,anchor_x:0.5,anchor_y:0.5,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero(),grade:Default::default(),blend:Default::default(),sampling:Default::default(),mask:Default::default(),surface:None,effects:vec![],ramp:None}}
+    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,audio_effects:Default::default(),volume:unit_curve(),pan:zero(),fade_in:0,fade_out:0,fade_window:None,anchor_x:0.5,anchor_y:0.5,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero(),grade:Default::default(),blend:Default::default(),sampling:Default::default(),mask:Default::default(),surface:None,roto:None,effects:vec![],ramp:None}}
     pub fn envelope(&self)->FadeWindow{self.fade_window.unwrap_or(FadeWindow{offset:0,duration:self.duration})}
     pub fn end(&self)->Option<i64>{self.start.checked_add(self.duration)}
     /// Stable group order (first occurrence by property, then layer stack).
@@ -297,6 +299,7 @@ pub enum Edit {
     SetBlend {id:String,blend:crate::color::BlendMode},
     SetSampling {id:String,sampling:crate::raster::Sampling},
     FlyToFullFrame {id:String},
+    SetRoto {id:String,roto:Option<crate::roto::Matte>},
     SetSurface {id:String,surface:Option<crate::surface::SurfacePin>},
     SetMask {id:String,kind:crate::raster::MaskKind,invert:bool},
     SetPosition {id:String,x:Curve,y:Curve},
@@ -326,7 +329,7 @@ impl Project {
     pub fn new(width:u32,height:u32,fps:Rate,duration:i64)->Self {Self{markers:vec![],version:1,width,height,fps,duration,timeline_range:None,transparent:false,motion_blur:Default::default(),assets:BTreeMap::new(),clips:vec![],tracks:BTreeMap::new(),ducking:vec![],master_audio:Default::default(),track_audio:BTreeMap::new(),captions:vec![],caption_links:BTreeMap::new()}}
     pub fn validate(&self)->Result<()> {
         crate::rhythm::validate(&self.markers,self.duration)?;
-        if !(1..=3).contains(&self.version) {bail!("Unsupported project version {}",self.version)}
+        if !(1..=4).contains(&self.version) {bail!("Unsupported project version {}",self.version)}
         if self.width==0 || self.height==0 || self.width%2!=0 || self.height%2!=0 || self.width>16384 || self.height>16384 {bail!("Canvas must have positive even dimensions at most 16384")}
         if self.fps.num==0 || self.fps.den==0 || self.fps.num as f64/self.fps.den as f64>240.0 || self.duration<=0 {bail!("Invalid frame rate or duration")}
         if let Some(r)=self.timeline_range{if r.start<0||r.end<=r.start||r.end>self.duration{bail!("Invalid timeline in/out range")}}
@@ -347,6 +350,10 @@ impl Project {
             let env=c.envelope();
             if env.offset<0||env.duration<=0||env.offset.checked_add(c.duration).is_none_or(|t|t>env.duration){bail!("Invalid audio envelope {}",c.id)}
             if c.id.is_empty()||!ids.insert(&c.id)||c.start<0||c.source_in<0||c.duration<=0||c.end().filter(|e|*e<=self.duration).is_none()||c.source_in.checked_add(c.duration).filter(|e|a.kind==MediaKind::Image||*e<=a.duration).is_none()||!c.gain.is_finite()||c.gain<0.0||c.gain>64.0||c.fade_in<0||c.fade_out<0||c.fade_in>env.duration||c.fade_out>env.duration||!(0.0..=1.0).contains(&c.anchor_x)||!(0.0..=1.0).contains(&c.anchor_y)||!c.x.valid()||!c.y.valid()||!c.scale_x.valid()||!c.scale_y.valid()||!c.opacity.valid()||!c.rotation.valid()||!c.grade.valid()||!c.mask.valid()||!c.volume.valid()||!c.pan.valid(){bail!("Invalid clip {}",c.id)}
+            if let Some(m)=&c.roto {
+                if self.version<4 || a.kind==MediaKind::Audio {bail!("Rotoscoping requires a visual clip and project version 4")}
+                m.validate()?;
+            }
             if c.ramp.is_some()||!c.effects.is_empty(){
                 if self.version<3 {bail!("Source effects require project version 3")}
                 c.validate_fx(a.kind,a.has_audio)?;
@@ -490,6 +497,7 @@ impl Project {
                     if c.surface.is_some(){bail!("Remove the existing corner pin before applying this preset")}
                     c.surface=Some(crate::surface::SurfacePin::fly(c.duration)?);
                 },
+                Edit::SetRoto{id,roto}=>p.clip_mut(id)?.roto=roto.clone(),
                 Edit::SetSurface{id,surface}=>p.clip_mut(id)?.surface=surface.clone(),
                 Edit::SetMask{id,kind,invert}=>{let c=p.clip_mut(id)?;c.mask.kind=*kind;c.mask.invert=*invert;},
                 Edit::SetAnchor{id,x,y}=>{let c=p.clip_mut(id)?;c.anchor_x=*x;c.anchor_y=*y;},
@@ -566,8 +574,9 @@ impl Project {
                 Edit::SetCaptionFont{id,font_id}=>{if let Some(l)=p.caption_links.get_mut(id){l.source.font_id=Some(font_id.clone());}else{p.captions.iter_mut().find(|c|&c.id==id).ok_or_else(||anyhow!("Unknown caption {id}"))?.font_id=Some(font_id.clone());}},
             }
         }
-        if (1..=3).contains(&p.version){
-            p.version=if p.clips.iter().any(|c|!c.effects.is_empty()||c.ramp.is_some()){3}
+        if (1..=4).contains(&p.version){
+            p.version=if p.clips.iter().any(|c|c.roto.is_some()){4}
+                else if p.clips.iter().any(|c|!c.effects.is_empty()||c.ramp.is_some()){3}
                 else if p.clips.iter().any(|c|c.surface.is_some()){2}else{1};
         }
         p.sync_captions()?;

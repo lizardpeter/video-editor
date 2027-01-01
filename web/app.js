@@ -15,6 +15,7 @@ import {mountTitle} from "./title-panel.js";
 import {mountTimeline,updateTimelinePlayhead} from "./timeline.js";
 import {mountWorkspace} from "./workspace.js";
 import {mountFollow} from "./follow.js";
+import {mountRoto} from "./roto-panel.js";
 import {mountShots} from "./shot-tools.js";
 import {mountEffects} from "./clip-fx.js";
 import {rhythmPanel,updateRhythm,clearRhythm} from "./rhythm.js";
@@ -180,7 +181,7 @@ function refresh(){
       const file=relink.files[0];
       stopPlayback();
       await bind(key,file,a.kind,el=>{
-        const duration=a.kind==="image"?a.duration:Math.floor(el.duration*T);
+        const duration=a.kind==="image"?a.duration:Math.round(el.duration*T);
         engine.apply(JSON.stringify([{op:"relink_asset",id:key,asset:{...a,path:file.name,duration}}]));
         clearHistory();projectGeneration++;saveDraft();
       });
@@ -199,6 +200,22 @@ function refresh(){
     edit,seek:seekFrame,tick:()=>Math.floor(frame*T*p.fps.den/p.fps.num),status});
   mountProperties($("inspect"),p,c,()=>Math.floor(frame*T*p.fps.den/p.fps.num),edit,status);
   if(p.assets[c.asset].kind!=="audio"){
+    mountRoto(section($("inspect"),"Rotoscope • Object mask"),{p,clip:c,edit,run:runTracking,
+      current:()=>frame,newId:()=>id("foreground"),valid:()=>generationAtMount===projectGeneration,
+      sourceTick:t=>{
+        const sample=JSON.parse(engine.plan_at(t)).find(s=>s.clip===c.id);
+        if(!sample)throw Error("Show the selected track to edit masks.");
+        return sample.source_tick;
+      },
+      readSource:async tick=>{
+        const a=p.assets[c.asset];
+        if(!a.generator){
+          if(!media.has(c.asset))throw Error("Relink "+a.path+" before masking.");
+          return read(media.get(c.asset),tick);
+        }
+        const bytes=generatedBytes(c.asset,a,tick),dv=new DataView(bytes.buffer,bytes.byteOffset,8);
+        return {src_width:dv.getUint32(0,true),src_height:dv.getUint32(4,true),rgba:bytes.subarray(8)};
+      }});
     mountFollow(section($("inspect"),"Track • Subject & mask"),{p,clip:c,engine,edit,seek:seekFrame,
       current:()=>frame,valid:()=>generationAtMount===projectGeneration,run:runTracking});
     mountShots(section($("inspect"),"Shot • Transition & source",!!c.effects?.some(f=>f.edge?.side==="out")),{p,clip:c,edit,status,seek:seekFrame});
@@ -540,7 +557,7 @@ async function runTracking(task){
       const {rgba}=await framePixels(f,generation,controller.signal);
       controller.signal.throwIfAborted();
       return rgba;
-    },status);
+    },status,controller.signal);
     controller.signal.throwIfAborted();
   }finally{
     exporting=null;cancel.hidden=true;cancel.textContent=old;
@@ -685,7 +702,7 @@ async function boot(){
   $("wav").onclick=()=>startAudioExport(true);
   async function importMedia(files){if(importing||exporting)return;importing=true;try{for(const file of files){try{
     const detected=await imageType(file),kind=detected?.animated?"video":detected||file.type.startsWith("image/")?"image":file.type.startsWith("audio/")?"audio":"video",key=id("asset"),el=await bind(key,file,kind);
-    const duration=kind==="image"?5*T:media.get(key)?.animation?.durationTicks??Math.floor(el.duration*T);let has_audio=kind==="audio",decoded=null;
+    const duration=kind==="image"?5*T:media.get(key)?.animation?.durationTicks??Math.round(el.duration*T);let has_audio=kind==="audio",decoded=null;
     if(kind==="video"&&!media.get(key)?.animation){try{decoded=await audio.decode(file);has_audio=true;}catch(e){console.warn("Browser could not probe video audio; use native media import for unsupported formats",e);}}
     edit([{op:"add_asset",id:key,asset:{path:file.name,kind,duration,has_audio}}]);if(has_audio)loadPeaks(key,decoded);}
     catch(e){status(String(e));}

@@ -57,3 +57,4 @@ pub mod loudness_plan;
 
 pub mod rhythm;
 pub mod effects;
+pub mod roto;

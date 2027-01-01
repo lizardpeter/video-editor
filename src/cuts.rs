@@ -237,6 +237,7 @@ pub(crate) fn replace(p: &mut Project, id: &str, asset: &str, source_in: i64) ->
         .iter_mut()
         .find(|c| c.id == id)
         .context("Missing shot")?;
+    if c.asset != asset { c.roto = None; }
     c.asset = asset.into();
     c.source_in = source_in;
     if new.has_audio {

@@ -52,7 +52,7 @@ impl BrowserProject{
             let c=self.project.clips.iter().find(|c|c.id==id).context("Missing clip")?;
             if t<c.start||t>=c.end().context("Invalid clip")?||sw==0||sh==0||sw>16384||sh>16384||rgba.len()!=sw as usize*sh as usize*4{bail!("Invalid source effect input")}
             let img=RgbaImage::from_raw(sw,sh,rgba).context("Invalid source")?;
-            Ok(crate::effects::process(img,&c.effects,t-c.start)?.into_raw())
+            Ok(c.filter_source(img,t-c.start)?.into_raw())
         })())
     }
     /// Surface coordinates use the current composition size, including a delivery variant.
@@ -397,4 +397,13 @@ impl BrowserProject {
             Ok(serde_json::to_string(&ops)?)
         })())
     }
+}
+
+#[wasm_bindgen]
+pub fn pack_mask(alpha:&[u8])->std::result::Result<String,JsValue>{
+    js(crate::roto::encode(alpha))
+}
+#[wasm_bindgen]
+pub fn unpack_mask(encoded:&str, pixels:u32)->std::result::Result<Vec<u8>,JsValue>{
+    js(crate::roto::decode(encoded,pixels as usize))
 }
