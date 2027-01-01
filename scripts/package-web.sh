@@ -10,7 +10,7 @@ root="dist/web"
 assets="assets/$build"
 mkdir -p "$root/$assets"
 cp web/*.js web/style.css "$root/$assets/"
-cp -a web/pkg web/roto-runtime web/ffmpeg-runtime "$root/$assets/"
+cp -a web/type web/pkg web/roto-runtime web/ffmpeg-runtime "$root/$assets/"
 cp web/mp4-mux.js.LEGAL.txt "$root/$assets/" 2>/dev/null || true
 cp web/node_modules/mediabunny/LICENSE "$root/$assets/mediabunny-LICENSE"
 rm -f "$root/$assets/pkg/.gitignore"

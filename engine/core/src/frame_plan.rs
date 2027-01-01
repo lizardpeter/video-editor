@@ -14,14 +14,14 @@ impl Sample {
         let scale=(cw as f64/sw as f64).min(ch as f64/sh as f64);
         let w=(sw as f64*scale*self.scale_x).round().clamp(1.0,16384.0) as u32;
         let h=(sh as f64*scale*self.scale_y).round().clamp(1.0,16384.0) as u32;
-        let (cos_q,sin_q)=crate::compositor::rotation_coefficients(self.rotation);
+        let (cos_q,sin_q)=crate::rotation::rotation_coefficients(self.rotation);
         // Keep the selected source-relative anchor fixed in the original fitted rectangle.
         // Compose a shifted rectangle, using the same quantized rotation as the renderer.
         let base_w=(sw as f64*scale).round().clamp(1.0,16384.0);
         let base_h=(sh as f64*scale).round().clamp(1.0,16384.0);
         let ax=self.anchor_x-0.5;let ay=self.anchor_y-0.5;
-        let cos=f64::from(cos_q)/f64::from(crate::compositor::ROT_Q);
-        let sin=f64::from(sin_q)/f64::from(crate::compositor::ROT_Q);
+        let cos=f64::from(cos_q)/f64::from(crate::rotation::ROT_Q);
+        let sin=f64::from(sin_q)/f64::from(crate::rotation::ROT_Q);
         let shift_x=ax*base_w-(cos*ax*f64::from(w)-sin*ay*f64::from(h));
         let shift_y=ay*base_h-(sin*ax*f64::from(w)+cos*ay*f64::from(h));
         let finite=|v:f64|if v.is_finite(){v.clamp(-500000.0,500000.0)}else{0.0};

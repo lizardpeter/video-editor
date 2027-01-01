@@ -16,10 +16,10 @@ export function mountRoto(root,api){
   node(root,"p",clip.roto?clip.roto.frames.length+" masks saved · "+(clip.roto.invert?"Background":"Foreground"):
     "Click a subject, refine its outline and place it in front of a title.","hint");
   button(root,clip.roto?"Edit masks":"Open rotoscope",()=>openPanel(api),"primary");
-  if(clip.roto)button(root,"Remove masks",()=>edit([{op:"set_roto",id:clip.id,roto:null}]));
+  if(clip.roto)button(root,"Remove masks",()=>api.clipAction(clip.id,{action:"clear_mask"}));
 }
 
-function openPanel({p,clip,current,valid,run,edit,readSource,sourceTick,newId}){
+function openPanel({p,clip,current,valid,run,edit,clipAction,readSource,sourceTick,newId}){
   const dialog=node(document.body,"dialog","","roto");
   dialog.setAttribute("aria-label","Rotoscope");
   dialog.onclose=()=>dialog.remove();
@@ -258,19 +258,8 @@ function openPanel({p,clip,current,valid,run,edit,readSource,sourceTick,newId}){
       if(brush)return;
       if(!valid()||!frames.length)throw Error("Select a subject first.");
       const roto={width:w,height:h,frames,invert:inverse.checked,passthrough:outside.value==="keep"};
-      const ops=[];
-      let id=clip.id;
-      if(destination.value==="copy"){
-        id=newId();
-        let track=Math.max(clip.track+2,...p.clips.map(c=>c.track+1));
-        while(p.tracks?.[track]?.locked||p.tracks?.[track]?.visible===false)track++;
-        // Do not copy linked narration, audio processing or paired transition metadata.
-        const copy={...clip,id,track,gain:0,roto};
-        delete copy.audio_effects;
-        copy.effects=(copy.effects??[]).map(({edge,...fx})=>fx);
-        ops.push({op:"add_clip",clip:copy});
-      }else ops.push({op:"set_roto",id,roto});
-      edit(ops);dialog.close();
+      clipAction(clip.id,{action:"mask",matte:roto,new_id:destination.value==="copy"?newId():null});
+      dialog.close();
     }catch(e){note.textContent=String(e)}
   }
   apply.disabled=undo.disabled=clear.disabled=back.disabled=forward.disabled=true;

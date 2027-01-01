@@ -14,6 +14,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libudev-dev libasound2-dev
       - run: sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - run: python3 scripts/check-architecture.py
+      - run: cargo test -p editor-base -p editor-core -p editor-interface
       - run: VE_TEST_VULKAN=1 cargo test --all-targets
       - run: cargo test --no-default-features --lib
       - run: cargo check --features desktop --all-targets

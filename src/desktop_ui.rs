@@ -1,24 +1,124 @@
 //! Native workspace presentation helpers. All edits go through the engine's typed API.
 use eframe::egui::{self,Color32,Pos2,Rect,Stroke,Vec2,Align2,FontId};
-use video_editor::{Clip,Asset,MediaKind,Edit,Property,Rate,TICKS_PER_SECOND,animation::{Curve,Keyframe,Easing}};
-pub fn theme(ctx:&egui::Context){
- let mut style=(*ctx.style()).clone();
- style.visuals=egui::Visuals::dark();
- style.visuals.panel_fill=Color32::from_rgb(34,35,38);style.visuals.window_fill=Color32::from_rgb(36,37,40);style.visuals.extreme_bg_color=Color32::from_rgb(16,17,19);
- style.visuals.widgets.noninteractive.bg_fill=Color32::from_rgb(39,40,43);
- style.visuals.widgets.inactive.bg_fill=Color32::from_rgb(48,49,52);
- style.visuals.widgets.hovered.bg_fill=Color32::from_rgb(66,67,70);
- style.visuals.widgets.active.bg_fill=Color32::from_rgb(106,79,46);
- style.visuals.selection.bg_fill=Color32::from_rgb(107,79,46);
- style.visuals.selection.stroke=Stroke::new(1.0_f32,Color32::from_rgb(237,169,85));
- style.spacing.item_spacing=Vec2::new(7.0,7.0);style.spacing.interact_size=Vec2::new(35.0,25.0);
- ctx.set_style(style);
+use video_editor::{Clip,Asset,MediaKind,Edit,Property,Rate,TICKS_PER_SECOND,animation::{Keyframe,Easing}};
+use editor_interface::palette;
+
+pub fn rgb(value: u32) -> Color32 {
+    Color32::from_rgb((value >> 16) as u8, (value >> 8) as u8, value as u8)
+}
+pub fn panel() -> egui::Frame {
+    egui::Frame::new()
+        .fill(rgb(palette::PANEL))
+        .inner_margin(12)
+        .outer_margin(5)
+        .corner_radius(15)
+        .stroke(Stroke::new(1.0_f32, rgb(palette::EDGE)))
+}
+pub fn primary(label: &str) -> egui::Button<'_> {
+    egui::Button::new(egui::RichText::new(label).color(Color32::WHITE).strong())
+        .fill(rgb(palette::PRIMARY))
+        .stroke(Stroke::new(1.0_f32, rgb(0x538fff)))
+        .corner_radius(9.0)
+}
+pub fn theme(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "Geist".into(),
+        egui::FontData::from_static(include_bytes!("../web/type/Geist-Regular.ttf")).into(),
+    );
+    fonts
+        .families
+        .get_mut(&egui::FontFamily::Proportional)
+        .unwrap()
+        .insert(0, "Geist".into());
+    fonts.font_data.insert(
+        "Geist Bold".into(),
+        egui::FontData::from_static(include_bytes!("../web/type/Geist-SemiBold.ttf")).into(),
+    );
+    let heading = egui::FontFamily::Name("Heading".into());
+    let mut names = fonts.families[&egui::FontFamily::Proportional].clone();
+    names.insert(0, "Geist Bold".into());
+    fonts.families.insert(heading.clone(), names);
+    ctx.set_fonts(fonts);
+    let mut style = (*ctx.style()).clone();
+    style.visuals = egui::Visuals::dark();
+    let v = &mut style.visuals;
+    v.panel_fill = rgb(palette::BACKGROUND);
+    v.window_fill = rgb(palette::PANEL);
+    v.extreme_bg_color = rgb(0x070e1e);
+    v.faint_bg_color = rgb(0x111e34);
+    v.window_stroke = Stroke::new(1.0_f32, rgb(palette::EDGE));
+    v.selection.bg_fill = rgb(palette::SELECTED);
+    v.selection.stroke = Stroke::new(1.0_f32, rgb(palette::LIVE));
+    let w = &mut v.widgets;
+    for (widget, bg, fg, edge) in [
+        (
+            &mut w.noninteractive,
+            palette::PANEL,
+            palette::SECONDARY,
+            palette::EDGE,
+        ),
+        (
+            &mut w.inactive,
+            palette::CONTROL,
+            palette::INK,
+            palette::EDGE,
+        ),
+        (&mut w.hovered, 0x283d64, palette::INK, 0x44679b),
+        (&mut w.active, palette::SELECTED, palette::LIVE, 0x528dff),
+        (&mut w.open, palette::SELECTED, palette::INK, 0x3c62aa),
+    ] {
+        widget.bg_fill = rgb(bg);
+        widget.weak_bg_fill = rgb(bg);
+        widget.corner_radius = egui::CornerRadius::same(8);
+        widget.bg_stroke = Stroke::new(1.0_f32, rgb(edge));
+        widget.fg_stroke = Stroke::new(1.3_f32, rgb(fg));
+        widget.expansion = 0.;
+    }
+    style.spacing.item_spacing = Vec2::new(7., 7.);
+    style.spacing.button_padding = Vec2::new(9., 5.);
+    style.spacing.interact_size = Vec2::new(30., 28.);
+    style.spacing.text_edit_width = 155.;
+    style.animation_time = 0.14;
+    style
+        .text_styles
+        .insert(egui::TextStyle::Heading, FontId::new(16., heading));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Body, FontId::proportional(13.));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Button, FontId::proportional(13.));
+    ctx.set_style(style);
+}
+pub fn tabs(ui: &mut egui::Ui, value: &mut u8, names: &[&str]) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.;
+        ui.spacing_mut().button_padding.x = 3.;
+        let unit = (ui.available_width() - (names.len() - 1) as f32 * 3.)
+            / names.iter().map(|s| s.len() + 3).sum::<usize>() as f32;
+        for (i, name) in names.iter().enumerate() {
+            let active = *value == i as u8;
+            let label = egui::RichText::new(*name)
+                .color(rgb(if active { palette::INK } else { palette::MUTED }))
+                .size(12.);
+            let btn = egui::Button::new(label)
+                .selected(active)
+                .fill(rgb(if active { palette::SELECTED } else { 0x0d1525 }));
+            if ui
+                .add_sized([unit * (name.len() + 3) as f32, 29.], btn)
+                .clicked()
+            {
+                *value = i as u8
+            }
+        }
+    });
 }
 pub fn timecode(frame:u64,rate:Rate)->String{let fps=(rate.num as f64/rate.den as f64).round().max(1.0) as u64;let s=frame/fps;format!("{:02}:{:02}:{:02}:{:02}",s/3600,s/60%60,s%60,frame%fps)}
 pub fn timeline_grid(p:&egui::Painter,r:Rect,tracks:&[i32],duration:i64){
  let head=84.0;let w=(r.width()-head).max(1.0);let base=r.left()+head;
- p.rect_filled(Rect::from_min_size(r.min,Vec2::new(r.width(),28.0)),0.0,Color32::from_rgb(41,42,45));
- p.rect_filled(Rect::from_min_size(r.min,Vec2::new(head,r.height())),0.0,Color32::from_rgb(46,47,50));
+ p.rect_filled(Rect::from_min_size(r.min,Vec2::new(r.width(),28.0)),0.0,Color32::from_rgb(18,29,50));
+ p.rect_filled(Rect::from_min_size(r.min,Vec2::new(head,r.height())),0.0,Color32::from_rgb(22,34,58));
  p.text(r.min+Vec2::new(9.0,8.0),Align2::LEFT_TOP,"Time",FontId::proportional(11.0),Color32::LIGHT_GRAY);
  let ideal=duration as f64/TICKS_PER_SECOND as f64/(f64::from(w)/100.0).max(1.0);
  let step=[0.1,0.25,0.5,1.,2.,5.,10.,15.,30.,60.,120.,300.,600.,1800.,3600.].into_iter().find(|v|*v>=ideal).unwrap_or((ideal/3600.0).ceil()*3600.0);
@@ -30,9 +130,9 @@ pub fn timeline_grid(p:&egui::Painter,r:Rect,tracks:&[i32],duration:i64){
  for (i,t) in tracks.iter().enumerate(){let y=r.top()+30.0+i as f32*42.0;p.line_segment([Pos2::new(r.left(),y),Pos2::new(r.right(),y)],Stroke::new(1.0_f32,Color32::from_gray(19)));p.text(Pos2::new(r.left()+10.0,y+18.0),Align2::LEFT_CENTER,format!("Track {t}"),FontId::proportional(11.0),Color32::LIGHT_GRAY);}
 }
 pub fn clip(p:&egui::Painter,r:Rect,a:&Asset,selected:bool){
- let color=if a.generator.is_some(){Color32::from_rgb(85,70,105)}else{match a.kind{MediaKind::Audio=>Color32::from_rgb(52,90,69),MediaKind::Image=>Color32::from_rgb(102,81,59),MediaKind::Video=>Color32::from_rgb(48,85,112)}};
+ let color=if a.generator.is_some(){Color32::from_rgb(89,62,147)}else{match a.kind{MediaKind::Audio=>Color32::from_rgb(23,89,96),MediaKind::Image=>Color32::from_rgb(46,88,120),MediaKind::Video=>Color32::from_rgb(36,78,148)}};
  p.rect_filled(r,4.0,color);
- if selected{p.rect_stroke(r,4.0,Stroke::new(2.0_f32,Color32::from_rgb(237,169,85)),egui::StrokeKind::Inside);}
+ if selected{p.rect_stroke(r,4.0,Stroke::new(2.0_f32,Color32::from_rgb(82,229,255)),egui::StrokeKind::Inside);}
  p.with_clip_rect(r).text(r.left_center()+Vec2::new(9.0,0.0),Align2::LEFT_CENTER,a.path.file_name().map(|s|s.to_string_lossy()).unwrap_or_else(||a.path.to_string_lossy()),FontId::proportional(12.0),Color32::WHITE);
 }
 pub fn properties(ui:&mut egui::Ui,c:&Clip,local:i64)->Vec<Edit>{
@@ -72,8 +172,8 @@ pub fn value_graph(ui:&mut egui::Ui,c:&Clip,property:Property,tick:i64)->Option<
  for i in 0..=4{let xx=rect.left()+rect.width()*i as f32/4.0;let yy=rect.top()+rect.height()*i as f32/4.0;p.line_segment([Pos2::new(xx,rect.top()),Pos2::new(xx,rect.bottom())],Stroke::new(1.0_f32,Color32::from_gray(52)));p.line_segment([Pos2::new(rect.left(),yy),Pos2::new(rect.right(),yy)],Stroke::new(1.0_f32,Color32::from_gray(52)));}
  if !curve.layers.is_empty(){p.add(egui::Shape::line(base.iter().filter(|(_,v)|v.is_finite()).map(|(t,v)|Pos2::new(x(*t),y(*v))).collect(),Stroke::new(1.0_f32,Color32::from_rgb(218,171,94))));}
  p.add(egui::Shape::line(points.iter().filter(|(_,v)|v.is_finite()).map(|(t,v)|Pos2::new(x(*t),y(*v))).collect(),Stroke::new(2.0_f32,Color32::from_rgb(130,183,220))));
- p.line_segment([Pos2::new(x(tick),rect.top()),Pos2::new(x(tick),rect.bottom())],Stroke::new(1.0_f32,Color32::from_rgb(237,169,85)));
- for k in curve.keys.iter().filter(|k|k.tick>=0&&k.tick<=c.duration){p.circle_filled(Pos2::new(x(k.tick),y(k.value)),3.5,Color32::from_rgb(237,169,85));}
+ p.line_segment([Pos2::new(x(tick),rect.top()),Pos2::new(x(tick),rect.bottom())],Stroke::new(1.0_f32,Color32::from_rgb(82,229,255)));
+ for k in curve.keys.iter().filter(|k|k.tick>=0&&k.tick<=c.duration){p.circle_filled(Pos2::new(x(k.tick),y(k.value)),3.5,Color32::from_rgb(82,229,255));}
  if !curve.layers.is_empty(){ui.label("Blue: composed value · Amber: editable base");}
  let mut edit=None;egui::ScrollArea::vertical().id_salt("key-list").max_height(140.0).show(ui,|ui|{for k in curve.keys.iter().filter(|k|k.tick>=0&&k.tick<=c.duration).take(128){ui.push_id(k.tick,|ui|{let mut time=k.tick as f64/TICKS_PER_SECOND as f64;let mut value=k.value;ui.horizontal(|ui|{let a=ui.add(egui::DragValue::new(&mut time).range(0.0..=c.duration as f64/TICKS_PER_SECOND as f64).speed(0.001).suffix(" s"));let b=ui.add(egui::DragValue::new(&mut value).speed(0.01));if a.changed()||b.changed(){edit=Some(Edit::MoveKeyframe{id:c.id.clone(),property,from:k.tick,to:(time*TICKS_PER_SECOND as f64).round() as i64,value});}});});}});
  edit

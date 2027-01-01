@@ -18,6 +18,15 @@ impl BrowserProject{
     pub fn empty(width:u32,height:u32,fps:u32,seconds:u32)->std::result::Result<BrowserProject,JsValue>{js((||{let project=Project::new(width,height,Rate{num:fps,den:1},i64::from(seconds)*crate::TICKS_PER_SECOND);project.validate()?;Ok(Self{project,titles:std::collections::BTreeMap::new(),caption_cache:std::collections::VecDeque::new()})})())}
     pub fn json(&self)->std::result::Result<String,JsValue>{js((||Ok(serde_json::to_string_pretty(&self.project)?))())}
     pub fn apply(&mut self,json:&str)->std::result::Result<(),JsValue>{js((||{let edits:Vec<Edit>=serde_json::from_str(json)?;self.project.apply(&edits)?;self.caption_cache.clear();if edits.iter().any(|e|matches!(e,Edit::SetGenerator{..}|Edit::AddAsset{..}|Edit::RelinkAsset{..})){self.titles.clear();}Ok(())})())}
+    pub fn clip_action(&self,id:&str,request:&str)->std::result::Result<String,JsValue>{
+        js((||Ok(serde_json::to_string(&editor_interface::plan(&self.project,id,serde_json::from_str(request)?)?)?))())
+    }
+    pub fn outgoing_cut(&self,id:&str)->std::result::Result<String,JsValue>{
+        js((||{
+            let c=self.project.clips.iter().find(|c|c.id==id).context("Unknown clip")?;
+            Ok(serde_json::to_string(&(editor_interface::outgoing(&self.project,c),editor_interface::TRANSITIONS))?)
+        })())
+    }
     pub fn timeline_drag(&self,id:&str,kind:&str,desired:f64,track:i32,threshold:f64,playhead:f64,snap:bool)->std::result::Result<String,JsValue>{js((||{
         let kind:crate::timeline::DragKind=serde_json::from_value(serde_json::Value::String(kind.into()))?;
         if !desired.is_finite()||desired.abs()>9007199254740991.0||desired.fract()!=0.0{bail!("Invalid drag time")}
@@ -406,4 +415,9 @@ pub fn pack_mask(alpha:&[u8])->std::result::Result<String,JsValue>{
 #[wasm_bindgen]
 pub fn unpack_mask(encoded:&str, pixels:u32)->std::result::Result<Vec<u8>,JsValue>{
     js(crate::roto::decode(encoded,pixels as usize))
+}
+
+#[wasm_bindgen]
+pub fn workspace_colors()->String{
+    editor_interface::palette::TOKENS.iter().map(|(name,rgb)|format!("--{name}:#{rgb:06x};")).collect()
 }

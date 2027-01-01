@@ -1,4 +1,26 @@
-# Architecture
+# Build targets and shared editing code
+
+Windows, macOS and Linux build the native Rust application. The desktop executable owns its window and event loop. WebAssembly exposes the same project engine to the browser. There is no desktop web server or browser launcher.
+
+| Cargo package | Owns | Local dependencies |
+| --- | --- | --- |
+| editor-base | Curve sampling, color, raster math, rotation and scopes | None |
+| editor-core | Timeline and transactions, audio mixing, effects, mask data, frame planning, text and asset formats | editor-base |
+| editor-interface | Command planning, cut choices, mask placement and design tokens | editor-core |
+| video-editor | Desktop and web adapters, CLI, FFmpeg, renderer dispatch and devices | editor-core, editor-interface |
+
+New effects, edit semantics and timing belong in the shared packages. An adapter translates input into commands and presents the result. It should never independently decide how to split a clip, choose the next foreground track or size a transition. Cargo compiles the checked-in sources directly. The core build script indexes bundled fonts and presets. The root build script links native media libraries when selected.
+
+## Target coverage
+
+- Both UIs use the shared action planner for split, duplicate, remove, adjacent transitions and object-mask edits. All targets apply the same validated edit batches. Command-line tracking also uses the shared foreground constructor.
+- The desktop uses eframe with native file dialogs, file drops, audio playback and native video export. The browser uses DOM controls, WebGPU or WASM, browser file handles and browser codecs. Both consume shared palette values and use Geist for workspace text.
+- The two view implementations still have different layouts and tool coverage. Interactive point selection, brush tracking and mask painting are in the browser. Desktop can render stored masks, invert them, change coverage outside the keyed interval and remove them. The standalone native CLI offers CPU tracking with the optional model and Python worker. The model runtimes and tracking implementations still differ.
+- Native decoding, device access, codec selection and the browser export path remain platform-specific. The desktop and browser also still have separate history and input handling. The renderer adapter and shader live in the root package.
+
+## Verification
+
+Run `python3 scripts/check-architecture.py` to check the package graph, including optional dependencies. Run `cargo test -p editor-base -p editor-core -p editor-interface` without FFmpeg. Run `cargo test --workspace --no-default-features --features native-media` with the SDK. Use `cargo build -p video-editor --release --features desktop,native-media --bins` for a native build and `bash scripts/build-web.sh` for WebAssembly. The browser smoke tests cover the actual web controls. Use the [CPU comparison](production.md#compare-native-cpu-renderers) to detect pixel differences across revisions.
 
 One canonical Rust project model and edit API for the native editor and CLI. Original media is never rewritten or copied during import. Versioned JSON stores source references, clips, time intervals, keyframes and caption timing. Derived media and caches are separate. Outputs must be new paths. Add source fingerprints, relinking and multi-writer revision locking.
 

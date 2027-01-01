@@ -1,4 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["engine/base", "engine/core", "engine/interface"]
+default-members = [".", "engine/base", "engine/core", "engine/interface"]
+
 [package]
+autobins = false
 name = "video-editor"
 version = "0.1.0"
 edition = "2021"
@@ -12,9 +18,11 @@ default = ["gpu"]
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 native-media = []
 web = ["dep:wasm-bindgen"]
-desktop = ["dep:eframe", "dep:cpal"]
+desktop = ["dep:eframe", "dep:cpal", "dep:rfd"]
 
 [dependencies]
+editor-core = { path = "engine/core" }
+editor-interface = { path = "engine/interface" }
 anyhow = "1"
 flate2 = "1"
 serde = { version = "1", features = ["derive"] }
@@ -34,6 +42,7 @@ wgpu = { version = "24", optional = true, default-features = false, features = [
 pollster = { version = "0.4", optional = true }
 bytemuck = { version = "1", optional = true }
 cpal = { version = "0.15.3", optional = true }
+rfd = { version = "0.15", optional = true }
 eframe = { version = "0.31", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

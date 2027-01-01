@@ -136,36 +136,7 @@ fn window(c: &Clip, fps: Rate, frame: u64) -> Result<(i64, i64)> {
     Ok((start, stop))
 }
 
-fn edits(c: &Clip, dest: Option<(i32, &str)>, matte: Matte) -> Vec<Edit> {
-    let action = if let Some((track, id)) = dest {
-        let mut copy = c.clone();
-        copy.track = track;
-        copy.id = id.to_owned();
-        copy.gain = 0.;
-        copy.audio_effects = Default::default();
-        for fx in &mut copy.effects {
-            fx.edge = None;
-        }
-        copy.roto = Some(matte);
-        Edit::AddClip { clip: copy }
-    } else {
-        Edit::SetRoto {
-            id: c.id.clone(),
-            roto: Some(matte),
-        }
-    };
-    vec![
-        Edit::AssertClipWindow {
-            id: c.id.clone(),
-            asset: c.asset.clone(),
-            start: c.start,
-            source_in: c.source_in,
-            duration: c.duration,
-            track: c.track,
-        },
-        action,
-    ]
-}
+use editor_interface::mask_edits as edits;
 
 pub fn run(req: Request) -> Result<Value> {
     let clock = Instant::now();

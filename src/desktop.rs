@@ -1,3 +1,5 @@
+#![cfg_attr(target_os="windows",windows_subsystem="windows")]
+mod workspace_ui;
 #[cfg(feature="native-media")]
 mod surface_ui;
 mod desktop_ui;
@@ -112,24 +114,26 @@ impl eframe::App for Editor {
             ctx.request_repaint_after(std::time::Duration::from_millis(15));
         }
         let previous_mode=self.acceleration;
-        egui::TopBottomPanel::top("toolbar").show(ctx,|ui|{ui.horizontal(|ui|{
-            ui.heading("Video Editor");ui.add_enabled_ui(idle,|ui|{egui::ComboBox::from_id_salt("acceleration").selected_text(format!("{:?}",self.acceleration)).show_ui(ui,|ui|{ui.selectable_value(&mut self.acceleration,Acceleration::Auto,"Auto");ui.selectable_value(&mut self.acceleration,Acceleration::Gpu,"GPU");ui.selectable_value(&mut self.acceleration,Acceleration::Cpu,"CPU");});});if ui.button("Save").clicked(){self.save()}
-            if ui.add_enabled(idle&&!self.undo.is_empty(),egui::Button::new("Undo")).clicked(){if let Some(p)=self.undo.pop(){self.invalidate_audio();self.redo.push(std::mem::replace(&mut self.p,p));self.texture=None;self.requested=None;self.displayed=None;}}
-            if ui.add_enabled(idle&&!self.redo.is_empty(),egui::Button::new("Redo")).clicked(){if let Some(p)=self.redo.pop(){self.invalidate_audio();self.undo.push(std::mem::replace(&mut self.p,p));self.texture=None;}}
-            ui.text_edit_singleline(&mut self.output);if ui.add_enabled(idle,egui::Button::new("Export MP4")).clicked(){self.stop_playback();self.launch(ctx,false,false)}
-            if ui.add_enabled(idle&&self.p.timeline_range.is_some()&&cfg!(feature="native-media"),egui::Button::new("Export marked MP4")).clicked(){self.stop_playback();self.launch(ctx,false,true)}
-        });});
-        egui::TopBottomPanel::bottom("timeline").resizable(true).default_height(180.0).show(ctx,|ui|{
-            ui.horizontal(|ui|{ui.heading("Timeline");ui.checkbox(&mut self.timeline_snap,"Snap");ui.label("Zoom");ui.add(egui::Slider::new(&mut self.timeline_zoom,1.0..=8.0).show_value(false));if ui.button("Fit").clicked(){self.timeline_zoom=1.0;}ui.label("Drag body or edges · Shift disables snap");if let Some(track)=self.selected.as_ref().and_then(|id|self.p.clips.iter().find(|c|&c.id==id)).map(|c|c.track){let mut s=self.p.track(track);let old=s.clone();ui.separator();ui.label(format!("Track {track}"));ui.checkbox(&mut s.visible,"V");ui.checkbox(&mut s.muted,"M");ui.checkbox(&mut s.solo,"S");ui.checkbox(&mut s.locked,"L");if s!=old&&idle{self.edit(&[Edit::SetTrack{track,settings:s}]);}}});let max=((i128::from(self.p.duration)*i128::from(self.p.fps.num)-1)/(i128::from(TICKS_PER_SECOND)*i128::from(self.p.fps.den))).min(i128::from(u64::MAX)) as u64;self.frame=self.frame.min(max);
-            if ui.add(egui::Slider::new(&mut self.frame,0..=max).text("Frame")).changed(){self.stop_playback();}
-            let mut tracks:Vec<_>=self.p.clips.iter().map(|c|c.track).chain(self.p.tracks.keys().copied()).collect();tracks.sort_unstable();tracks.dedup();
+        if idle {
+            let files=ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f|f.path.clone()).collect::<Vec<_>>());
+            for path in files {
+                if path.extension().is_some_and(|e|e.eq_ignore_ascii_case("json")) {self.open_project(path);break;}
+                self.import_path(path);
+            }
+        }
+        self.header(ctx,idle);
+        egui::TopBottomPanel::bottom("timeline").frame(desktop_ui::panel()).resizable(true).default_height(232.0).show(ctx,|ui|{
+            ui.horizontal(|ui|{ui.heading("Timeline");ui.checkbox(&mut self.timeline_snap,"Snap");ui.label("Zoom");ui.add(egui::Slider::new(&mut self.timeline_zoom,1.0..=8.0).show_value(false));if ui.button("Fit").clicked(){self.timeline_zoom=1.0;}ui.label("Shift disables snap");if let Some(track)=self.selected.as_ref().and_then(|id|self.p.clips.iter().find(|c|&c.id==id)).map(|c|c.track){let mut s=self.p.track(track);let old=s.clone();ui.separator();ui.label(format!("Track {track}"));ui.checkbox(&mut s.visible,"V");ui.checkbox(&mut s.muted,"M");ui.checkbox(&mut s.solo,"S");ui.checkbox(&mut s.locked,"L");if s!=old&&idle{self.edit(&[Edit::SetTrack{track,settings:s}]);}}});let max=((i128::from(self.p.duration)*i128::from(self.p.fps.num)-1)/(i128::from(TICKS_PER_SECOND)*i128::from(self.p.fps.den))).min(i128::from(u64::MAX)) as u64;self.frame=self.frame.min(max);
+
+            let mut tracks:Vec<_>=self.p.clips.iter().map(|c|c.track).chain(self.p.tracks.keys().copied()).collect();tracks.sort_unstable_by(|a,b|b.cmp(a));tracks.dedup();
             egui::ScrollArea::both().auto_shrink([false,false]).show(ui,|ui|{
                 use video_editor::timeline::DragKind;
-                let (r,response)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(20.0)*self.timeline_zoom,(tracks.len().max(1)*42+34) as f32),Sense::click_and_drag());let paint=ui.painter_at(r);paint.rect_filled(r,3.0,Color32::from_gray(25));
+                let (r,response)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(20.0)*self.timeline_zoom,(tracks.len().max(1)*42+34) as f32),Sense::click_and_drag());let paint=ui.painter_at(r);paint.rect_filled(r,7.0,desktop_ui::rgb(0x0b1323));
                 let duration=self.p.duration;let width=(r.width()-84.0).max(1.0);let x=|t:i64|r.left()+84.0+width*(t as f64/duration as f64) as f32;
                 desktop_ui::timeline_grid(&paint,r,&tracks,duration);
+                if tracks.is_empty(){paint.text(r.center()+Vec2::new(40.,14.),egui::Align2::CENTER_CENTER,"Import media, then insert a clip to start editing.",egui::FontId::proportional(13.),desktop_ui::rgb(0xa9b5cd));}
                 let clips=self.p.clips.clone();let playhead=self.p.fps.frame_tick(self.frame).unwrap_or(0);
-                let hit=|pos:Pos2|clips.iter().rev().find_map(|c|{let top=r.top()+30.0+tracks.binary_search(&c.track).unwrap() as f32*42.0+2.0;let rect=Rect::from_min_max(Pos2::new(x(c.start),top),Pos2::new(x(c.end().unwrap()),top+36.0));if rect.contains(pos){let edge=(rect.width()/3.0).min(7.0);Some((c.id.clone(),if pos.x-rect.left()<edge{DragKind::TrimStart}else if rect.right()-pos.x<edge{DragKind::TrimEnd}else{DragKind::Move}))}else{None}});
+                let hit=|pos:Pos2|clips.iter().rev().find_map(|c|{let top=r.top()+30.0+tracks.binary_search_by(|v|c.track.cmp(v)).unwrap() as f32*42.0+2.0;let rect=Rect::from_min_max(Pos2::new(x(c.start),top),Pos2::new(x(c.end().unwrap()),top+36.0));if rect.contains(pos){let edge=(rect.width()/3.0).min(7.0);Some((c.id.clone(),if pos.x-rect.left()<edge{DragKind::TrimStart}else if rect.right()-pos.x<edge{DragKind::TrimEnd}else{DragKind::Move}))}else{None}});
                 if response.drag_started(){self.timeline_drag=None;if idle{if let Some(origin)=ui.input(|i|i.pointer.press_origin()){self.timeline_drag=hit(origin).map(|(id,kind)|(id,kind,origin));if let Some((id,_,_))=&self.timeline_drag{self.selected=Some(id.clone());self.stop_playback();}}}else{self.status="Finish the current render before dragging clips".into();}}
                 if response.clicked(){if let Some(pos)=response.interact_pointer_pos(){if let Some((id,_))=hit(pos){self.selected=Some(id);self.inspector_tab=0;}else if pos.y<r.top()+30.0&&pos.x>=r.left()+84.0{self.stop_playback();self.frame=(((pos.x-r.left()-84.0)/width).clamp(0.0,1.0)*max as f32).round() as u64;}}}
                 let mut preview=None;
@@ -142,14 +146,16 @@ impl eframe::App for Editor {
                     if let Ok(v)=video_editor::timeline::drag(&self.p,&id,kind,desired,track,threshold,playhead,snap){preview=Some((id,v));}
                 }}
                 for c in &clips{let (start,end,track)=if let Some((id,v))=&preview{if id==&c.id{(v.start,v.start+v.duration,v.track)}else{(c.start,c.end().unwrap(),c.track)}}else{(c.start,c.end().unwrap(),c.track)};
-                    let top=r.top()+30.0+tracks.binary_search(&track).unwrap_or(0) as f32*42.0+2.0;let rect=Rect::from_min_max(Pos2::new(x(start),top),Pos2::new(x(end),top+36.0));let asset=&self.p.assets[&c.asset];let selected=self.selected.as_ref()==Some(&c.id);desktop_ui::clip(&paint,rect,asset,selected);
+                    let top=r.top()+30.0+tracks.binary_search_by(|v|track.cmp(v)).unwrap_or(0) as f32*42.0+2.0;let rect=Rect::from_min_max(Pos2::new(x(start),top),Pos2::new(x(end),top+36.0));let asset=&self.p.assets[&c.asset];let selected=self.selected.as_ref()==Some(&c.id);desktop_ui::clip(&paint,rect,asset,selected);
                     let edge=(rect.width()/3.0).min(5.0);for left in [rect.left(),rect.right()-edge]{paint.rect_filled(Rect::from_min_size(Pos2::new(left,rect.top()),Vec2::new(edge,rect.height())),1.0,Color32::from_rgb(110,165,215));}
                 }
                 if response.drag_stopped(){self.timeline_drag=None;if let Some((_,v))=preview{if idle{self.edit(&[v.edit]);}else{self.status="Timeline drag cancelled: render in progress".into();}}}
-                let play=x(playhead);paint.line_segment([Pos2::new(play,r.top()),Pos2::new(play,r.bottom())],egui::Stroke::new(1.5,Color32::LIGHT_RED));
-            });ui.label(&self.status);
+                let play=x(playhead);paint.line_segment([Pos2::new(play,r.top()),Pos2::new(play,r.bottom())],egui::Stroke::new(1.5_f32,desktop_ui::rgb(0x52e5ff)));
+            });
         });
-        egui::SidePanel::left("media").resizable(true).default_width(245.0).width_range(190.0..=420.0).show(ctx,|ui|{ui.heading("Media pool");ui.horizontal(|ui|{ui.selectable_value(&mut self.media_tab,0,"Media");ui.selectable_value(&mut self.media_tab,1,"Generators");ui.selectable_value(&mut self.media_tab,2,"Project");ui.selectable_value(&mut self.media_tab,3,"Scopes");});ui.separator();egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
+        egui::SidePanel::left("media").frame(desktop_ui::panel()).resizable(true).default_width(274.0).width_range(255.0..=460.0).show(ctx,|ui|{
+            ui.heading("Media pool");desktop_ui::tabs(ui,&mut self.media_tab,&["Media","Generators","Project","Scopes"]);ui.add_space(4.);
+            egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
             if self.media_tab==3{
                 let old=self.scope_mode;egui::ComboBox::from_id_salt("scope-mode").selected_text(old.label()).show_ui(ui,|ui|{for s in video_editor::scopes::Scope::ALL{ui.selectable_value(&mut self.scope_mode,s,s.label());}});
                 if old!=self.scope_mode||self.scope_texture.is_none(){if let Some(img)=&self.last_image{self.scope_texture=desktop_ui::scope_texture(ctx,self.scope_mode,img);}}
@@ -281,17 +287,26 @@ impl eframe::App for Editor {
                     match desktop_ui::validate_generator(&self.generator){Ok(())=>{let id=self.unique("generated");let name=if let Some(t)=&self.generator.title{format!("Title: {}",t.text.replace('\n'," ").chars().take(72).collect::<String>())}else{format!("{} / {}",self.generator.shape.label(),self.generator.fill.label())};let asset=video_editor::Asset::generated(name,5*TICKS_PER_SECOND,self.generator.clone());self.edit(&[Edit::AddAsset{id,asset}]);},Err(e)=>self.status=format!("{e:#}")}
                 }
             });
-            }else{ui.label("Source path (read-only)");ui.text_edit_singleline(&mut self.media);
-            if ui.add_enabled(idle,egui::Button::new("Import")).clicked(){match probe(&PathBuf::from(&self.media),None){Ok(asset)=>{let id=self.unique("asset");self.edit(&[Edit::AddAsset{id,asset}])},Err(e)=>self.status=e.to_string()}}
-            ui.add(egui::TextEdit::singleline(&mut self.media_search).hint_text("Search media"));
+            }else{
+            if ui.add_sized([ui.available_width(),34.],desktop_ui::primary("+   Import local media")).clicked(){
+                if let Some(paths)=rfd::FileDialog::new().pick_files(){for path in paths{self.import_path(path);}}
+            }
+            ui.add(egui::TextEdit::singleline(&mut self.media_search).desired_width(f32::INFINITY).hint_text("Search media"));
+            if self.p.assets.is_empty(){ui.add_space(14.);ui.vertical_centered(|ui|{ui.label("Drop media files here");ui.weak("Originals stay on your device.");});}
+            ui.collapsing("Import by path",|ui|{
+                ui.text_edit_singleline(&mut self.media);
+                if ui.add_enabled(idle,egui::Button::new("Import")).clicked(){self.import_path(PathBuf::from(&self.media))}
+            });
             let assets:Vec<_>=self.p.assets.iter().filter(|(_,a)|a.path.to_string_lossy().to_lowercase().contains(&self.media_search.to_lowercase())).map(|(id,a)|(id.clone(),a.clone())).collect();
-            for (id,a) in assets{ui.separator();ui.label(a.path.display().to_string());ui.label(format!("{:?} · {:.2}s",a.kind,seconds(a.duration)));
-            if ui.add_enabled(idle&&!self.media.is_empty()&&a.generator.is_none(),egui::Button::new(format!("Relink {id}"))).clicked(){match probe(&PathBuf::from(&self.media),Some(a.kind)){Ok(asset)=>self.edit(&[Edit::RelinkAsset{id:id.clone(),asset}]),Err(e)=>self.status=e.to_string()}}
-            if ui.add_enabled(idle,egui::Button::new(format!("Insert {id}"))).clicked(){let start=self.p.fps.frame_tick(self.frame).unwrap_or(0);let track=self.p.clips.iter().map(|c|c.track).max().unwrap_or(-1).saturating_add(1);let clip=Clip::new(self.unique("clip"),id,start,0,a.duration,track);if let Some(end)=clip.end(){let mut ops=vec![];if end>self.p.duration{ops.push(Edit::SetDuration{duration:end});}self.selected=Some(clip.id.clone());ops.push(Edit::AddClip{clip});self.edit(&ops);}else{self.status="Clip end overflow".into();}}}
+            for (id,a) in assets{ui.separator();ui.strong(a.path.file_name().unwrap_or_default().to_string_lossy());ui.weak(format!("{:?} · {:.2} s",a.kind,seconds(a.duration)));
+            if ui.add_enabled(idle&&a.generator.is_none(),egui::Button::new("Relink…")).clicked(){let Some(path)=rfd::FileDialog::new().pick_file() else{continue};match probe(&path,Some(a.kind)){Ok(asset)=>self.edit(&[Edit::RelinkAsset{id:id.clone(),asset}]),Err(e)=>self.status=e.to_string()}}
+            if ui.add_enabled(idle,egui::Button::new("Insert on timeline")).clicked(){let start=self.p.fps.frame_tick(self.frame).unwrap_or(0);let track=self.p.clips.iter().map(|c|c.track).max().unwrap_or(-1).saturating_add(1);let clip=Clip::new(self.unique("clip"),id,start,0,a.duration,track);if let Some(end)=clip.end(){let mut ops=vec![];if end>self.p.duration{ops.push(Edit::SetDuration{duration:end});}self.selected=Some(clip.id.clone());ops.push(Edit::AddClip{clip});self.edit(&ops);}else{self.status="Clip end overflow".into();}}}
             }
             });
         });
-        egui::SidePanel::right("inspector").resizable(true).default_width(300.0).width_range(220.0..=460.0).show(ctx,|ui|{ui.heading("Inspector");ui.horizontal(|ui|{ui.selectable_value(&mut self.inspector_tab,0,"Clip");ui.selectable_value(&mut self.inspector_tab,1,"Captions");});ui.separator();egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
+        egui::SidePanel::right("inspector").frame(desktop_ui::panel()).resizable(true).default_width(328.0).width_range(255.0..=460.0).show(ctx,|ui|{
+            ui.heading("Inspector");desktop_ui::tabs(ui,&mut self.inspector_tab,&["Clip","Captions"]);ui.add_space(4.);
+            egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
             if self.inspector_tab==0{
             if let Some(c)=self.selected.as_ref().and_then(|id|self.p.clips.iter().find(|c|&c.id==id)).cloned(){ui.label(self.p.assets[&c.asset].path.display().to_string());let local=(self.p.fps.frame_tick(self.frame).unwrap_or(c.start)-c.start).clamp(0,c.duration);
                 if let Some(original)=self.p.assets[&c.asset].generator.as_ref().filter(|g|g.title.is_some()).cloned(){
@@ -306,7 +321,7 @@ impl eframe::App for Editor {
                     });});
                     if let Some(generator)=apply{match desktop_ui::validate_generator(&generator){Ok(())=>self.edit(&[Edit::SetGenerator{id:c.asset.clone(),generator}]),Err(e)=>self.status=format!("{e:#}")}}
                 }
-                if idle&&!self.p.track_locked(c.track){let ops=desktop_ui::properties(ui,&c,local);if !ops.is_empty(){self.edit(&ops);}}
+                if idle&&!self.p.track_locked(c.track){self.shot_tools(ui,&c);let ops=desktop_ui::properties(ui,&c,local);if !ops.is_empty(){self.edit(&ops);}}
                 let (mut start,mut source,mut dur,mut track)=(seconds(c.start),seconds(c.source_in),seconds(c.duration),c.track);
                 ui.add_enabled_ui(idle&&!self.p.track_locked(c.track),|ui|{let mut m=false;ui.horizontal(|ui|{ui.label("Start (s)");m|=ui.add(egui::DragValue::new(&mut start).speed(0.01)).changed();});ui.horizontal(|ui|{ui.label("Track");m|=ui.add(egui::DragValue::new(&mut track)).changed();});if m{self.edit(&[Edit::MoveClip{id:c.id.clone(),start:(start*TICKS_PER_SECOND as f64).round() as i64,track}]);}
                 let mut t=false;ui.horizontal(|ui|{ui.label("Source in (s)");t|=ui.add(egui::DragValue::new(&mut source).speed(0.01)).changed();});ui.horizontal(|ui|{ui.label("Length (s)");t|=ui.add(egui::DragValue::new(&mut dur).speed(0.01)).changed();});if t{self.edit(&[Edit::TrimClip{id:c.id.clone(),source_in:(source*TICKS_PER_SECOND as f64).round() as i64,duration:(dur*TICKS_PER_SECOND as f64).round() as i64}]);}let mut gain=c.gain;if ui.add(egui::Slider::new(&mut gain,0.0..=4.0).text("Audio gain")).changed(){self.edit(&[Edit::SetGain{id:c.id.clone(),gain}]);}
@@ -422,17 +437,17 @@ impl eframe::App for Editor {
                 let (r,_)=ui.allocate_exact_size(egui::vec2(ui.available_width().max(50.0),95.0),egui::Sense::hover());
                 let paint=ui.painter();paint.rect_filled(r,4.0,Color32::from_gray(25));
                 let points=samples.iter().enumerate().map(|(i,&v)|egui::pos2(r.left()+r.width()*i as f32/(samples.len()-1).max(1) as f32,r.bottom()-r.height()*((v-low)/(high-low)) as f32)).collect();
-                paint.add(egui::Shape::line(points,egui::Stroke::new(2.0,Color32::from_rgb(110,180,255))));
+                paint.add(egui::Shape::line(points,egui::Stroke::new(2.0_f32,Color32::from_rgb(110,180,255))));
                 ui.label("Property over time");if let Some(op)=desktop_ui::value_graph(ui,&c,self.curve_property,local){self.edit(&[op]);}
                 let mut value=self.curve_property.get(&c).base_sample(local);
                 // Dragging creates or updates a key, while preserving other properties.
                 if ui.add(egui::DragValue::new(&mut value).speed(0.02)).changed(){self.edit(&[Edit::SetKeyframe{id:c.id.clone(),property:self.curve_property,key:Keyframe{tick:local,value,easing}}]);}
                 if ui.button("Set key at playhead").clicked(){self.edit(&[Edit::SetKeyframe{id:c.id.clone(),property:self.curve_property,key:Keyframe{tick:local,value,easing}}]);}
                 if ui.button("Remove key at playhead").clicked(){self.edit(&[Edit::RemoveKeyframe{id:c.id.clone(),property:self.curve_property,tick:local}]);}
-                if ui.add_enabled(local>0&&local<c.duration,egui::Button::new("Split at playhead")).clicked(){let new_id=self.unique("clip");self.edit(&[Edit::SplitClip{id:c.id.clone(),new_id:new_id.clone(),tick:c.start+local}]);if self.p.clips.iter().any(|v|v.id==new_id){self.selected=Some(new_id);}}
-                if ui.button("Duplicate on new track").clicked(){let new_id=self.unique("clip");let track=self.p.clips.iter().map(|v|v.track).max().unwrap_or(0).saturating_add(1);self.edit(&[Edit::DuplicateClip{id:c.id.clone(),new_id:new_id.clone(),start:c.start,track}]);if self.p.clips.iter().any(|v|v.id==new_id){self.selected=Some(new_id);}}
-                if ui.button("Remove").clicked(){self.edit(&[Edit::RemoveClip{id:c.id}]);self.selected=None;}});
-            }else{ui.label("Select a clip");}
+                if ui.add_enabled(local>0&&local<c.duration,egui::Button::new("Split at playhead")).clicked(){self.action(&c.id,editor_interface::Action::Split{new_id:self.unique("clip"),frame:self.frame});}
+                if ui.button("Duplicate on new track").clicked(){self.action(&c.id,editor_interface::Action::Duplicate{new_id:self.unique("clip")});}
+                if ui.button("Remove clip").clicked(){self.action(&c.id,editor_interface::Action::Remove);}});
+            }else{ui.add_space(48.);ui.vertical_centered(|ui|{ui.heading("Select a clip");ui.weak("Choose a clip in the timeline to edit its properties.");});}
             }else{ui.separator();ui.heading("Caption fonts");
             ui.label(format!("{} fonts available",self.fonts.len()));
             let mut caps=self.p.captions.clone();
@@ -503,14 +518,14 @@ impl eframe::App for Editor {
             }
             });
         });
-        egui::CentralPanel::default().show(ctx,|ui|{ui.horizontal(|ui|{ui.heading("Program");ui.label(format!("{} × {} · {:.3} fps",self.p.width,self.p.height,self.p.fps.num as f64/self.p.fps.den as f64));if ui.button(if self.is_playing(){"Pause / cancel"}else{"Play"}).clicked(){if self.is_playing(){self.stop_playback();}else{if self.frame>=max{self.frame=0;}self.start_playback();}}if ui.add_enabled(cfg!(feature="native-media"),egui::Checkbox::new(&mut self.audio_enabled,"Audio")).changed(){self.stop_playback();}if ui.add_enabled(idle,egui::Button::new("Refresh")).clicked(){self.requested=None;} });ui.horizontal(|ui|{ui.monospace(desktop_ui::timecode(self.frame,self.p.fps));if ui.button("|<").clicked(){self.stop_playback();self.frame=0;}if ui.button("<").clicked(){self.stop_playback();self.frame=self.frame.saturating_sub(1);}if ui.button(">").clicked(){self.stop_playback();self.frame=self.frame.saturating_add(1).min(max);}if ui.button(">|").clicked(){self.stop_playback();self.frame=max;}ui.monospace(desktop_ui::timecode(max,self.p.fps));});if let Some(t)=&self.texture{let avail=ui.available_size();let sz=t.size_vec2();let k=(avail.x/sz.x).min(avail.y/sz.y).max(0.01);ui.image((t.id(),sz*k));}else{ui.centered_and_justified(|ui|{ui.label("Loading preview…");});}});
+        self.program(ctx,idle,max);
         if previous_mode!=self.acceleration{self.stop_playback();self.requested=None;self.displayed=None;self.texture=None;}
         if self.timeline_drag.is_none()&&self.pending.is_none()&&self.requested!=Some(self.frame){self.launch(ctx,true,false);}
     }
 }
 fn main()->eframe::Result<()> {
     let path=std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(||PathBuf::from("project.json"));
-    let editor=match Editor::new(path){Ok(e)=>e,Err(e)=>{eprintln!("{e:#}");std::process::exit(1)}};
-    let options=eframe::NativeOptions{renderer:eframe::Renderer::Wgpu,viewport:egui::ViewportBuilder::default().with_inner_size([1280.0,800.0]),..Default::default()};
+    let editor=match Editor::new(path){Ok(e)=>e,Err(e)=>{rfd::MessageDialog::new().set_title("Could not open the editor").set_description(format!("{e:#}")).show();std::process::exit(1)}};
+    let options=eframe::NativeOptions{renderer:eframe::Renderer::Wgpu,viewport:egui::ViewportBuilder::default().with_inner_size([1380.0,850.0]).with_min_inner_size([1040.0,660.0]),..Default::default()};
     eframe::run_native("Video Editor",options,Box::new(move |cc|{desktop_ui::theme(&cc.egui_ctx);Ok(Box::new(editor))}))
 }

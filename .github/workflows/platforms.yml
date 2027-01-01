@@ -79,6 +79,7 @@ jobs:
           path: |
             web/index.html
             web/style.css
+            web/type/
             web/app.js
             web/animation-panel.js
             web/generator-panel.js

@@ -1,5 +1,7 @@
 # Video Editor
 
+[Build targets and shared engine](docs/architecture.md) · [Desktop downloads](docs/distribution.md) · [Web editor](https://lizardpeter.github.io/video-editor/)
+
 [Short-form production](docs/production.md) covers reference analysis, beat editing, effects, cached drafts, tracking, 3D titles and export checks.
 
 [Rotoscope an object](docs/production.md#rotoscope-an-object) directly in the browser with click selection, paint corrections and forward or backward tracking.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Native builds need only an rlib. Produce a cdylib solely for wasm-bindgen.
-cargo rustc --release --lib --target wasm32-unknown-unknown --no-default-features --features web --crate-type cdylib
+cargo rustc -p video-editor --release --lib --target wasm32-unknown-unknown --no-default-features --features web --crate-type cdylib
 version="$(python3 - <<'PY'
 import tomllib
 with open("Cargo.lock","rb") as f: lock=tomllib.load(f)

@@ -10,12 +10,7 @@ pub enum Acceleration{#[default]Auto,Gpu,Cpu}
 #[derive(Debug,Clone,Serialize)]
 pub struct Backend{pub name:String,pub adapter:Option<String>,pub fallback_reason:Option<String>}
 pub struct Layer<'a>{pub image:&'a RgbaImage,pub x:i32,pub y:i32,pub width:u32,pub height:u32,pub opacity:u8,pub cos_q:i32,pub sin_q:i32,pub color:crate::color::Matrix,pub blend:crate::color::BlendMode,pub raster:crate::raster::Raster}
-pub const ROT_Q:i32=16384;
-pub fn rotation_coefficients(degrees:f64)->(i32,i32){
-    if !degrees.is_finite(){return (ROT_Q,0)}
-    let (s,c)=degrees.rem_euclid(360.0).to_radians().sin_cos();
-    ((c*f64::from(ROT_Q)).round() as i32,(s*f64::from(ROT_Q)).round() as i32)
-}
+pub use editor_core::rotation::{ROT_Q,rotation_coefficients};
 pub(crate) fn validate(w:u32,h:u32,layers:&[Layer<'_>])->Result<()>{
     if w==0||h==0||w>16384||h>16384{bail!("Invalid canvas")}
     for l in layers{if l.width==0||l.height==0||l.width>16384||l.height>16384||l.image.width()==0||l.image.height()==0||l.image.width()>16384||l.image.height()>16384||l.x.abs_diff(0)>1_000_000||l.y.abs_diff(0)>1_000_000||l.cos_q.unsigned_abs()>ROT_Q as u32||l.sin_q.unsigned_abs()>ROT_Q as u32||(l.cos_q==0&&l.sin_q==0)||!l.color.valid()||!l.raster.valid(){bail!("Invalid layer geometry")}}

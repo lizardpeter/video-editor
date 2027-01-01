@@ -1,13 +1,6 @@
 // All edits go through the same Rust transactions as the native editor.
-const styles = {
-  whip_left:"Whip left", whip_right:"Whip right", rise:"Rise", fall:"Fall",
-  push_in:"Push in", pull_out:"Pull out", spin:"Spin", flash:"Flash",
-  prism:"RGB split", ripple:"Ripple"
-};
-
-export function mountShots(root, {p, clip, edit, status, seek}) {
-  const rate=p.fps.num/(240000*p.fps.den);
-  const atFrame=n=>Math.floor(n*240000*p.fps.den/p.fps.num);
+export function mountShots(root, {p, clip, edit, clipAction, cut, status, seek}) {
+  const [join,styles]=cut;
   const post = op => {
     try { edit([op]); } catch (e) { status(String(e)); }
   };
@@ -34,27 +27,23 @@ export function mountShots(root, {p, clip, edit, status, seek}) {
     parent.append(el);
     return el;
   }
-  const join=p.clips.filter(c=>c.track===clip.track && c.start===clip.start+clip.duration
-    && p.assets[c.asset].kind!=="audio");
-  if (join.length===1) {
-    const right=join[0];
-    const edge=clip.effects?.find(f=>f.edge?.side==="out")?.edge;
-    const other=right.effects?.find(f=>f.edge?.side==="in")?.edge;
+  if (join) {
     const controls=row();
     const select=field(controls,"Transition out",document.createElement("select"));
-    for (const [key,name] of Object.entries(styles)) select.add(new Option(name,key));
-    if (edge) select.value=edge.style;
-    const max=Math.min(120,Math.floor((Math.min(clip.duration,right.duration)+0.99999)*rate));
-    const duration=number(controls,"Frames per side",edge?Math.round(edge.ticks*rate):Math.min(max,5),2,max);
-    const amount=number(controls,"Strength (%)",Math.round((edge?.strength??0.55)*100),1,100);
+    for (const [key,name] of styles) select.add(new Option(name,key));
+    if (join.style) select.value=join.style;
+    const duration=number(controls,"Frames per side",join.frames,2,join.max_frames);
+    const amount=number(controls,"Strength (%)",Math.round(join.strength*100),1,100);
     const actions=row();
-    const send=(style)=>post({op:"cut_transition",left:clip.id,right:right.id,style,
-      ticks:style?atFrame(duration.valueAsNumber):0,strength:style?amount.valueAsNumber/100:1});
-    button(actions,edge?"Update transition":"Add transition",()=>{
+    const send=style=>{
+      try { clipAction(clip.id,{action:"transition",style,frames:style?duration.valueAsNumber:0,strength:style?amount.valueAsNumber/100:1}); }
+      catch(e){ status(String(e)); }
+    };
+    button(actions,join.style?"Update transition":"Add transition",()=>{
       if(duration.reportValidity() && amount.reportValidity()) send(select.value);
-    }).disabled=max<2;
-    button(actions,"View cut",()=>seek(Math.ceil(right.start*rate)));
-    if (edge || other) button(actions,"Clear transition",()=>send(null));
+    }).disabled=join.max_frames<2;
+    button(actions,"View cut",()=>seek(join.frame));
+    if (join.clearable) button(actions,"Clear transition",()=>send(null));
   } else {
     row().textContent="For a transition, end this shot where the next one starts on the same track.";
   }

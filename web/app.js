@@ -1,5 +1,5 @@
 import {frameTick,frameCount,formatTimecode,parseTimecode,markRange} from "./timeline-range.js";
-import init,{BrowserProject,BrowserAccumulator,audio_peaks,composite_cpu,composite_cpu_with_alpha,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes,raster_options,generator_options} from "./pkg/video_editor.js";
+import init,{workspace_colors,BrowserProject,BrowserAccumulator,audio_peaks,composite_cpu,composite_cpu_with_alpha,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes,raster_options,generator_options} from "./pkg/video_editor.js";
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
 import {exportVideo,probeOutput} from "./export.js";
@@ -35,8 +35,9 @@ const canvas=$("view"),ctx=canvas.getContext("2d",{alpha:true}),scratch=document
 const status=s=>$("status").textContent=s;
 function timecode(f,p){const nominal=Math.max(1,Math.round(p.fps.num/p.fps.den));const sec=Math.floor(f/nominal);return [Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60,f%nominal].map(v=>String(v).padStart(2,"0")).join(":");}
 function updateTransport(p=model()){if($("out-size"))refreshOutputPlan();updateValueGraph();updateProperties(Math.floor(frame*T*p.fps.den/p.fps.num));updateSurface();updateRhythm();$("time").textContent=timecode(frame,p);$("total-time").textContent=timecode(maxFrame(p)+1,p);$("viewer-format").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps";$("delivery-summary").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps · "+(p.duration/T).toFixed(2)+" s · "+(maxFrame(p)+1)+" frames";updateTimelinePlayhead($("timeline"),Math.floor(frame*T*p.fps.den/p.fps.num),p.duration);const c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);$("split-tool").disabled=!c||p.tracks?.[c.track]?.locked||tick<=c.start||tick>=c.start+c.duration;$("delete-tool").disabled=!c||!!p.tracks?.[c.track]?.locked;const split=$("inspector-split");if(split)split.disabled=$("split-tool").disabled;}
-function splitSelected(){const p=model(),c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);if(!c||tick<=c.start||tick>=c.start+c.duration)return;const newId=id("clip");edit([{op:"split_clip",id:c.id,new_id:newId,tick}]);selected=newId;refresh();}
-function deleteSelected(){if(!selected)return;const id=selected;selected=null;edit([{op:"remove_clip",id}]);}
+function clipAction(id,action){edit(JSON.parse(engine.clip_action(id,JSON.stringify(action))));}
+function splitSelected(){const p=model(),c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);if(!c||tick<=c.start||tick>=c.start+c.duration)return;const newId=id("clip");clipAction(c.id,{action:"split",frame,new_id:newId});selected=newId;refresh();}
+function deleteSelected(){if(!selected)return;const id=selected;clipAction(id,{action:"remove"});selected=null;refresh();}
 function seekFrame(f){stopPlayback();setFrame(f);updateTransport();}
 function insertAsset(key,source=0,length=null,tick=null,track=null){const p=model(),a=p.assets[key];if(!a)throw Error("Unknown media");const start=tick??Math.floor(frame*T*p.fps.den/p.fps.num);const duration=length??a.duration-source;if(duration<=0||!Number.isSafeInteger(start+duration))throw Error("Invalid media insertion duration");const clip={id:id("clip"),asset:key,start,source_in:source,duration,track:track??(Math.max(-1,...p.clips.map(c=>c.track))+1)};edit([...(start+duration>p.duration?[{op:"set_duration",duration:start+duration}]:[]),{op:"add_clip",clip}]);selected=clip.id;refresh();}
 function renderTimeline(p=model()){mountTimeline($("timeline"),p,selected,{
@@ -191,7 +192,7 @@ function refresh(){
   }
   renderTimeline(p);
   const c=p.clips.find(c=>c.id===selected);$("selected-name").textContent=c?p.assets[c.asset].path:"No selection";$("inspect").replaceChildren();
-  if(!c){$("inspect").textContent="Select a clip in the timeline to edit its properties.";drawCaptionFonts();return;}
+  if(!c){$("inspect").append($("empty-inspector").content.cloneNode(true));drawCaptionFonts();return;}
   if(p.tracks?.[c.track]?.locked){$("inspect").textContent="This track is locked. Unlock the track in the timeline to edit clips.";drawCaptionFonts();return;}
   if(p.assets[c.asset].generator?.title){mountTitle(section($("inspect"),"Title source",true),{generator:p.assets[c.asset].generator,...titleContext(),action:"Apply title changes",save:g=>edit([{op:"set_generator",id:c.asset,generator:g}])});}
   const generationAtMount=projectGeneration;
@@ -200,7 +201,7 @@ function refresh(){
     edit,seek:seekFrame,tick:()=>Math.floor(frame*T*p.fps.den/p.fps.num),status});
   mountProperties($("inspect"),p,c,()=>Math.floor(frame*T*p.fps.den/p.fps.num),edit,status);
   if(p.assets[c.asset].kind!=="audio"){
-    mountRoto(section($("inspect"),"Rotoscope • Object mask"),{p,clip:c,edit,run:runTracking,
+    mountRoto(section($("inspect"),"Rotoscope • Object mask"),{p,clip:c,edit,clipAction,run:runTracking,
       current:()=>frame,newId:()=>id("foreground"),valid:()=>generationAtMount===projectGeneration,
       sourceTick:t=>{
         const sample=JSON.parse(engine.plan_at(t)).find(s=>s.clip===c.id);
@@ -218,7 +219,7 @@ function refresh(){
       }});
     mountFollow(section($("inspect"),"Track • Subject & mask"),{p,clip:c,engine,edit,seek:seekFrame,
       current:()=>frame,valid:()=>generationAtMount===projectGeneration,run:runTracking});
-    mountShots(section($("inspect"),"Shot • Transition & source",!!c.effects?.some(f=>f.edge?.side==="out")),{p,clip:c,edit,status,seek:seekFrame});
+    mountShots(section($("inspect"),"Shot • Transition & source",!!c.effects?.some(f=>f.edge?.side==="out")),{p,clip:c,edit,clipAction,cut:JSON.parse(engine.outgoing_cut(c.id)),status,seek:seekFrame});
     mountEffects(section($("inspect"),"Effects • Motion & speed",!!c.effects?.length||!!c.ramp),{clip:c,asset:p.assets[c.asset],edit,status,tick:()=>Math.floor(frame*T*p.fps.den/p.fps.num)});
     mountSurface(section($("inspect"),"Perspective • Corner pin",!!c.surface),c,engine,
       ()=>Math.max(0,Math.min(c.duration,Math.floor(frame*T*p.fps.den/p.fps.num)-c.start)),edit,status);
@@ -245,10 +246,10 @@ function refresh(){
   selectSetting("Mask shape",ro.masks,c.mask.kind,v=>edit([{op:"set_mask",id:c.id,kind:v,invert:c.mask.invert}]));
   const inv=document.createElement("label");inv.className="field";inv.textContent="Invert mask";const check=document.createElement("input");check.type="checkbox";check.checked=c.mask.invert;check.onchange=()=>edit([{op:"set_mask",id:c.id,kind:c.mask.kind,invert:check.checked}]);inv.append(check);group.append(inv);
   if(animationPanel)animationPanel.mount(section($("inspect"),"Animation and curves",true),p,c,()=>Math.min(c.duration,Math.max(0,Math.floor(frame*T*p.fps.den/p.fps.num)-c.start)));
-  const split=button("Split at playhead",()=>{try{const newId=id("clip"),tick=Math.floor(frame*T*p.fps.den/p.fps.num);edit([{op:"split_clip",id:c.id,new_id:newId,tick}]);selected=newId;refresh();}catch(e){status(String(e));}});
+  const split=button("Split at playhead",()=>{try{const newId=id("clip"),tick=Math.floor(frame*T*p.fps.den/p.fps.num);clipAction(c.id,{action:"split",frame,new_id:newId});selected=newId;refresh();}catch(e){status(String(e));}});
   const local=Math.floor(frame*T*p.fps.den/p.fps.num)-c.start;split.id="inspector-split";split.disabled=local<=0||local>=c.duration;
-  const duplicate=button("Duplicate on new track",()=>{try{const newId=id("clip");edit([{op:"duplicate_clip",id:c.id,new_id:newId,start:c.start,track:Math.max(...p.clips.map(v=>v.track))+1}]);selected=newId;refresh();}catch(e){status(String(e));}});
-  const actions=section($("inspect"),"Clip actions",true);actions.append(split,duplicate,button("Remove clip",()=>{selected=null;edit([{op:"remove_clip",id:c.id}]);}));
+  const duplicate=button("Duplicate on new track",()=>{try{const newId=id("clip");clipAction(c.id,{action:"duplicate",new_id:newId});selected=newId;refresh();}catch(e){status(String(e));}});
+  const actions=section($("inspect"),"Clip actions",true);actions.append(split,duplicate,button("Remove clip",()=>{deleteSelected();}));
   drawCaptionFonts();
   if(workspaceMode==="color"){const detail=[...$("inspect").querySelectorAll("details")].find(d=>d.querySelector("summary")?.textContent==="Color correction");if(detail)detail.open=true;}
 }
@@ -600,7 +601,7 @@ async function boot(){
 
   $("export-result-image").addEventListener("load",()=>{const img=$("export-result-image");$("export-result-status").textContent= "Animation preview: "+img.naturalWidth+" × "+img.naturalHeight;});
   $("export-result-image").addEventListener("error",()=>{$("export-result-status").textContent="Animation preview unavailable; original file is available for download.";});
-  await init();engine=BrowserProject.empty(1280,720,30,10);await restoreLocal();
+  await init();document.documentElement.style.cssText+=workspace_colors();engine=BrowserProject.empty(1280,720,30,10);await restoreLocal();
   let catalog=JSON.parse(preset_catalog());
   if(library)try{const custom=await library.get("presetCatalog");if(custom)catalog=JSON.parse(merge_presets(JSON.stringify(catalog),JSON.stringify(custom)));}catch(e){console.warn("Preset library restore failed",e);}
   animationPanel=new AnimationPanel({catalog,engine:()=>engine,edit,status,download,saveCatalog:next=>{if(library)library.set("presetCatalog",next).catch(e=>status(String(e)));refresh();}});
@@ -728,7 +729,7 @@ async function boot(){
     else if(e.key==="Delete"){e.preventDefault();try{deleteSelected();}catch(err){status(String(err));}}
   });
   $("save").onclick=()=>download(new Blob([engine.json()],{type:"application/json"}),"project.json");
-  $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());stopPlayback();projectGeneration++;for(const src of media.values()){src.animation?.close();URL.revokeObjectURL(src.url);}media.clear();sourceViewer?.clear();generatedCache.clear();clearHistory();engine.free();engine=replacement;frame=0;selected=null;refresh();request();saveDraft();}catch(e){status(String(e));}};
+  $("open").onchange=async()=>{try{const file=$("open").files[0];if(!file)return;const replacement=new BrowserProject(await file.text());stopPlayback();projectGeneration++;for(const src of media.values()){src.animation?.close();URL.revokeObjectURL(src.url);}media.clear();sourceViewer?.clear();generatedCache.clear();clearHistory();engine.free();engine=replacement;document.querySelector(".project-name").textContent=file.name.replace(/\.json$/i,"");frame=0;selected=null;refresh();request();saveDraft();}catch(e){status(String(e));}};
   $("png").onclick=()=>{if(displayedFrame!==frame||busy){status("Wait for the requested preview frame");return;}canvas.toBlob(b=>{if(b)download(b,"frame-"+displayedFrame+".png");},"image/png");};
   $("export").onclick=startExport;
   $("cancel").onclick=()=>exporting?.abort();
