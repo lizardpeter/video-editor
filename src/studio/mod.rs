@@ -14,6 +14,7 @@ use video_editor::{
 mod draft;
 mod joins;
 mod track;
+mod rotoscope;
 mod ramp;
 mod library;
 mod review;
@@ -24,6 +25,8 @@ pub enum Tool {
     SmoothRamp(ramp::Request),
     /// Track a detail in a full draft and propose an editable overlay or follow layer.
     TrackSubject(track::Request),
+    /// Track an object on CPU and propose a source mask or foreground layer.
+    Rotoscope(rotoscope::Request),
     /// Suggest paired transitions from motion and audio in a full-length, same-rate draft.
     SuggestCuts {
         project: PathBuf,
@@ -164,6 +167,7 @@ pub fn mix(p: &Project, path: &Path) -> Result<Analysis> {
 pub fn run(tool: Tool) -> Result<Value> {
     match tool {
         Tool::TrackSubject(req) => track::run(req),
+        Tool::Rotoscope(req) => rotoscope::run(req),
         Tool::SmoothRamp(req) => ramp::run(req),
         Tool::SuggestCuts {
             project,

@@ -1,0 +1,4 @@
+# CPU inference and tracking, tested with CPython 3.12 on Linux x86-64.
+ai-edge-litert==2.5.1
+opencv-python-headless==5.1.0.95
+numpy==2.6.0

@@ -128,6 +128,44 @@ Example edit batch for a muted video clip. The speed change holds both endpoints
 
 Accents require markers in the chosen clip. Choices include punch, flash, shake and spin. Use `set_effects` with an ordered array of kind, amount curve and optional phase. Effects include ripple, prism, push (zoom blur), key_green, sparks and extrude (simulated depth). Use [corner pins](surface-pin.md) for perspective and [animation layers](animation.md) for independent motion.
 
+### Cloud CPU object tracking
+
+The native-media CLI uses the export decoder, an embedded Python worker and the same MagicTouch float32 v1 weights as the web tool. It runs without a browser, GPU or inference service. For Linux x86-64, install the optional worker dependencies once. A staged web/roto-runtime/magic_touch.tflite also works. The worker verifies the model SHA-256 at startup.
+
+```sh
+python3.12 -m venv .venv-roto
+.venv-roto/bin/python -m pip install -r scripts/roto-requirements.txt
+.venv-roto/bin/python -B scripts/test_roto_worker.py
+curl -fL https://storage.googleapis.com/mediapipe-models/interactive_segmenter/magic_touch/float32/1/magic_touch.tflite -o magic_touch.tflite
+```
+
+Choose a point inside the moving subject in **uncropped source coordinates**. Both axes run from 0 inclusive to 1 exclusive, starting at the top left. This example assumes a clip called `shot` covering frames 0 through 29 and a title between the source track and an empty track 3.
+
+```sh
+video-editor rotoscope project.json mask-edits.json \
+  --python .venv-roto/bin/python --model magic_touch.tflite \
+  --source shot --first 0 --frames 30 --point 0.48,0.35 \
+  --track 3 --id foreground > mask-report.json
+video-editor check-edits project.json mask-edits.json
+rev=$(python3 -c 'import json; print(json.load(open("mask-report.json"))["revision"])')
+video-editor apply project.json mask-edits.json --expect-revision "$rev"
+```
+
+- With `--track` and `--id`, the silent copy occupies the original clip window and is transparent outside the tracked frames. Omit both to mask the original and leave its other frames visible. Add `--invert` to keep the background instead. Inversion creates transparency. It cannot reconstruct missing scenery.
+- `--first` is a zero-based timeline frame included in the count. Add `--backward` to run toward earlier frames. Use an unlocked, unmasked file video. A run covers 1–300 frames on one shot. Split longer shots first. The matte preserves aspect ratio up to 512 pixels on the long side, with a minimum of 32 on the short side. The encoded limit is 16 MiB per clip.
+- Add `--guides corrections.json` for corrections. Each frame can have one entry. Brush radius is in matte pixels (1–64). Paint applies after segmentation and travels with the optical flow. A new point on a later step clears prior corrections and resets tracking. Supply the initial point on the command line.
+
+```json
+[
+  {"frame":0,"strokes":[{"keep":false,"radius":9,"points":[[0.68,0.42],[0.69,0.44]]}]},
+  {"frame":16,"point":[0.54,0.39],"strokes":[{"keep":true,"radius":4,"points":[[0.57,0.41]]}]}
+]
+```
+
+The tracker segments each frame. Sparse forward/backward optical flow checks point motion. If the reverse patch fails, dense inverse motion and a stricter mask overlap test must agree. The report identifies these frames with `dense_checked`. Overlap compares a new prediction with the previous prediction warped into this frame, before brush corrections. It measures continuity, not accuracy. Review low overlap, sudden coverage changes, thin features and occlusions visually. Set `--stability` from 0 to 1 to control how much nearby prior coverage influences uncertain edges (default 0.35).
+
+On a lost point or low overlap, add a new point at the reported frame and rerun. Failed tracking writes no edit batch. Successful runs refuse to overwrite an existing batch. Keep the original media unchanged through apply. The revision guard checks the project file, and the report records the source SHA-256 separately. Applied masks are editable in the web inspector and render without Python or the model.
+
 ### Rotoscope an object
 
 In the web editor select a visual clip and open **Inspector → Rotoscope • Object mask → Open rotoscope**. The canvas shows the source before grading, effects, transforms or titles.

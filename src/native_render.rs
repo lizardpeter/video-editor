@@ -4,10 +4,11 @@ use anyhow::{bail,Context,Result};
 use std::{collections::{BTreeMap,BTreeSet},path::{Path,PathBuf},io::{Write,BufWriter},process::Stdio};
 use image::RgbaImage;
 use crate::{Project,MediaKind,project_root,TICKS_PER_SECOND,seconds,native_media::{Decoder,DecodedFrame},compositor::{Acceleration,Compositor,Layer,Backend},text::CaptionRaster};
-struct Source{decoder:Decoder,current:Option<DecodedFrame>,next:Option<DecodedFrame>,eof:bool,last_request:Option<i64>}
+/// Source-clock frame sampler shared by export and offline analysis.
+pub struct Source{decoder:Decoder,current:Option<DecodedFrame>,next:Option<DecodedFrame>,eof:bool,last_request:Option<i64>}
 impl Source{
-    fn open(path:&Path,allow_hw:bool)->Result<Self>{Ok(Self{decoder:Decoder::open_with(path,allow_hw)?,current:None,next:None,eof:false,last_request:None})}
-    fn at(&mut self,t:i64,still:bool)->Result<&DecodedFrame>{
+    pub fn open(path:&Path,allow_hw:bool)->Result<Self>{Ok(Self{decoder:Decoder::open_with(path,allow_hw)?,current:None,next:None,eof:false,last_request:None})}
+    pub fn at(&mut self,t:i64,still:bool)->Result<&DecodedFrame>{
         let us=i64::try_from((i128::from(t)*1_000_000+i128::from(TICKS_PER_SECOND)-1)/i128::from(TICKS_PER_SECOND))?;
         let should_seek=!still&&match self.last_request{Some(last)=>us<last||us-last>2_000_000,None=>us>2_000_000};
         if should_seek{
