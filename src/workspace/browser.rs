@@ -9,6 +9,8 @@ use wasm_bindgen_futures::{spawn_local, JsFuture};
 extern "C" {
     #[wasm_bindgen(js_name=editorHost)]
     fn host(op: &str, args: &str) -> JsValue;
+    #[wasm_bindgen(js_name=editorSetWake)]
+    fn set_wake(callback: JsValue);
 }
 fn call(op: &str, args: Value) -> JsValue {
     host(op, &args.to_string())
@@ -250,6 +252,10 @@ pub async fn start_workspace(canvas: web_sys::HtmlCanvasElement) -> Result<(), J
             canvas,
             Default::default(),
             Box::new(move |cc| {
+                // Imports and project loads can finish while the pointer is idle.
+                let ctx = cc.egui_ctx.clone();
+                let wake = Closure::<dyn Fn()>::new(move || ctx.request_repaint());
+                set_wake(wake.into_js_value());
                 widgets::theme(&cc.egui_ctx);
                 Ok(Box::new(editor))
             }),

@@ -15,9 +15,14 @@ export function installHost(api){
   const {media,audio,download,model,library}=api;
   const queue=[],staged=new Map(),presets=[];
   let generation=0,clock=null,playing=0,pending=false,dirty=false;
+  let wake;
+  window.editorSetWake=callback=>{
+    wake=callback;
+    if(queue.length)wake();
+  };
   function enqueue(event){
     queue.push(event);
-    document.querySelector("#editor").dispatchEvent(new MouseEvent("mousemove",{bubbles:true}));
+    wake?.();
   }
   function report(error){enqueue({action:"error",message:String(error)});}
   function save(name,raw){download(new Blob([raw],{type:"application/json"}),name);}
