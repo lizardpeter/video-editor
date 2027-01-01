@@ -48,6 +48,7 @@ jobs:
           node roto-smoke.mjs
           node title-smoke.mjs
           node workspace-smoke.mjs
+          node shared-smoke.mjs
       - run: bash scripts/package-web.sh
       - run: |
           python3 -m http.server 8080 > /tmp/video-editor-package-http.log 2>&1 &
@@ -55,6 +56,7 @@ jobs:
           trap 'kill "$server" || true' EXIT
           cd web
           node package-smoke.mjs
+          EDITOR_ENTRY=/dist/web/ node shared-smoke.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

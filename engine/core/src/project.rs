@@ -442,6 +442,11 @@ impl Project {
         Ok(())
     }
     pub fn apply(&mut self,edits:&[Edit])->Result<()> {
+        self.apply_with_history(edits).map(drop)
+    }
+
+    /// Return the prior project without cloning a second time for undo.
+    pub fn apply_with_history(&mut self,edits:&[Edit])->Result<Self> {
         let mut p=self.clone();
         for edit in edits {
             match edit {
@@ -580,7 +585,7 @@ impl Project {
                 else if p.clips.iter().any(|c|c.surface.is_some()){2}else{1};
         }
         p.sync_captions()?;
-        p.validate()?; *self=p; Ok(())
+        p.validate()?; Ok(std::mem::replace(self,p))
     }
     fn split_clip(&mut self,id:&str,new_id:&str,tick:i64)->Result<()>{
         self.require_clip_unlocked(id)?;let idx=self.clips.iter().position(|c|c.id==id).ok_or_else(||anyhow!("Unknown clip {id}"))?;

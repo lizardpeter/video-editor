@@ -7,7 +7,7 @@ try {
   const page=await browser.newPage({viewport:{width:1440,height:900}});
   page.setDefaultTimeout(12000);
   page.on("pageerror",e=>errors.push(e.message));
-  await page.goto((process.env.TEST_ORIGIN??"http://127.0.0.1:8080")+"/web/");
+  await page.goto((process.env.TEST_ORIGIN??"http://127.0.0.1:8080")+"/web/tools.html");
   await page.waitForSelector('body[data-ready="true"]');
   await page.selectOption("#mode","cpu");
   await page.setInputFiles("#open",fileURLToPath(new URL("../examples/surface-pin.json",import.meta.url)));

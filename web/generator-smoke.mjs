@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 const browser=await chromium.launch({headless:true,args:["--disable-gpu"]});
 try{
  const page=await browser.newPage({viewport:{width:1440,height:900}});page.on("pageerror",e=>console.error(e));page.on("console",m=>{if(m.type()==="warning"||m.type()==="error")console.log(m.type()+": "+m.text());});
- await page.goto("http://127.0.0.1:8080/web/");await page.waitForSelector('body[data-ready="true"]');
+ await page.goto("http://127.0.0.1:8080/web/tools.html");await page.waitForSelector('body[data-ready="true"]');
  await page.selectOption("#mode","cpu");await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
  await page.getByRole("tab",{name:"Generators",exact:true}).click();await page.getByRole("button",{name:"Create generated asset",exact:true}).click();await page.getByRole("tab",{name:"Media",exact:true}).click();await page.getByRole("button",{name:"Insert",exact:true}).click();
  await page.waitForFunction(()=>{const c=document.getElementById("view");const p=c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data;return p[0]===66&&p[1]===140&&p[2]===250;});

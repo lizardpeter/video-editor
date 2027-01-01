@@ -1,5 +1,5 @@
 import {frameTick,frameCount,formatTimecode,parseTimecode,markRange} from "./timeline-range.js";
-import init,{workspace_colors,BrowserProject,BrowserAccumulator,audio_peaks,composite_cpu,composite_cpu_with_alpha,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes,raster_options,generator_options} from "./pkg/video_editor.js";
+import init,{start_workspace,workspace_colors,BrowserProject,BrowserAccumulator,audio_peaks,composite_cpu,composite_cpu_with_alpha,compositor_shader,font_info,bundled_fonts,bundled_font_bytes,preset_catalog,merge_presets,blend_modes,raster_options,generator_options} from "./pkg/video_editor.js";
 import {BrowserCompositor} from "./compositor.js";
 import {LocalLibrary} from "./storage.js";
 import {exportVideo,probeOutput} from "./export.js";
@@ -31,8 +31,8 @@ const $=id=>document.getElementById(id), T=240000, media=new Map(),fonts=new Map
 let exporting=null,displayedFrame=null;
 const undoStack=[],redoStack=[],HISTORY_LIMIT=32*1024*1024;
 let engine,comp,library=null,defaultFont=null,fontMetadata=new Map(),saveChain=Promise.resolve(),frame=0,selected=null,playing=false,epoch=0,busy=false,pending=false,modeChanging=false,projectGeneration=0;
-const canvas=$("view"),ctx=canvas.getContext("2d",{alpha:true}),scratch=document.createElement("canvas"),sc=scratch.getContext("2d",{willReadFrequently:true});
-const status=s=>$("status").textContent=s;
+const canvas=$("view"),ctx=canvas?.getContext("2d",{alpha:true}),scratch=document.createElement("canvas"),sc=scratch.getContext("2d",{willReadFrequently:true});
+const status=s=>{if($("status"))$("status").textContent=s;else console.warn(s);};
 function timecode(f,p){const nominal=Math.max(1,Math.round(p.fps.num/p.fps.den));const sec=Math.floor(f/nominal);return [Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60,f%nominal].map(v=>String(v).padStart(2,"0")).join(":");}
 function updateTransport(p=model()){if($("out-size"))refreshOutputPlan();updateValueGraph();updateProperties(Math.floor(frame*T*p.fps.den/p.fps.num));updateSurface();updateRhythm();$("time").textContent=timecode(frame,p);$("total-time").textContent=timecode(maxFrame(p)+1,p);$("viewer-format").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps";$("delivery-summary").textContent=p.width+" × "+p.height+" · "+Number((p.fps.num/p.fps.den).toFixed(3))+" fps · "+(p.duration/T).toFixed(2)+" s · "+(maxFrame(p)+1)+" frames";updateTimelinePlayhead($("timeline"),Math.floor(frame*T*p.fps.den/p.fps.num),p.duration);const c=p.clips.find(v=>v.id===selected),tick=Math.floor(frame*T*p.fps.den/p.fps.num);$("split-tool").disabled=!c||p.tracks?.[c.track]?.locked||tick<=c.start||tick>=c.start+c.duration;$("delete-tool").disabled=!c||!!p.tracks?.[c.track]?.locked;const split=$("inspector-split");if(split)split.disabled=$("split-tool").disabled;}
 function clipAction(id,action){edit(JSON.parse(engine.clip_action(id,JSON.stringify(action))));}
@@ -96,7 +96,7 @@ async function restoreLocal(){
     if(draft){const restored=new BrowserProject(draft);engine.free();engine=restored;}
   }catch(e){console.warn("Local storage unavailable",e);status("Local storage unavailable; use manual project save.");}
   if(!defaultFont)defaultFont=[...fonts.keys()].sort()[0]||null;
-  drawFonts();
+  if(canvas)drawFonts();
 }
 function button(text,click){const b=document.createElement("button");b.textContent=text;b.onclick=()=>Promise.resolve().then(click).catch(e=>status(String(e)));return b;}
 function id(prefix){return prefix+"-"+crypto.randomUUID();}
@@ -745,4 +745,45 @@ async function boot(){
   window.editorTest={getProject:()=>JSON.parse(engine.json()),apply:edit,compositor:comp,compositeCPU:composite_cpu,importFont,flushDraft:()=>saveChain,fontIds:()=>[...fonts.keys()],defaultFont:()=>defaultFont,mixAudio:range=>audio.mix(engine,model(),media,()=>{},undefined,range),readMedia:(key,tick)=>read(media.get(key),tick),deliveryPlan:()=>outputPlan(),deliveryFrame:async(q,mode="fit",f=0)=>{while(busy)await new Promise(r=>setTimeout(r,10));const p=model(),renderer=createDeliveryRenderer(p,q,mode);try{return await deliveryPixels(f,projectGeneration,p,q,undefined,renderer);}finally{renderer.free();}},presets:()=>animationPanel.catalog};
   document.body.dataset.ready="true";
 }
-boot().catch(e=>status("Engine initialization failed: "+e));
+// DOM tools are kept on their own route while specialist workflows migrate.
+if (canvas) boot().catch(e=>status("Engine initialization failed: "+e));
+else startShared().catch(e=>{
+  const banner=$("loading");
+  banner.textContent="Could not start the editor. "+String(e)+" ";
+  const link=document.createElement("a");link.href="tools.html";link.textContent="Open browser tools";
+  banner.append(link);
+});
+
+async function startShared(){
+  await init();
+  engine=BrowserProject.empty(1920,1080,30,10);
+  await restoreLocal();
+  comp=new BrowserCompositor(composite_cpu_with_alpha,compositor_shader());
+  await comp.init();
+  const {installHost}=await import("./platform.js");
+  installHost({
+    library,media,fonts,fontMetadata,audio,bind,read,imageType,model,download,
+    draft:()=>engine.json(),
+    sync(json){
+      const next=new BrowserProject(json);
+      engine.free();engine=next;projectGeneration++;
+      if(library){
+        saveChain=saveChain.catch(()=>{}).then(()=>library.set("draft",json));
+        saveChain.catch(e=>status("Draft not saved: "+e));
+      }
+    },
+    reset(){generatedCache.clear();},
+    async frame(f,mode,range){
+      if(comp.mode!==mode)await comp.init(mode);
+      const p=model();
+      if(!range)return framePixels(f,projectGeneration);
+      const ticks=JSON.parse(engine.delivery_ticks(f,p.fps.num,p.fps.den,range.start,range.end));
+      return sampledPixels(ticks,projectGeneration,p);
+    },
+    mix:range=>audio.mix(engine,model(),media,()=>{},undefined,range),
+    save:()=>saveChain
+  });
+  await start_workspace($("editor"));
+  $("loading").remove();
+  document.body.dataset.ready="true";
+}

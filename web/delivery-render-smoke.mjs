@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 const browser=await chromium.launch({headless:true,args:["--disable-gpu"]});
 try{
  const page=await browser.newPage();
- await page.goto("http://127.0.0.1:8080/web/");
+ await page.goto("http://127.0.0.1:8080/web/tools.html");
  await page.waitForSelector('body[data-ready="true"]',{timeout:60000});
  await page.selectOption("#mode","cpu");
  await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");

@@ -2,7 +2,7 @@ import {chromium} from "playwright";
 import assert from "node:assert/strict";
 const browser=await chromium.launch({headless:true,args:["--disable-gpu"]});
 try{
- const page=await browser.newPage();await page.goto("http://127.0.0.1:8080/web/");await page.waitForSelector('body[data-ready="true"]');
+ const page=await browser.newPage();await page.goto("http://127.0.0.1:8080/web/tools.html");await page.waitForSelector('body[data-ready="true"]');
  const e=await page.evaluate(async()=>{const w=window.editorTest;const {BrowserProject,sample_easing,sample_curve,merge_presets}=await import("./pkg/video_editor.js");const catalog=w.presets();const p=BrowserProject.empty(1280,720,30,2);
  p.apply(JSON.stringify([{op:"add_asset",id:"a",asset:{path:"a.png",kind:"image",duration:480000,has_audio:false}},{op:"add_clip",clip:{id:"c",asset:"a",start:0,source_in:0,duration:480000,track:0}}]));
  p.apply(p.preset_edits(JSON.stringify(catalog),"c","slide-left",0,120000,false));

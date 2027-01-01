@@ -63,6 +63,7 @@ jobs:
           node roto-smoke.mjs
           node title-smoke.mjs
           node workspace-smoke.mjs
+          node shared-smoke.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: browser-smoke

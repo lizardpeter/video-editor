@@ -15,10 +15,12 @@ cp web/mp4-mux.js.LEGAL.txt "$root/$assets/" 2>/dev/null || true
 cp web/node_modules/mediabunny/LICENSE "$root/$assets/mediabunny-LICENSE"
 rm -f "$root/$assets/pkg/.gitignore"
 # Retain the same document URL/origin so IndexedDB projects survive upgrades.
+for entry in index.html tools.html; do
 sed -e "s|href=\"style.css\"|href=\"$assets/style.css\"|" \
     -e "s|src=\"app.js\"|src=\"$assets/app.js\"|" \
     -e "s|<title>Video Editor</title>|<title>Video Editor</title><meta name=\"editor-build\" content=\"$build\">|" \
-    web/index.html > "$root/index.html"
+    "web/$entry" > "$root/$entry"
+done
 touch "$root/.nojekyll"
 cp -a fonts "$root/font-notices"
 find "$root/font-notices" -type f \( -iname '*.otf' -o -iname '*.ttf' \) -delete

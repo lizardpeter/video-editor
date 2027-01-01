@@ -27,3 +27,9 @@ pub mod media_report;
 
 #[cfg(feature="native-media")]
 pub mod loudness_plan;
+
+#[cfg(any(
+    all(feature = "desktop", not(target_arch = "wasm32")),
+    all(feature = "web", target_arch = "wasm32")
+))]
+pub mod workspace;

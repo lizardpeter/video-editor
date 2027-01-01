@@ -4,7 +4,7 @@ const id="7b2a2ee8f09aa0b57ad689dac5a64efc4a04fc367684fce1600986d138619ef6";
 const browser=await chromium.launch({headless:true,args:["--disable-gpu"]});
 try{
  const page=await browser.newPage();
- await page.goto("http://127.0.0.1:8080/web/");
+ await page.goto("http://127.0.0.1:8080/web/tools.html");
  await page.waitForSelector('body[data-ready="true"]',{timeout:60000});
  await page.selectOption("#mode","cpu");
  await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");

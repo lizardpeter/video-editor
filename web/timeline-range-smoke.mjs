@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 const browser=await chromium.launch({headless:true,args:["--disable-gpu"]});
 try{
  const page=await browser.newPage({viewport:{width:1440,height:900}});
- await page.goto("http://127.0.0.1:8080/web/");
+ await page.goto("http://127.0.0.1:8080/web/tools.html");
  await page.waitForSelector('body[data-ready="true"]',{timeout:60000});
  const project=()=>page.evaluate(()=>window.editorTest.getProject());
  const seek=async f=>{await page.locator("#scrub").evaluate((el,f)=>{el.value=f;el.dispatchEvent(new Event("input",{bubbles:true}));},f);await page.locator("#timeline").focus();};

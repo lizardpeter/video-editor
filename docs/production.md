@@ -166,9 +166,17 @@ The tracker segments each frame. Sparse forward/backward optical flow checks poi
 
 On a lost point or low overlap, add a new point at the reported frame and rerun. Failed tracking writes no edit batch. Successful runs refuse to overwrite an existing batch. Keep the original media unchanged through apply. The revision guard checks the project file, and the report records the source SHA-256 separately. Applied masks are editable in the web inspector and render without Python or the model.
 
+### Paint a source mask
+
+In the desktop app or the web workspace select a picture clip and put the playhead inside it. Choose **Inspector → Clip → Paint mask**. Paint or erase coverage on the original source. Adjust radius and softness, use **Undo stroke** to back up, or press Escape to discard the draft. Existing masks open with their saved coverage.
+
+**This frame** replaces only the selected source interval. **Entire clip** replaces the mask across the clip with one static drawing. **New foreground layer** creates a silent copy above the original with space for text in between. Turn it off to edit the selected clip. Choose **Apply mask** and save the project. Undo and redo operate on the entire applied change.
+
+Use **Space** for playback, the left and right arrows for frame stepping, **B** to split and **Delete** to remove a selected clip. Use Ctrl or Command with S to save, Z to undo and Shift+Z to redo.
+
 ### Rotoscope an object
 
-In the web editor select a visual clip and open **Inspector → Rotoscope • Object mask → Open rotoscope**. The canvas shows the source before grading, effects, transforms or titles.
+For browser model tracking choose **More tools**, relink local media if needed, then select a visual clip and open **Inspector → Rotoscope • Object mask → Open rotoscope**. The canvas shows the source before grading, effects, transforms or titles.
 
 1. Choose **Select** and click a distinctive part of the object. Inspect the green overlay, isolated cutout or black and white matte. A new selection replaces the mask on that frame.
 2. Use **Paint in** and **Paint out** to fix the outline. **Undo stroke** reverses a change on the current frame. Set **Steps**, then track forward or backward. The tracker follows the clicked detail and brush strokes with local RGB patch matching. MediaPipe MagicTouch estimates a fresh silhouette each frame. Inspect fast hands, occlusions and nearby similar objects. Low overlap stops the pass before accepting a suspect frame. **Stop** keeps completed frames in the dialog.

@@ -1,9 +1,9 @@
-//! Desktop editing for the same typed keys used by the CLI.
-use eframe::egui;
-use video_editor::{
+//! Shared editing for the same typed keys used by the CLI.
+use crate::{
     surface::{SurfaceKey, SurfacePin, FULL},
     Clip, Edit,
 };
+use eframe::egui;
 
 pub fn inspector(ui: &mut egui::Ui, clip: &Clip, local: i64) -> Option<Edit> {
     let mut edit = None;

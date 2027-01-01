@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 const browser=await chromium.launch({headless:true,args:["--disable-gpu"]});
 try{
  const page=await browser.newPage();
- await page.goto("http://127.0.0.1:8080/web/");
+ await page.goto("http://127.0.0.1:8080/web/tools.html");
  await page.waitForSelector('body[data-ready="true"]',{timeout:60000});
  page.on("console",m=>console.log("browser:",m.text()));
  const result=await page.evaluate(async()=>{

@@ -7,7 +7,7 @@ try{
  const page=await browser.newPage();
  // Poison the old unversioned module URLs. The packaged app must never use them.
  await page.route("**/app.js",route=>{if(!route.request().url().includes("/assets/"+build+"/"))return route.abort();return route.continue();});
- await page.goto("http://127.0.0.1:8080/dist/web/");
+ await page.goto("http://127.0.0.1:8080/dist/web/tools.html");
  await page.waitForSelector('body[data-ready="true"]',{timeout:60000});
  assert.equal(await page.locator('meta[name=editor-build]').getAttribute("content"),build);
  assert.equal(await page.locator('script[type=module]').getAttribute("src"),"assets/"+build+"/app.js");

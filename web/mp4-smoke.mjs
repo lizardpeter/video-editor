@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 const browser=await chromium.launch({headless:true,args:["--disable-gpu"]});
 try{
- const page=await browser.newPage();await page.goto("http://127.0.0.1:8080/web/");
+ const page=await browser.newPage();await page.goto("http://127.0.0.1:8080/web/tools.html");
  await page.waitForSelector('body[data-ready="true"]',{timeout:60000});
  const result=await page.evaluate(async()=>{
    const Original=window.Worker;let workers=0;window.Worker=new Proxy(Original,{construct(){workers++;throw Error("Unexpected Worker");}});

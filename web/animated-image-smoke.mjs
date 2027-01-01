@@ -7,7 +7,7 @@ const fixtures=[
 const browser=await chromium.launch({headless:true,args:["--disable-gpu"]});
 try{
  const page=await browser.newPage();
- await page.goto("http://127.0.0.1:8080/web/");
+ await page.goto("http://127.0.0.1:8080/web/tools.html");
  await page.waitForSelector('body[data-ready="true"]',{timeout:60000});
  for(const [name,mimeType,base64] of [...fixtures,...fixtures.map(([n,m,b])=>["fallback-"+n,m,b])]){
    if(name.startsWith("fallback-"))await page.evaluate(()=>Object.defineProperty(window,"ImageDecoder",{value:undefined,configurable:true}));

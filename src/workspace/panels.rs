@@ -15,9 +15,9 @@ impl Editor {
         };
         match editor_interface::plan(&self.p, id, act) {
             Ok(ops) => {
-                let before = self.undo.len();
+                let before = self.revision;
                 self.edit(&ops);
-                if self.undo.len() > before {
+                if self.revision != before {
                     if let Some(id) = selection {
                         self.selected = id
                     }
@@ -27,60 +27,18 @@ impl Editor {
         }
     }
 
-    pub(super) fn open_project(&mut self, path: PathBuf) {
-        if !path.is_file() {
-            self.status = "Choose a project JSON file".into();
-            return;
-        }
-        if (!self.undo.is_empty() || !self.redo.is_empty())
-            && self
-                .disk
-                .as_deref()
-                .and_then(|d| serde_json::from_slice::<Project>(d).ok())
-                .and_then(|p| serde_json::to_vec(&p).ok())
-                != serde_json::to_vec(&self.p).ok()
-        {
-            let confirm = rfd::MessageDialog::new()
-                .set_title("Open project")
-                .set_description("Discard unsaved changes and open the selected project?")
-                .set_buttons(rfd::MessageButtons::YesNo)
-                .show();
-            if confirm != rfd::MessageDialogResult::Yes {
-                return;
-            }
-        }
-        match Self::new(path) {
-            Ok(editor) => {
-                self.stop_playback();
-                *self = editor
-            }
-            Err(e) => self.status = format!("Open project: {e:#}"),
-        }
-    }
-
-    pub(super) fn import_path(&mut self, path: PathBuf) {
-        match probe(&path, None) {
-            Ok(asset) => {
-                let id = self.unique("asset");
-                self.edit(&[Edit::AddAsset { id, asset }]);
-                self.media_tab = 0;
-                self.media_search.clear();
-            }
-            Err(e) => self.status = format!("Import: {e:#}"),
-        }
-    }
     pub(super) fn header(&mut self, ctx: &egui::Context, idle: bool) {
         egui::TopBottomPanel::top("toolbar")
             .frame(
                 egui::Frame::new()
-                    .fill(desktop_ui::rgb(0x05070c))
+                    .fill(widgets::rgb(0x05070c))
                     .inner_margin(egui::Margin::symmetric(14, 10)),
             )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.set_height(34.);
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(31.), Sense::hover());
-                    ui.painter().rect_filled(r, 9., desktop_ui::rgb(0x1f5cff));
+                    ui.painter().rect_filled(r, 9., widgets::rgb(0x1f5cff));
                     let p = r.center();
                     for y in [-5., 0., 5.] {
                         ui.painter().add(egui::Shape::line(
@@ -104,15 +62,10 @@ impl Editor {
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .add_enabled(idle, desktop_ui::primary("Open project"))
+                            .add_enabled(idle, widgets::primary("Open project"))
                             .clicked()
                         {
-                            if let Some(path) = rfd::FileDialog::new()
-                                .add_filter("Project", &["json"])
-                                .pick_file()
-                            {
-                                self.open_project(path)
-                            }
+                            self.pick_project()
                         }
                         if ui.button("Save project").clicked() {
                             self.save()
@@ -121,25 +74,13 @@ impl Editor {
                             .add_enabled(idle && !self.redo.is_empty(), egui::Button::new("Redo"))
                             .clicked()
                         {
-                            if let Some(p) = self.redo.pop() {
-                                self.invalidate_audio();
-                                self.undo.push(std::mem::replace(&mut self.p, p));
-                                self.texture = None;
-                                self.requested = None;
-                                self.displayed = None;
-                            }
+                            self.restore_history(true);
                         }
                         if ui
                             .add_enabled(idle && !self.undo.is_empty(), egui::Button::new("Undo"))
                             .clicked()
                         {
-                            if let Some(p) = self.undo.pop() {
-                                self.invalidate_audio();
-                                self.redo.push(std::mem::replace(&mut self.p, p));
-                                self.texture = None;
-                                self.requested = None;
-                                self.displayed = None;
-                            }
+                            self.restore_history(false);
                         }
                         egui::ComboBox::from_id_salt("acceleration")
                             .width(74.)
@@ -160,13 +101,17 @@ impl Editor {
         egui::TopBottomPanel::bottom("status")
             .frame(
                 egui::Frame::new()
-                    .fill(desktop_ui::rgb(0x05070c))
+                    .fill(widgets::rgb(0x05070c))
                     .inner_margin(egui::Margin::symmetric(14, 8)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut self.media_tab, 0, "Edit");
                     ui.selectable_value(&mut self.media_tab, 3, "Color");
+                    #[cfg(target_arch = "wasm32")]
+                    if ui.button("More tools").clicked() {
+                        self.more_tools();
+                    }
                     ui.separator();
                     ui.add_sized(
                         [(ui.available_width() - 500.).max(80.), 28.],
@@ -175,7 +120,7 @@ impl Editor {
                     .on_hover_text(&self.status);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .add_enabled(idle, desktop_ui::primary("Export MP4"))
+                            .add_enabled(idle, widgets::primary("Export MP4"))
                             .clicked()
                         {
                             self.stop_playback();
@@ -184,7 +129,10 @@ impl Editor {
                         if self.p.timeline_range.is_some()
                             && ui
                                 .add_enabled(
-                                    idle && cfg!(feature = "native-media"),
+                                    idle && cfg!(any(
+                                        feature = "native-media",
+                                        target_arch = "wasm32"
+                                    )),
                                     egui::Button::new("Export marked"),
                                 )
                                 .clicked()
@@ -192,6 +140,7 @@ impl Editor {
                             self.stop_playback();
                             self.launch(ctx, false, true)
                         }
+                        #[cfg(not(target_arch = "wasm32"))]
                         if ui.button("Browse…").clicked() {
                             if let Some(path) = rfd::FileDialog::new()
                                 .set_file_name("output.mp4")
@@ -304,7 +253,7 @@ impl Editor {
 
     pub(super) fn program(&mut self, ctx: &egui::Context, idle: bool, max: u64) {
         egui::CentralPanel::default()
-            .frame(desktop_ui::panel())
+            .frame(widgets::panel())
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.heading("Program");
@@ -320,7 +269,7 @@ impl Editor {
                         }
                         if ui
                             .add_enabled(
-                                cfg!(feature = "native-media"),
+                                cfg!(any(feature = "native-media", target_arch = "wasm32")),
                                 egui::Checkbox::new(&mut self.audio_enabled, "Audio"),
                             )
                             .changed()
@@ -333,7 +282,7 @@ impl Editor {
                     Vec2::new(ui.available_width(), (ui.available_height() - 72.).max(30.)),
                     Sense::hover(),
                 );
-                ui.painter().rect_filled(r, 9., desktop_ui::rgb(0x04070e));
+                ui.painter().rect_filled(r, 9., widgets::rgb(0x04070e));
                 if let Some(t) = &self.texture {
                     let sz = t.size_vec2();
                     let k = ((r.width() - 12.) / sz.x)
@@ -357,9 +306,9 @@ impl Editor {
                 }
                 ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new(desktop_ui::timecode(self.frame, self.p.fps))
+                        egui::RichText::new(widgets::timecode(self.frame, self.p.fps))
                             .monospace()
-                            .color(desktop_ui::rgb(0x52e5ff)),
+                            .color(widgets::rgb(0x52e5ff)),
                     );
                     ui.add_space(((ui.available_width() - 280.) * 0.5).max(0.));
                     if ui.button("|<").clicked() {
@@ -371,7 +320,7 @@ impl Editor {
                         self.frame = self.frame.saturating_sub(1);
                     }
                     if ui
-                        .add(desktop_ui::primary(if self.is_playing() {
+                        .add(widgets::primary(if self.is_playing() {
                             "Pause"
                         } else {
                             "Play"
@@ -396,7 +345,7 @@ impl Editor {
                         self.frame = max;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.monospace(desktop_ui::timecode(max, self.p.fps));
+                        ui.monospace(widgets::timecode(max, self.p.fps));
                     });
                 });
                 ui.spacing_mut().slider_width = ui.available_width();

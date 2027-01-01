@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 const browser=await chromium.launch({headless:true,args:["--enable-unsafe-webgpu","--enable-features=Vulkan","--use-angle=swiftshader","--enable-dawn-features=allow_unsafe_apis"]});
 try{
  const page=await browser.newPage();
- await page.goto("http://127.0.0.1:8080/web/");
+ await page.goto("http://127.0.0.1:8080/web/tools.html");
  await page.waitForSelector('body[data-ready="true"]',{timeout:60000});
  const result=await page.evaluate(async()=>{
    const {BrowserCompositor}=await import("/web/compositor.js");

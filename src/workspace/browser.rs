@@ -1,0 +1,247 @@
+//! Browser I/O only. Rust owns the workspace, project, history and selection.
+use super::*;
+use js_sys::{Promise, Uint8Array};
+use serde_json::{json, Value};
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::{spawn_local, JsFuture};
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_name=editorHost)]
+    fn host(op: &str, args: &str) -> JsValue;
+}
+fn call(op: &str, args: Value) -> JsValue {
+    host(op, &args.to_string())
+}
+fn text(op: &str) -> String {
+    host(op, "null").as_string().unwrap_or_default()
+}
+fn error(e: JsValue) -> String {
+    js_sys::JsString::from(e)
+        .as_string()
+        .unwrap_or_else(|| "Browser request failed".into())
+}
+fn image(data: JsValue) -> Result<image::RgbaImage, String> {
+    let bytes = data.unchecked_into::<Uint8Array>().to_vec();
+    if bytes.len() < 8 {
+        return Err("Invalid frame".into());
+    }
+    let w = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+    let h = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    image::RgbaImage::from_raw(w, h, bytes[8..].to_vec())
+        .ok_or_else(|| "Frame size mismatch".into())
+}
+pub(super) fn source_frame(
+    ctx: &egui::Context,
+    _: &Editor,
+    c: &Clip,
+    tick: i64,
+    tx: mpsc::Sender<Result<image::RgbaImage, String>>,
+) {
+    let future = JsFuture::from(Promise::resolve(&call("source", json!([c.asset, tick]))));
+    let ctx = ctx.clone();
+    spawn_local(async move {
+        let _ = tx.send(future.await.map_err(error).and_then(image));
+        ctx.request_repaint();
+    });
+}
+pub(super) fn list_fonts() -> anyhow::Result<Vec<crate::fonts::FontInfo>> {
+    Ok(serde_json::from_str(&text("fonts"))?)
+}
+pub(super) fn font_bytes(id: &str) -> anyhow::Result<Vec<u8>> {
+    let b = call("font", json!(id));
+    anyhow::ensure!(!b.is_undefined(), "Missing font");
+    Ok(Uint8Array::new(&b).to_vec())
+}
+pub(super) fn preset_catalog() -> anyhow::Result<crate::presets::Catalog> {
+    let mut catalog = crate::presets::Catalog::bundled()?;
+    for p in serde_json::from_str::<Vec<crate::presets::Catalog>>(&text("presets"))? {
+        catalog.merge(p)?;
+    }
+    Ok(catalog)
+}
+pub(super) fn store_pack(id: &str, bytes: &[u8]) -> anyhow::Result<PathBuf> {
+    let name = format!("{id}.json");
+    call("preset", json!([name, std::str::from_utf8(bytes)?]));
+    Ok(name.into())
+}
+#[derive(Default)]
+pub(super) struct BrowserHost {
+    revision: Option<u64>,
+    pub(super) audio_active: bool,
+}
+#[derive(serde::Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum Event {
+    Open {
+        name: String,
+        project: Project,
+    },
+    Import {
+        id: String,
+        asset: crate::Asset,
+        relink: bool,
+    },
+    Error {
+        message: String,
+    },
+}
+impl Editor {
+    pub(super) fn poll_browser(&mut self, ctx: &egui::Context) {
+        if self.host.audio_active {
+            let f = host("clock", "null").as_f64().unwrap_or(-2.);
+            if f < -1. {
+                self.stop_playback();
+            } else if f >= 0. {
+                self.frame = f as u64;
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(15));
+        }
+        if self.pending.is_some() || self.paint.is_some() {
+            return;
+        }
+        let event = text("event");
+        if event.is_empty() {
+            return;
+        }
+        let result = (|| -> anyhow::Result<()> {
+            match serde_json::from_str(&event)? {
+                Event::Open { name, project } => {
+                    project.validate()?;
+                    let mut next = Self::new(name.into())?;
+                    next.p = project;
+                    self.stop_playback();
+                    host("reset", "null");
+                    *self = next;
+                }
+                Event::Import { id, asset, relink } => {
+                    let before = self.revision;
+                    self.edit(&[if relink {
+                        Edit::RelinkAsset {
+                            id: id.clone(),
+                            asset,
+                        }
+                    } else {
+                        Edit::AddAsset {
+                            id: id.clone(),
+                            asset,
+                        }
+                    }]);
+                    call("accept", json!([id, self.revision != before]));
+                    self.media_tab = 0;
+                    self.media_search.clear();
+                }
+                Event::Error { message } => self.status = message,
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            self.status = e.to_string();
+        }
+        ctx.request_repaint();
+    }
+    pub(super) fn sync_browser(&mut self) {
+        if self.host.revision != Some(self.revision) {
+            match serde_json::to_string(&self.p) {
+                Ok(json) => {
+                    host("sync", &json);
+                    self.host.revision = Some(self.revision);
+                }
+                Err(e) => self.status = e.to_string(),
+            }
+        }
+    }
+    pub(super) fn launch(&mut self, ctx: &egui::Context, preview: bool, marked: bool) {
+        if self.pending.is_some() {
+            return;
+        }
+        self.sync_browser();
+        let frame = self.frame;
+        let ctx = ctx.clone();
+        let (tx, rx) = mpsc::channel();
+        self.pending = Some(rx);
+        if preview {
+            self.requested = Some(frame);
+        } else {
+            self.status = "Exporting".into();
+        }
+        let future = JsFuture::from(Promise::resolve(&call(
+            if preview { "preview" } else { "export" },
+            json!([
+                frame,
+                format!("{:?}", self.acceleration).to_lowercase(),
+                marked,
+                self.output
+            ]),
+        )));
+        spawn_local(async move {
+            let result = future.await.map_err(error);
+            let job = if preview {
+                Job::Preview(
+                    frame,
+                    result.and_then(image).map(|i| {
+                        egui::ColorImage::from_rgba_unmultiplied(
+                            [i.width() as usize, i.height() as usize],
+                            i.as_raw(),
+                        )
+                    }),
+                )
+            } else {
+                Job::Export(result.map(|_| ()))
+            };
+            let _ = tx.send(job);
+            ctx.request_repaint();
+        });
+    }
+    pub(super) fn pick_project(&mut self) {
+        host("open", "null");
+    }
+    pub(super) fn pick_media(&mut self, id: Option<&str>) {
+        call("pick", json!(id));
+    }
+    pub(super) fn save(&mut self) {
+        self.sync_browser();
+        call("save", json!(self.path));
+        self.status = "Project download requested".into();
+    }
+    pub(super) fn more_tools(&mut self) {
+        self.stop_playback();
+        self.sync_browser();
+        host("tools", "null");
+    }
+    pub(super) fn stop_audio(&mut self) {
+        if self.host.audio_active {
+            host("stop", "null");
+            self.host.audio_active = false;
+        }
+    }
+    pub(super) fn start_audio(&mut self) -> bool {
+        self.sync_browser();
+        self.host.audio_active = call("play", json!(self.frame)).as_bool().unwrap_or(false);
+        self.host.audio_active
+    }
+}
+#[wasm_bindgen]
+pub async fn start_workspace(canvas: web_sys::HtmlCanvasElement) -> Result<(), JsValue> {
+    let mut editor =
+        Editor::new("project.json".into()).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let draft = text("draft");
+    if !draft.is_empty() {
+        let p: Project =
+            serde_json::from_str(&draft).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        p.validate()
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        editor.p = p;
+    }
+    editor.sync_browser();
+    eframe::WebRunner::new()
+        .start(
+            canvas,
+            Default::default(),
+            Box::new(move |cc| {
+                widgets::theme(&cc.egui_ctx);
+                Ok(Box::new(editor))
+            }),
+        )
+        .await
+}

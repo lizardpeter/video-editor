@@ -11,16 +11,19 @@ Windows, macOS and Linux build the native Rust application. The desktop executab
 
 New effects, edit semantics and timing belong in the shared packages. An adapter translates input into commands and presents the result. It should never independently decide how to split a clip, choose the next foreground track or size a transition. Cargo compiles the checked-in sources directly. The core build script indexes bundled fonts and presets. The root build script links native media libraries when selected.
 
-## Target coverage
+## Desktop first
 
-- Both UIs use the shared action planner for split, duplicate, remove, adjacent transitions and object-mask edits. All targets apply the same validated edit batches. Command-line tracking also uses the shared foreground constructor.
-- The desktop uses eframe with native file dialogs, file drops, audio playback and native video export. The browser uses DOM controls, WebGPU or WASM, browser file handles and browser codecs. Both consume shared palette values and use Geist for workspace text.
-- The two view implementations still have different layouts and tool coverage. Interactive point selection, brush tracking and mask painting are in the browser. Desktop can render stored masks, invert them, change coverage outside the keyed interval and remove them. The standalone native CLI offers CPU tracking with the optional model and Python worker. The model runtimes and tracking implementations still differ.
-- Native decoding, device access, codec selection and the browser export path remain platform-specific. The desktop and browser also still have separate history and input handling. The renderer adapter and shader live in the root package.
+The PC application is the reference implementation. Build and test the full native path with native media and GPU support. Keep desktop performance and capabilities independent of browser constraints. Both the GUI and the agent CLI are native Rust executables. Neither requires a web server.
+
+The desktop and WebAssembly entry points construct the same `Editor` in `src/workspace/mod.rs`. This is the single eframe application. Its widgets, timeline, inspector, program monitor, painting, keyboard shortcuts, undo and redo compile for both. Put new controls there and edit semantics in the engine. The host modules `native.rs` and `browser.rs` supply device, file and codec services. The browser canvas uses WebGL for display. The browser media path uses WebGPU or CPU compositing. The PC uses direct native decode, GPU or CPU rendering and native audio devices.
+
+Desktop preview keeps a session per project revision and renderer. A seek reuses the decoder and project. Edits, undo and redo invalidate it. Each opened project gets a fresh worker. The UI and GPU texture upload share the same frame allocation.
+
+The default web entry point runs the shared workspace. The older DOM tools are reachable at `tools.html` for workflows such as model-assisted point selection, automatic brush tracking and advanced browser delivery. This is a migration path. New editing features belong in the shared application. Move existing specialist controls there with regression coverage before retiring their previous entry point. The native CLI provides optional CPU model tracking with its own runtime. Browser file handles cannot be recovered from project JSON. Relink files when changing pages.
 
 ## Verification
 
-Run `python3 scripts/check-architecture.py` to check the package graph, including optional dependencies. Run `cargo test -p editor-base -p editor-core -p editor-interface` without FFmpeg. Run `cargo test --workspace --no-default-features --features native-media` with the SDK. Use `cargo build -p video-editor --release --features desktop,native-media --bins` for a native build and `bash scripts/build-web.sh` for WebAssembly. The browser smoke tests cover the actual web controls. Use the [CPU comparison](production.md#compare-native-cpu-renderers) to detect pixel differences across revisions.
+Run `python3 scripts/check-architecture.py` to check package dependencies and application entry points. With the repository served locally on port 8080, run `node web/shared-smoke.mjs` after building the web target to exercise the actual editor canvas. The packaged web build runs the same test. Run `cargo test -p editor-base -p editor-core -p editor-interface` without FFmpeg. Run `cargo test --workspace --no-default-features --features native-media` with the SDK. Use `cargo build -p video-editor --release --features desktop,native-media --bins` for a native build and `bash scripts/build-web.sh` for WebAssembly. The browser smoke tests cover the actual web controls. Use the [CPU comparison](production.md#compare-native-cpu-renderers) to detect pixel differences across revisions.
 
 One canonical Rust project model and edit API for the native editor and CLI. Original media is never rewritten or copied during import. Versioned JSON stores source references, clips, time intervals, keyframes and caption timing. Derived media and caches are separate. Outputs must be new paths. Add source fingerprints, relinking and multi-writer revision locking.
 

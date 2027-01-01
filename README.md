@@ -4,7 +4,7 @@
 
 [Short-form production](docs/production.md) covers reference analysis, beat editing, effects, cached drafts, tracking, 3D titles and export checks.
 
-[Rotoscope an object](docs/production.md#rotoscope-an-object) directly in the browser with click selection, paint corrections and forward or backward tracking.
+[Paint a mask](docs/production.md#paint-a-source-mask) on desktop or web. [Rotoscope an object](docs/production.md#rotoscope-an-object) in the browser’s **More tools** view with click selection, paint corrections and forward or backward tracking.
 
 [Put titles behind people](docs/production.md#put-a-title-behind-a-person) with optional local AI cutouts and editable timeline layers.
 

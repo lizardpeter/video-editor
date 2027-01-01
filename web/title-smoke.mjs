@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 const browser=await chromium.launch({headless:true,args:["--disable-gpu"]});
 try{
  const page=await browser.newPage({viewport:{width:1440,height:900}});page.on("pageerror",e=>console.error(e));
- await page.goto("http://127.0.0.1:8080/web/");await page.waitForSelector('body[data-ready="true"]');
+ await page.goto("http://127.0.0.1:8080/web/tools.html");await page.waitForSelector('body[data-ready="true"]');
  await page.selectOption("#mode","cpu");await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
  await page.getByRole("tab",{name:"Generators",exact:true}).click();
  const create=page.locator("#generator .title-editor");

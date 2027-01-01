@@ -31,3 +31,25 @@ for name, pkg in packages.items():
     if local != rules[name]:
         raise SystemExit(f"Update the dependency contract for {name}")
 print("Shared package boundaries passed")
+
+# Every shipped interactive target boots the same app. Keep adapter modules
+# limited to platform services so a new control reaches both by default.
+import re
+workspace = root / "src/workspace"
+def require(path, fragment):
+    if fragment not in (root / path).read_text():
+        raise SystemExit(f"{path} must use {fragment!r}")
+require("src/desktop.rs", "video_editor::workspace::run()")
+require("src/workspace/mod.rs", "impl eframe::App for Editor")
+require("src/workspace/mod.rs", "self.open_paint(ctx,")
+require("src/workspace/browser.rs", "Editor::new(")
+require("web/index.html", '<canvas id="editor"')
+require("web/app.js", 'await start_workspace($("editor"))')
+for name in ("native.rs", "browser.rs"):
+    source = (workspace / name).read_text()
+    if re.search(r'\begui::(?:Ui|Button|Slider|CentralPanel|SidePanel|Window)\b|impl\s+eframe::App', source):
+        raise SystemExit(f"Move widgets from {name} into the shared workspace")
+for name in ("paint.rs", "widgets.rs", "surface.rs"):
+    if "#[cfg(" in (workspace / name).read_text():
+        raise SystemExit(f"Keep {name} portable and handle platform I/O in adapters")
+print("Shared workspace entry points and controls passed")

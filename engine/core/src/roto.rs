@@ -256,3 +256,117 @@ mod tests {
         assert_eq!(p.version, 1);
     }
 }
+
+/// Replace a source-time interval, retaining both sides of any overlapping key.
+/// The caller owns the draft until the project transaction validates.
+impl Matte {
+    pub fn paint_interval(&self, start: i64, end: i64, coverage: &[u8]) -> Result<Self> {
+        ensure!(
+            start >= 0
+                && end > start
+                && (self.width as u64) * (self.height as u64) == coverage.len() as u64,
+            "Invalid brush window"
+        );
+        let mut next = self.clone();
+        next.frames.clear();
+        for f in &self.frames {
+            if f.end <= start || f.start >= end {
+                next.frames.push(f.clone());
+                continue;
+            }
+            if f.start < start {
+                next.frames.push(Frame {
+                    end: start,
+                    ..f.clone()
+                });
+            }
+            if f.end > end {
+                next.frames.push(Frame {
+                    start: end,
+                    ..f.clone()
+                });
+            }
+        }
+        next.frames.push(Frame {
+            start,
+            end,
+            alpha: encode(coverage)?,
+        });
+        next.frames.sort_unstable_by_key(|f| f.start);
+        next.validate()?;
+        Ok(next)
+    }
+}
+
+/// Round brush with a continuous center line, in source pixel coordinates.
+pub fn stroke(
+    alpha: &mut [u8],
+    width: usize,
+    from: [f32; 2],
+    to: [f32; 2],
+    radius: f32,
+    softness: f32,
+    erase: bool,
+) {
+    if width == 0 || alpha.is_empty() || alpha.len() % width != 0 || radius <= 0. {
+        return;
+    }
+    let [x, y] = from;
+    let [dx, dy] = [to[0] - x, to[1] - y];
+    let norm = (dx * dx + dy * dy).max(f32::EPSILON);
+    let bounds = |a: f32, b: f32, max: usize| {
+        (a.min(b) - radius).floor() as usize..((a.max(b) + radius).ceil() as usize).min(max)
+    };
+    let feather = (radius * softness.clamp(0., 1.)).max(0.5);
+    for j in bounds(y, to[1], alpha.len() / width) {
+        for i in bounds(x, to[0], width) {
+            let u = i as f32 + 0.5 - x;
+            let v = j as f32 + 0.5 - y;
+            let t = ((u * dx + v * dy) / norm).clamp(0., 1.);
+            let d = ((u - t * dx).powi(2) + (v - t * dy).powi(2)).sqrt();
+            let a = (255. * ((radius - d) / feather).clamp(0., 1.)).round() as u8;
+            let p = &mut alpha[j * width + i];
+            *p = if erase {
+                (*p).min(255 - a)
+            } else {
+                (*p).max(a)
+            };
+        }
+    }
+}
+
+#[cfg(test)]
+mod brush_tests {
+    use super::*;
+    #[test]
+    fn continuous_paint_erase_and_partial_replacement() {
+        let mut alpha = vec![0; 64 * 32];
+        stroke(&mut alpha, 64, [0., 16.], [64., 16.], 4., 0.2, false);
+        assert!(alpha[16 * 64..17 * 64].iter().all(|v| *v == 255));
+        let m = Matte {
+            width: 64,
+            height: 32,
+            invert: true,
+            passthrough: true,
+            frames: vec![],
+        }
+        .paint_interval(5, 45, &alpha)
+        .unwrap();
+        stroke(&mut alpha, 64, [14., 16.], [14., 16.], 3., 0., true);
+        assert_eq!(alpha[16 * 64 + 14], 0);
+        let n = m.paint_interval(10, 20, &alpha).unwrap();
+        assert!(n.invert && n.passthrough);
+        assert_eq!(
+            n.frames
+                .iter()
+                .map(|f| (f.start, f.end))
+                .collect::<Vec<_>>(),
+            [(5, 10), (10, 20), (20, 45)]
+        );
+        assert_eq!(n.frames[0].alpha, m.frames[0].alpha);
+        assert_eq!(n.frames[2].alpha, m.frames[0].alpha);
+        assert_eq!(decode(&n.frames[1].alpha, alpha.len()).unwrap(), alpha);
+        assert!(m.paint_interval(2, 2, &alpha).is_err());
+        assert!(m.paint_interval(4, 8, &alpha[..2]).is_err());
+    }
+}

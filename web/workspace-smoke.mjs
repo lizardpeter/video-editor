@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 const browser=await chromium.launch({headless:true,args:["--disable-gpu"]});
 try{
  const page=await browser.newPage({viewport:{width:1440,height:900},deviceScaleFactor:1});page.on("pageerror",e=>console.error(e));page.on("console",m=>{if(m.type()==="warning"||m.type()==="error")console.log(m.type()+": "+m.text());});
- await page.goto("http://127.0.0.1:8080/web/");await page.waitForSelector('body[data-ready="true"]');await page.selectOption("#mode","cpu");await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
+ await page.goto("http://127.0.0.1:8080/web/tools.html");await page.waitForSelector('body[data-ready="true"]');await page.selectOption("#mode","cpu");await page.waitForFunction(()=>window.editorTest.compositor.mode==="cpu");
  const img=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=640;c.height=360;const x=c.getContext("2d");const g=x.createLinearGradient(0,0,640,360);g.addColorStop(0,"#254a61");g.addColorStop(1,"#673b6d");x.fillStyle=g;x.fillRect(0,0,640,360);x.fillStyle="#d9b47e";x.beginPath();x.arc(468,125,73,0,Math.PI*2);x.fill();x.fillStyle="white";x.font="bold 54px sans-serif";x.fillText("CREATE.",42,170);x.font="19px sans-serif";x.fillText("YOUR NEXT STORY",45,203);return c.toDataURL().split(",")[1];});
  await page.locator("#import").setInputFiles({name:"opening-card.png",mimeType:"image/png",buffer:Buffer.from(img,"base64")});
  await page.locator(".asset-preview img").waitFor();await page.locator("#assets .asset").first().getByRole("button",{name:"Source",exact:true}).click();await page.locator("#source-panel").waitFor();
