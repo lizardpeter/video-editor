@@ -20,7 +20,7 @@ pub fn plan(p:&Project,start:u64,frames:u64)->Result<Vec<Span>>{
     let mut spans=vec![];
     for c in &p.clips {
         let a=&p.assets[&c.asset];
-        if !p.track_audible(c.track)||a.kind==MediaKind::Image||(!a.has_audio&&a.kind!=MediaKind::Audio)||c.gain==0.0{continue}
+        if !c.includes_audio()||!p.track_audible(c.track)||a.kind==MediaKind::Image||(!a.has_audio&&a.kind!=MediaKind::Audio)||c.gain==0.0{continue}
         let first=sample_ceil(c.start)?;let last=sample_ceil(c.end().context("Clip end overflow")?)?;
         let left=first.max(start);let right=last.min(end);
         if left>=right{continue}
@@ -39,7 +39,7 @@ impl DuckEnvelope{
     fn new(p:&Project,rule:&crate::DuckingRule)->Self{
         let sources:std::collections::BTreeSet<_>=p.clips.iter().filter(|c|{
             let a=&p.assets[&c.asset];
-            c.track==rule.source_track&&p.track_audible(c.track)&&c.gain>0.0&&
+            c.track==rule.source_track&&c.includes_audio()&&p.track_audible(c.track)&&c.gain>0.0&&
                 (a.kind==MediaKind::Audio||(a.kind==MediaKind::Video&&a.has_audio))
         }).map(|c|c.id.as_str()).collect();
         let mut spans=Vec::new();
@@ -150,7 +150,7 @@ pub struct TimelineMixer{
     next:u64,active:bool,
 }
 pub fn effects_active(p:&Project)->bool{
-    p.master_audio.active()||p.track_audio.iter().any(|(&t,s)|p.track_audible(t)&&s.active())||p.clips.iter().any(|c|p.track_audible(c.track)&&c.gain>0.0&&c.audio_effects.active()&&{let a=&p.assets[&c.asset];a.kind==MediaKind::Audio||a.kind==MediaKind::Video&&a.has_audio})
+    p.master_audio.active()||p.track_audio.iter().any(|(&t,s)|p.track_audible(t)&&s.active())||p.clips.iter().any(|c|c.includes_audio()&&p.track_audible(c.track)&&c.gain>0.0&&c.audio_effects.active()&&{let a=&p.assets[&c.asset];a.kind==MediaKind::Audio||a.kind==MediaKind::Video&&a.has_audio})
 }
 impl TimelineMixer{
     pub fn new(p:&Project)->Result<Self>{

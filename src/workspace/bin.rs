@@ -124,7 +124,7 @@ impl Editor {
         }
     }
     pub(super) fn insert_source(&mut self, id: String, source_in: i64, duration: i64) {
-        self.place_source(id, source_in, duration, None)
+        self.place_source(id, source_in, duration, None, crate::Streams::All)
     }
     pub(super) fn place_source(
         &mut self,
@@ -132,6 +132,7 @@ impl Editor {
         source_in: i64,
         duration: i64,
         target: Option<(i32, crate::assembly::Placement)>,
+        streams: crate::Streams,
     ) {
         let start = self.p.fps.frame_tick(self.frame).unwrap_or(0);
         let track = if let Some((track, _)) = target {
@@ -152,7 +153,8 @@ impl Editor {
             };
             next
         };
-        let clip = Clip::new(self.unique("clip"), id, start, source_in, duration, track);
+        let mut clip = Clip::new(self.unique("clip"), id, start, source_in, duration, track);
+        clip.streams = streams;
         let Some(end) = clip.end() else {
             self.status = "Clip end overflow".into();
             return;

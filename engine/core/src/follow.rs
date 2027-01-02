@@ -416,7 +416,7 @@ impl Path {
                 .find(|c| c.id == key)
                 .context("Unknown clip")?;
             ensure!(
-                p.assets[&c.asset].kind != MediaKind::Audio
+                c.includes_video() && p.assets[&c.asset].kind != MediaKind::Audio
                     && p.track_visible(c.track)
                     && c.start <= start
                     && last < end

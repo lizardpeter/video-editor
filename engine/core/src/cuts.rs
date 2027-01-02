@@ -137,7 +137,7 @@ fn visual<'a>(p: &'a Project, id: &str) -> Result<&'a Clip> {
         .context("Missing shot")?;
     ensure!(!p.track_locked(c.track), "Track is locked");
     ensure!(
-        p.assets
+        c.includes_video() && p.assets
             .get(&c.asset)
             .is_some_and(|a| a.kind != MediaKind::Audio),
         "Choose a visual clip"
@@ -208,7 +208,7 @@ pub(crate) fn replace(p: &mut Project, id: &str, asset: &str, source_in: i64) ->
         "Keep linked narration separate"
     );
     ensure!(
-        c.gain == 0. || !p.assets[&c.asset].has_audio,
+        !c.includes_audio() || c.gain == 0. || !p.assets[&c.asset].has_audio,
         "Separate or mute the original sound before replacing picture"
     );
     let new = p.assets.get(asset).context("Missing replacement source")?;
@@ -238,6 +238,7 @@ pub(crate) fn replace(p: &mut Project, id: &str, asset: &str, source_in: i64) ->
         .find(|c| c.id == id)
         .context("Missing shot")?;
     if c.asset != asset { c.roto = None; }
+    if new.kind==MediaKind::Image { c.streams=crate::Streams::All; }
     c.asset = asset.into();
     c.source_in = source_in;
     if new.has_audio {

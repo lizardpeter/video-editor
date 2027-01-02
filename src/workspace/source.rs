@@ -13,6 +13,7 @@ pub(super) struct Monitor {
     pub(super) last: u64,
     reader: SourceReader,
     target: i32,
+    streams: crate::Streams,
     first: u64,
     pub(super) out: u64,
     tex: Option<Texture>,
@@ -53,6 +54,7 @@ impl Editor {
         self.monitor = Some(Monitor {
             reader: Default::default(),
             target,
+            streams: crate::Streams::All,
             id,
             frame: 0,
             last,
@@ -83,6 +85,19 @@ impl Editor {
     }
     pub(super) fn monitor_action(&mut self, cmd: &str) {
         if self.monitor.is_none() {
+            return;
+        }
+        if cmd == "source-streams" {
+            use crate::Streams;
+            let m = self.monitor.as_mut().unwrap();
+            let a = &self.p.assets[&m.id];
+            if a.kind == MediaKind::Video && a.has_audio {
+                m.streams = match m.streams {
+                    Streams::All => Streams::Video,
+                    Streams::Video => Streams::Audio,
+                    Streams::Audio => Streams::All,
+                };
+            }
             return;
         }
         if cmd == "target" {
@@ -162,7 +177,8 @@ impl Editor {
                     .unwrap_or(duration)
                     .min(duration);
                 let rev = self.revision;
-                self.place_source(id, start, end - start, target);
+                let streams = m.streams;
+                self.place_source(id, start, end - start, target, streams);
                 if self.revision != rev {
                     self.monitor = None;
                     self.clear_source_cache();
@@ -394,6 +410,20 @@ impl Workspace {
                 false,
                 true,
             ))
+            .when(asset.kind == MediaKind::Video && asset.has_audio, |row| {
+                let label = match m.streams {
+                    crate::Streams::All => "Video + audio",
+                    crate::Streams::Video => "Video only",
+                    crate::Streams::Audio => "Audio only",
+                };
+                row.child(self.tool(
+                    cx,
+                    "source-streams",
+                    format!("{label}  ↻"),
+                    false,
+                    m.streams != crate::Streams::All,
+                ))
+            })
             .child(self.tool(cx, "insert", "Insert", false, false))
             .child(self.tool(cx, "overwrite", "Overwrite", false, false))
             .child(self.tool(cx, "insert-source", "New track", true, false));

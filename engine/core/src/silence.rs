@@ -14,7 +14,7 @@ pub struct Plan{pub clip_id:String,pub ranges:Vec<Range>,pub removed_ticks:i64,p
 pub fn source_range(p:&Project,id:&str)->Result<(u64,u64)>{
  let c=p.clips.iter().find(|c|c.id==id).context("Unknown analysis clip")?;
  let a=p.assets.get(&c.asset).context("Unknown analysis asset")?;
- ensure!(a.kind==MediaKind::Audio||(a.kind==MediaKind::Video&&a.has_audio),"Clip has no audio");
+ ensure!(c.includes_audio()&&(a.kind==MediaKind::Audio||(a.kind==MediaKind::Video&&a.has_audio)),"Clip has no audio");
  let start=audio::sample_ceil(c.source_in)?;let end=audio::sample_floor(c.source_in.checked_add(c.duration).context("Source range overflow")?)?;
  ensure!(end>start,"Clip is too short to analyze");Ok((start,end))
 }

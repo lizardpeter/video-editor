@@ -37,7 +37,7 @@ pub fn import_words(project:&Project,json:&str,clip_id:Option<&str>,allow_experi
      let id=clip_id.ok_or_else(||anyhow::anyhow!("TTS timing requires a narration clip ID"))?;
      let clip=project.clips.iter().find(|c|c.id==id).ok_or_else(||anyhow::anyhow!("Unknown narration clip {id}"))?;
      let asset=project.assets.get(&clip.asset).ok_or_else(||anyhow::anyhow!("Narration asset missing"))?;
-     ensure!(asset.kind==crate::MediaKind::Audio||asset.has_audio,"Narration clip has no audio");
+     ensure!(clip.includes_audio()&&(asset.kind==crate::MediaKind::Audio||asset.has_audio),"Narration clip has no audio");
      ensure!(!t.words.is_empty()&&t.words.len()<=100_000,"Invalid TTS word count");
      // Exact rational rounding prevents cumulative drift at 44.1 kHz.
      let ticks=|sample:u64|->Result<i64>{Ok(i64::try_from((i128::from(sample)*i128::from(TICKS_PER_SECOND)+i128::from(t.sample_rate)/2)/i128::from(t.sample_rate))?)};

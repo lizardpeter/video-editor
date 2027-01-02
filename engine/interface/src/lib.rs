@@ -35,10 +35,10 @@ pub struct Join<'a> {
 pub fn outgoing<'a>(p: &'a Project, c: &Clip) -> Option<Join<'a>> {
     let end = c.end()?;
     let mut candidates = p.clips.iter().filter(|r| {
-        r.track == c.track && r.start == end && p.assets[&r.asset].kind != MediaKind::Audio
+        r.track == c.track && r.start == end && r.includes_video() && p.assets[&r.asset].kind != MediaKind::Audio
     });
     let right = candidates.next()?;
-    if candidates.next().is_some() || p.assets[&c.asset].kind == MediaKind::Audio {
+    if candidates.next().is_some() || !c.includes_video() || p.assets[&c.asset].kind == MediaKind::Audio {
         return None;
     }
     let edge = c

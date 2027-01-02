@@ -128,7 +128,7 @@ function masterAudioControls(p){
  const root=$("master-audio");root.replaceChildren();
  const tracks=[...new Set([...p.clips.map(c=>c.track),...Object.keys(p.tracks??{}).map(Number),...Object.keys(p.track_audio??{}).map(Number)])].sort((a,b)=>a-b);
  const target=document.createElement("select");target.append(new Option("Master","master"));for(const t of tracks)target.append(new Option(p.tracks?.[t]?.name||"Track "+t,String(t)));
- for(const c of p.clips){const asset=p.assets[c.asset];if(asset.kind==="audio"||asset.has_audio)target.append(new Option("Clip · "+asset.path+" · "+c.id,"clip:"+c.id));}
+ for(const c of p.clips){const asset=p.assets[c.asset];if(c.streams!=="video"&&(asset.kind==="audio"||asset.has_audio))target.append(new Option("Clip · "+asset.path+" · "+c.id,"clip:"+c.id));}
  if(![...target.options].some(o=>o.value===audioEffectsTarget))audioEffectsTarget="master";target.value=audioEffectsTarget;target.onchange=()=>{audioEffectsTarget=target.value;masterAudioControls(p);};root.append(target);
  const clip=audioEffectsTarget.startsWith("clip:")?p.clips.find(c=>c.id===audioEffectsTarget.slice(5)):null;
  const track=audioEffectsTarget==="master"||clip?null:Number(audioEffectsTarget);
@@ -165,7 +165,7 @@ function refresh(){
   $("undo").disabled=!undoStack.length;$("redo").disabled=!redoStack.length;
   if(selected&&!p.clips.some(c=>c.id===selected))selected=null;
   const captionSource=$("caption-source"),priorSource=captionSource.value;captionSource.replaceChildren(new Option("Timeline ticks (no clip)",""));
-  for(const c of p.clips){const asset=p.assets[c.asset];if(asset.kind==="audio"||asset.has_audio)captionSource.append(new Option(asset.path+" · "+(c.start/T).toFixed(2)+"s · "+c.id,c.id));}
+  for(const c of p.clips){const asset=p.assets[c.asset];if(c.streams!=="video"&&(asset.kind==="audio"||asset.has_audio))captionSource.append(new Option(asset.path+" · "+(c.start/T).toFixed(2)+"s · "+c.id,c.id));}
   captionSource.value=[...captionSource.options].some(o=>o.value===priorSource)?priorSource:"";
   $("shutter-samples").value=p.motion_blur.samples;$("shutter-angle").value=p.motion_blur.shutter_angle;
   duckingControls(p);masterAudioControls(p);
@@ -233,7 +233,7 @@ function refresh(){
   field("Audio gain",c.gain,v=>edit([{op:"set_gain",id:c.id,gain:v}]));
   field("Fade in (s)",Math.min(c.fade_in,c.duration)/T,v=>edit([{op:"set_audio_fades",id:c.id,fade_in:Math.round(v*T),fade_out:Math.min(c.fade_out,c.duration)}]));
   field("Fade out (s)",Math.min(c.fade_out,c.duration)/T,v=>edit([{op:"set_audio_fades",id:c.id,fade_in:Math.min(c.fade_in,c.duration),fade_out:Math.round(v*T)}]));
-  if(p.assets[c.asset].kind==="audio"||p.assets[c.asset].has_audio)mountSilence(section($("inspect"),"Optional silence removal",false),c);
+  if(c.streams!=="video"&&(p.assets[c.asset].kind==="audio"||p.assets[c.asset].has_audio))mountSilence(section($("inspect"),"Optional silence removal",false),c);
   group=section($("inspect"),"Compositing",false);
   field("Anchor X",c.anchor_x,v=>edit([{op:"set_anchor",id:c.id,x:v,y:c.anchor_y}]));
   field("Anchor Y",c.anchor_y,v=>edit([{op:"set_anchor",id:c.id,x:c.anchor_x,y:v}]));

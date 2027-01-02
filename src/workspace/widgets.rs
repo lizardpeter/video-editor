@@ -21,7 +21,14 @@ pub fn timecode(frame: u64, rate: Rate) -> String {
         frame % fps
     )
 }
-pub fn properties(ui: &mut form::Form, c: &Clip, local: i64, grade_only: bool) -> Vec<Edit> {
+pub fn properties(
+    ui: &mut form::Form,
+    c: &Clip,
+    local: i64,
+    grade_only: bool,
+    video: bool,
+    audio: bool,
+) -> Vec<Edit> {
     let mut ops = vec![];
     let defaults = Clip::new(String::new(), String::new(), 0, 0, 1, 0);
     let groups: [(&str, &[Property], bool); 4] = [
@@ -67,6 +74,13 @@ pub fn properties(ui: &mut form::Form, c: &Clip, local: i64, grade_only: bool) -
         ),
     ];
     for (name, props, open) in groups {
+        if !(if props.contains(&Property::Volume) {
+            audio
+        } else {
+            video
+        }) {
+            continue;
+        }
         if grade_only && !props.contains(&Property::Warmth) {
             continue;
         }

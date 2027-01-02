@@ -29,7 +29,7 @@ export class BrowserAudio {
     const sources=new Map();let sourceBytes=0;const audible=new Set(JSON.parse(engine.audible_tracks()));
     for(const clip of project.clips){
       const asset=project.assets[clip.asset];
-      if(!audible.has(clip.track)||clip.gain===0||asset.kind==="image"||(!asset.has_audio&&asset.kind!=="audio"))continue;
+      if(clip.streams==="video"||!audible.has(clip.track)||clip.gain===0||asset.kind==="image"||(!asset.has_audio&&asset.kind!=="audio"))continue;
       if(clip.start+clip.duration<=mixStart*5||clip.start>=last*5)continue;
       if(sources.has(clip.asset))continue;
       signal?.throwIfAborted();

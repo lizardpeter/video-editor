@@ -182,7 +182,7 @@ impl SubjectSwitch {
             None => p
                 .clips
                 .iter()
-                .filter(|c| p.assets[&c.asset].kind != MediaKind::Audio)
+                .filter(|c| c.includes_video() && p.assets[&c.asset].kind != MediaKind::Audio)
                 .filter_map(Clip::end)
                 .max()
                 .unwrap_or(0),

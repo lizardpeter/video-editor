@@ -826,6 +826,7 @@ impl Editor {
     fn grade(&mut self, ui: &mut form::Form, idle: bool) {
         let Some(clip) = self.p.clips.iter().find(|c| {
             Some(&c.id) == self.selected.as_ref()
+                && c.includes_video()
                 && self.p.assets[&c.asset].kind != MediaKind::Audio
         }) else {
             ui.label("Select a video, image or title on the timeline to adjust its color.");
@@ -838,7 +839,7 @@ impl Editor {
         }
         let local = (self.p.fps.frame_tick(self.frame).unwrap_or(clip.start) - clip.start)
             .clamp(0, clip.duration - 1);
-        let ops = widgets::properties(ui, clip, local, true);
+        let ops = widgets::properties(ui, clip, local, true, true, false);
         if !ops.is_empty() {
             self.edit(&ops);
         }
@@ -1349,9 +1350,47 @@ impl Editor {
                 ));
                 let local = (self.p.fps.frame_tick(self.frame).unwrap_or(c.start) - c.start)
                     .clamp(0, c.duration - 1);
-                if self.p.assets[&c.asset].kind != MediaKind::Audio
-                    && self.p.assets[&c.asset].generator.is_none()
-                {
+                let asset = &self.p.assets[&c.asset];
+                let video = c.includes_video() && asset.kind != MediaKind::Audio;
+                let audio =
+                    c.includes_audio() && (asset.has_audio || asset.kind == MediaKind::Audio);
+                if video && audio && asset.kind == MediaKind::Video {
+                    if ui
+                        .add_enabled(
+                            idle && !self.p.track_locked(c.track),
+                            form::Button::new("Detach audio to new track"),
+                        )
+                        .clicked()
+                    {
+                        let Some(track) = self
+                            .p
+                            .tracks
+                            .keys()
+                            .copied()
+                            .chain(self.p.clips.iter().map(|c| c.track))
+                            .max()
+                            .unwrap_or(0)
+                            .checked_add(1)
+                        else {
+                            self.status = "No higher track available".into();
+                            return;
+                        };
+                        let new_id = self.unique("audio");
+                        let revision = self.revision;
+                        self.edit(&[Edit::DetachAudio {
+                            id: c.id.clone(),
+                            new_id: new_id.clone(),
+                            track,
+                        }]);
+                        if revision != self.revision {
+                            self.selected = Some(new_id);
+                        }
+                        return;
+                    }
+                } else if c.streams != crate::Streams::All {
+                    ui.strong(if video { "Video only" } else { "Audio only" });
+                }
+                if video && self.p.assets[&c.asset].generator.is_none() {
                     if ui
                         .add_enabled(
                             idle && !self.p.track_locked(c.track),
@@ -1403,8 +1442,10 @@ impl Editor {
                     }
                 }
                 if idle && !self.p.track_locked(c.track) {
-                    self.shot_tools(ui, &c);
-                    let ops = widgets::properties(ui, &c, local, false);
+                    if video {
+                        self.shot_tools(ui, &c);
+                    }
+                    let ops = widgets::properties(ui, &c, local, false, video, audio);
                     if !ops.is_empty() {
                         self.edit(&ops);
                     }
@@ -1452,103 +1493,107 @@ impl Editor {
                             duration: (dur * TICKS_PER_SECOND as f64).round() as i64,
                         }]);
                     }
-                    let mut gain = c.gain;
-                    if ui
-                        .add(form::Slider::new(&mut gain, 0.0..=4.0).text("Audio gain"))
-                        .changed()
-                    {
-                        self.edit(&[Edit::SetGain {
-                            id: c.id.clone(),
-                            gain,
-                        }]);
+                    if audio {
+                        let mut gain = c.gain;
+                        if ui
+                            .add(form::Slider::new(&mut gain, 0.0..=4.0).text("Audio gain"))
+                            .changed()
+                        {
+                            self.edit(&[Edit::SetGain {
+                                id: c.id.clone(),
+                                gain,
+                            }]);
+                        }
+                        let (mut fade_in, mut fade_out) = (
+                            seconds(c.fade_in.min(c.duration)),
+                            seconds(c.fade_out.min(c.duration)),
+                        );
+                        let mut fades = false;
+                        fades |= ui
+                            .add(
+                                form::Slider::new(&mut fade_in, 0.0..=seconds(c.duration))
+                                    .text("Fade in (s)"),
+                            )
+                            .changed();
+                        fades |= ui
+                            .add(
+                                form::Slider::new(&mut fade_out, 0.0..=seconds(c.duration))
+                                    .text("Fade out (s)"),
+                            )
+                            .changed();
+                        if fades {
+                            self.edit(&[Edit::SetAudioFades {
+                                id: c.id.clone(),
+                                fade_in: (fade_in * TICKS_PER_SECOND as f64).round() as i64,
+                                fade_out: (fade_out * TICKS_PER_SECOND as f64).round() as i64,
+                            }]);
+                        }
                     }
-                    let (mut fade_in, mut fade_out) = (
-                        seconds(c.fade_in.min(c.duration)),
-                        seconds(c.fade_out.min(c.duration)),
-                    );
-                    let mut fades = false;
-                    fades |= ui
-                        .add(
-                            form::Slider::new(&mut fade_in, 0.0..=seconds(c.duration))
-                                .text("Fade in (s)"),
-                        )
-                        .changed();
-                    fades |= ui
-                        .add(
-                            form::Slider::new(&mut fade_out, 0.0..=seconds(c.duration))
-                                .text("Fade out (s)"),
-                        )
-                        .changed();
-                    if fades {
-                        self.edit(&[Edit::SetAudioFades {
-                            id: c.id.clone(),
-                            fade_in: (fade_in * TICKS_PER_SECOND as f64).round() as i64,
-                            fade_out: (fade_out * TICKS_PER_SECOND as f64).round() as i64,
-                        }]);
-                    }
-                    let (mut ax, mut ay) = (c.anchor_x, c.anchor_y);
-                    let mut anchor = false;
-                    anchor |= ui
-                        .add(form::Slider::new(&mut ax, 0.0..=1.0).text("Anchor X"))
-                        .changed();
-                    anchor |= ui
-                        .add(form::Slider::new(&mut ay, 0.0..=1.0).text("Anchor Y"))
-                        .changed();
-                    if anchor {
-                        self.edit(&[Edit::SetAnchor {
-                            id: c.id.clone(),
-                            x: ax,
-                            y: ay,
-                        }]);
-                    }
-                    let mut blend = c.blend;
-                    form::ComboBox::from_id_salt("blend-mode")
-                        .selected_text(blend.label())
-                        .show_ui(ui, |ui| {
-                            for m in crate::color::BlendMode::ALL {
-                                ui.selectable_value(&mut blend, m, m.label());
+                    if video {
+                        let (mut ax, mut ay) = (c.anchor_x, c.anchor_y);
+                        let mut anchor = false;
+                        anchor |= ui
+                            .add(form::Slider::new(&mut ax, 0.0..=1.0).text("Anchor X"))
+                            .changed();
+                        anchor |= ui
+                            .add(form::Slider::new(&mut ay, 0.0..=1.0).text("Anchor Y"))
+                            .changed();
+                        if anchor {
+                            self.edit(&[Edit::SetAnchor {
+                                id: c.id.clone(),
+                                x: ax,
+                                y: ay,
+                            }]);
+                        }
+                        let mut blend = c.blend;
+                        form::ComboBox::from_id_salt("blend-mode")
+                            .selected_text(blend.label())
+                            .show_ui(ui, |ui| {
+                                for m in crate::color::BlendMode::ALL {
+                                    ui.selectable_value(&mut blend, m, m.label());
+                                }
+                            });
+                        if blend != c.blend {
+                            self.edit(&[Edit::SetBlend {
+                                id: c.id.clone(),
+                                blend,
+                            }]);
+                        }
+                        let mut sampling = c.sampling;
+                        form::ComboBox::from_id_salt("sampling")
+                            .selected_text(sampling.label())
+                            .show_ui(ui, |ui| {
+                                for m in crate::raster::Sampling::ALL {
+                                    ui.selectable_value(&mut sampling, m, m.label());
+                                }
+                            });
+                        if sampling != c.sampling {
+                            self.edit(&[Edit::SetSampling {
+                                id: c.id.clone(),
+                                sampling,
+                            }]);
+                        }
+                        let mut kind = c.mask.kind;
+                        let mut invert = c.mask.invert;
+                        form::ComboBox::from_id_salt("mask-shape")
+                            .selected_text(kind.label())
+                            .show_ui(ui, |ui| {
+                                for m in crate::raster::MaskKind::ALL {
+                                    ui.selectable_value(&mut kind, m, m.label());
+                                }
+                            });
+                        ui.checkbox(&mut invert, "Invert mask");
+                        if kind != c.mask.kind || invert != c.mask.invert {
+                            self.edit(&[Edit::SetMask {
+                                id: c.id.clone(),
+                                kind,
+                                invert,
+                            }]);
+                        }
+                        if self.p.assets[&c.asset].kind != MediaKind::Audio {
+                            if let Some(op) = surface::inspector(ui, &c, local) {
+                                self.edit(&[op]);
                             }
-                        });
-                    if blend != c.blend {
-                        self.edit(&[Edit::SetBlend {
-                            id: c.id.clone(),
-                            blend,
-                        }]);
-                    }
-                    let mut sampling = c.sampling;
-                    form::ComboBox::from_id_salt("sampling")
-                        .selected_text(sampling.label())
-                        .show_ui(ui, |ui| {
-                            for m in crate::raster::Sampling::ALL {
-                                ui.selectable_value(&mut sampling, m, m.label());
-                            }
-                        });
-                    if sampling != c.sampling {
-                        self.edit(&[Edit::SetSampling {
-                            id: c.id.clone(),
-                            sampling,
-                        }]);
-                    }
-                    let mut kind = c.mask.kind;
-                    let mut invert = c.mask.invert;
-                    form::ComboBox::from_id_salt("mask-shape")
-                        .selected_text(kind.label())
-                        .show_ui(ui, |ui| {
-                            for m in crate::raster::MaskKind::ALL {
-                                ui.selectable_value(&mut kind, m, m.label());
-                            }
-                        });
-                    ui.checkbox(&mut invert, "Invert mask");
-                    if kind != c.mask.kind || invert != c.mask.invert {
-                        self.edit(&[Edit::SetMask {
-                            id: c.id.clone(),
-                            kind,
-                            invert,
-                        }]);
-                    }
-                    if self.p.assets[&c.asset].kind != MediaKind::Audio {
-                        if let Some(op) = surface::inspector(ui, &c, local) {
-                            self.edit(&[op]);
                         }
                     }
                     ui.separator();
@@ -2345,6 +2390,32 @@ mod editing_tests {
             },
         );
         e
+    }
+    #[test]
+    fn patch_only_the_chosen_source_stream() {
+        for (clicks, streams) in [
+            (0, crate::Streams::All),
+            (1, crate::Streams::Video),
+            (2, crate::Streams::Audio),
+            (3, crate::Streams::All),
+        ] {
+            let mut e = setup();
+            e.p.assets.get_mut("media").unwrap().has_audio = true;
+            e.inspect_source("media".into());
+            for _ in 0..clicks {
+                e.monitor_action("source-streams");
+            }
+            e.monitor_action("mark-in");
+            e.monitor_action("mark-out");
+            e.monitor_action("insert-source");
+            assert!(e.monitor.is_none(), "{}", e.status);
+            assert_eq!(e.p.clips[0].streams, streams);
+            assert_eq!(e.p.clips[0].duration, e.p.fps.frame_tick(1).unwrap());
+            e.restore_history(false);
+            assert!(e.p.clips.is_empty());
+            e.restore_history(true);
+            assert_eq!(e.p.clips[0].streams, streams);
+        }
     }
     #[test]
     fn pages_and_panel_selections_are_independent() {

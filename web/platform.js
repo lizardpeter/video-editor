@@ -79,7 +79,7 @@ export function installHost(api){
     const {width,height,rgba}=await api.frame(frame,mode,null,size);
     return packed(width,height,rgba);
   }
-  const audible=p=>p.clips.some(c=>p.assets[c.asset].has_audio && c.gain!==0);
+  const audible=p=>p.clips.some(c=>c.streams!=="video" && p.assets[c.asset].has_audio && c.gain!==0);
   async function exportMP4([,mode,marked,name]){
     const p=model(),span=marked?p.timeline_range:{start:0,end:p.duration};
     if(p.transparent)throw Error("Use More tools for transparent delivery.");

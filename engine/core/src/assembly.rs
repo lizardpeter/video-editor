@@ -47,6 +47,60 @@ impl Project {
         Ok(lane)
     }
 
+    /// Transfer sound and caption ownership while preserving source sample positions.
+    pub(crate) fn detach_audio(&mut self, id: &str, new_id: &str, track: i32) -> Result<()> {
+        use crate::Streams;
+        let i = self
+            .clips
+            .iter()
+            .position(|c| c.id == id)
+            .context("Missing clip")?;
+        let video = &self.clips[i];
+        let asset = self.assets.get(&video.asset).context("Missing media")?;
+        ensure!(
+            asset.kind == MediaKind::Video && asset.has_audio && video.streams == Streams::All,
+            "Select a video clip with attached audio"
+        );
+        ensure!(
+            !self.track_locked(video.track) && !self.track_locked(track),
+            "Track is locked"
+        );
+        ensure!(track != video.track, "Choose a separate audio track");
+        let stop = end(video)?;
+        for c in self.clips.iter().filter(|c| c.track == track) {
+            ensure!(
+                end(c)? <= video.start || c.start >= stop,
+                "Audio destination is occupied"
+            );
+        }
+        let mut audio = Clip::new(
+            new_id.to_owned(),
+            video.asset.clone(),
+            video.start,
+            video.source_in,
+            video.duration,
+            track,
+        );
+        audio.streams = Streams::Audio;
+        audio.gain = video.gain;
+        audio.fade_window = video.fade_window;
+        audio.fade_in = video.fade_in;
+        audio.fade_out = video.fade_out;
+        audio.pan = video.pan.clone();
+        audio.volume = video.volume.clone();
+        audio.audio_effects = video.audio_effects.clone();
+        for link in self
+            .caption_links
+            .values_mut()
+            .filter(|link| link.clip_id == id)
+        {
+            link.clip_id = new_id.to_owned();
+        }
+        self.clips[i].streams = Streams::Video;
+        self.clips.push(audio);
+        Ok(())
+    }
+
     pub(crate) fn place_shot(&mut self, clip: &Clip, mode: Placement) -> Result<()> {
         ensure!(
             clip.start >= 0 && clip.duration > 0,
@@ -321,6 +375,86 @@ mod tests {
                 assert_eq!(serde_json::to_string(&p).unwrap(), snapshot);
             }
         }
+    }
+    #[test]
+    fn detached_audio_preserves_sync_and_owns_the_words() {
+        use crate::{audio, frame_plan, Streams};
+        let mut p = example();
+        p.clips[1].gain = 0.35;
+        p.clips[1].fade_in = 10000;
+        p.clips[1].pan.default = 0.5;
+        let before = serde_json::to_string(&p).unwrap();
+        assert!(!before.contains("streams"));
+        let op = Edit::DetachAudio {
+            id: "b".into(),
+            new_id: "dialog".into(),
+            track: 3,
+        };
+        p.apply(&[op.clone()]).unwrap();
+        let mut p: Project = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+        p.validate().unwrap();
+        assert_eq!(p.clips[1].streams, Streams::Video);
+        assert_eq!(p.caption_links["speech"].clip_id, "dialog");
+        let spans = audio::plan(&p, 8000, 8000).unwrap();
+        assert_eq!(spans.len(), 1);
+        let s = &spans[0];
+        assert_eq!(
+            (
+                &*s.clip_id,
+                s.source_sample,
+                s.frames,
+                s.fade_in,
+                s.gain,
+                s.pan.default
+            ),
+            ("dialog", 4000, 8000, 10000, 0.35, 0.5)
+        );
+        let frames = frame_plan::samples_at(&p, 40000).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].clip, "b");
+        assert!(p.apply(&[op]).is_err());
+        // Start dialogue two frames early. A picture edit must not move it.
+        p.apply(&[Edit::MoveClip {
+            id: "dialog".into(),
+            start: 32000,
+            track: 3,
+        }])
+        .unwrap();
+        assert_eq!(p.captions[0].words[0].start, 37000);
+        assert_eq!(p.clips[1].start, 40000);
+        p.apply(&[Edit::RemoveClip { id: "b".into() }]).unwrap();
+        assert_eq!(audio::plan(&p, 8000, 100).unwrap()[0].source_sample, 5600);
+        assert!(frame_plan::samples_at(&p, 40000).unwrap().is_empty());
+    }
+    #[test]
+    fn stream_errors_are_atomic() {
+        let mut p = example();
+        p.tracks.entry(3).or_default().locked = true;
+        let before = serde_json::to_string(&p).unwrap();
+        for track in [2, 3] {
+            assert!(p
+                .apply(&[Edit::DetachAudio {
+                    id: "b".into(),
+                    new_id: "d".into(),
+                    track
+                }])
+                .is_err());
+        }
+        assert!(p
+            .apply(&[Edit::DetachAudio {
+                id: "a".into(),
+                new_id: "d".into(),
+                track: 1
+            }])
+            .is_err());
+        assert!(p
+            .apply(&[Edit::DetachAudio {
+                id: "a".into(),
+                new_id: "b".into(),
+                track: 4
+            }])
+            .is_err());
+        assert_eq!(before, serde_json::to_string(&p).unwrap());
     }
     #[test]
     fn failed_edits_are_atomic() {

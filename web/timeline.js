@@ -53,7 +53,7 @@ export function mountTimeline(parent,p,selected,{preview,commit,select,stop,play
  if(!tracks.length){const empty=node("div","timeline-empty","Drop media here or insert it from the media pool.");inner.append(empty);bindDrop(empty,0);}
  for(const c of p.clips){
    const row=rows.get(c.track),asset=p.assets[c.asset],el=node("button","clip"+(selected===c.id?" selected":""),asset.path);el.type="button";el.dataset.clipId=c.id;el.dataset.kind=asset.kind;el.dataset.generated=String(!!asset.generator);el.title=asset.path+" · Drag to move; drag either edge to trim. Shift disables snapping.";el.setAttribute("aria-label",asset.path+" clip");
-   const envelope=peaks?.(c.asset);if(envelope)el.append(waveform(envelope,c));else if(asset.kind!=="audio"){const thumb=thumbnail?.(c.asset);if(thumb){const im=node("img","clip-thumb");im.src=thumb;im.alt="";el.prepend(im);}}
+   const envelope=c.streams==="video"?null:peaks?.(c.asset);if(envelope)el.append(waveform(envelope,c));else if(c.streams!=="audio"&&asset.kind!=="audio"){const thumb=thumbnail?.(c.asset);if(thumb){const im=node("img","clip-thumb");im.src=thumb;im.alt="";el.prepend(im);}}
    const set=(start,duration)=>{el.style.left=100*start/p.duration+"%";el.style.width=100*duration/p.duration+"%";};set(c.start,c.duration);
    for(const [kind,cls] of [["trim_start","left"],["trim_end","right"]]){const h=node("span","trim-handle "+cls);h.dataset.kind=kind;h.setAttribute("aria-hidden","true");el.append(h);}
    let drag=null;

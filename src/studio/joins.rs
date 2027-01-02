@@ -80,7 +80,7 @@ pub fn suggest(path: &Path, draft: &Path, dest: &Path, opt: Options) -> Result<V
     let mut shots = p
         .clips
         .iter()
-        .filter(|c| c.track == opt.track && p.assets[&c.asset].kind != MediaKind::Audio)
+        .filter(|c| c.track == opt.track && c.includes_video() && p.assets[&c.asset].kind != MediaKind::Audio)
         .collect::<Vec<_>>();
     shots.sort_by_key(|c| c.start);
     ensure!(shots.len() >= 2, "Need two or more shots");

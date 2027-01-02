@@ -175,7 +175,7 @@ impl Session{
     fn collect_layers(&mut self,tick:i64,mut images:FrameLayers)->Result<FrameLayers>{
         let p=&self.project;
         if tick<0||tick>=p.duration{bail!("Time outside project")}
-        let active=p.active_clips(tick);
+        let active:Vec<_>=p.active_clips(tick).into_iter().filter(|c|c.includes_video()).collect();
         // Share only the decoded source, never the mutable output of a filter.
         // Choose an owner per exact source time on every frame so diverging
         // ramps and independent trims can never reuse another layer's pixels.

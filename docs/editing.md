@@ -15,6 +15,20 @@ The target starts on the selected clip’s track, or the lowest track if there i
 
 Use V and W if the operating system or browser reserves function keys. Generated assets insert directly. Track edits preserve other tracks, markers and existing gaps outside the affected interval. The project grows if needed. A locked target or overlapping stack is rejected. The source stays open on error. Each placement takes one undo step.
 
+## Make a J-cut or L-cut
+
+For video with sound, click **Video + audio** in the source viewer to cycle through **Video only**, **Audio only** and both streams. This controls Insert, Overwrite and New track. Audition still plays the original take. Place the picture on one track and the dialogue on another. Each keeps its own source marks after placement.
+
+For an existing shot, select it, open **Edit → Clip**, and click **Detach audio to new track**. The editor selects the new sound clip. Both parts refer to the same original file. The audio clip keeps the gain, pan, fades, effects, volume automation and linked captions. The picture retains masks, transforms, color and motion. Drag the cut edge of just one part. Start the incoming dialogue before its picture for a J-cut or let the outgoing dialogue continue beyond its picture for an L-cut. The **A** and **V** labels identify the separated clips. Undo restores the previous edit.
+
+The CLI accepts the same operation through `apply`. Use a separate unlocked track with room for the full audio interval. For example, save this batch as `detach.json` and run `video-editor apply project.json detach.json`.
+
+```json
+[{"op":"detach_audio","id":"shot","new_id":"dialogue","track":3}]
+```
+
+Clips without a `streams` field use all available streams. Older editor versions that ignore this field can play both parts twice, so open split edits with a build that supports stream selection.
+
 ## Edit the timeline
 
 Select a clip to edit it. Drag the center to move or an edge to trim inward. Hold **Shift** while dragging to bypass snapping. Snapping checks both edges of a moving clip against the playhead, cuts, markers and export range. Tracks use their saved names. The four track controls toggle video visibility, audio mute, audio solo and edit lock.

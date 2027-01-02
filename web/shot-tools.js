@@ -1,5 +1,6 @@
 // All edits go through the same Rust transactions as the native editor.
 export function mountShots(root, {p, clip, edit, clipAction, cut, status, seek}) {
+  if(clip.streams==="audio") return;
   const [join,styles]=cut;
   const post = op => {
     try { edit([op]); } catch (e) { status(String(e)); }
@@ -49,7 +50,7 @@ export function mountShots(root, {p, clip, edit, clipAction, cut, status, seek})
   }
   const source=p.assets[clip.asset];
   const linked=Object.values(p.caption_links??{}).some(l=>l.clip_id===clip.id);
-  if (linked || (source.has_audio && clip.gain!==0)) {
+  if (linked || (clip.streams!=="video" && source.has_audio && clip.gain!==0)) {
     row().textContent="Separate linked narration or mute embedded sound before replacing picture.";
     return;
   }

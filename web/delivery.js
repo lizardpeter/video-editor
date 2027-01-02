@@ -35,7 +35,7 @@ export function deliveryEstimate(q,settings,hasAudio){
  return {duration,rawBytes,videoBitrate,audioBitrate,estimatedBytes:videoBitrate===null?null:Math.round(duration*(videoBitrate+audioBitrate)/8)};
 }
 export function hasDeliveryAudio(p,q,settings,audible){
- return !["gif","webp"].includes(settings.format)&&settings.includeAudio&&p.clips.some(c=>c.start<q.end&&c.start+c.duration>q.start&&audible.has(c.track)&&c.gain>0&&(p.assets[c.asset].has_audio||p.assets[c.asset].kind==="audio"));
+ return !["gif","webp"].includes(settings.format)&&settings.includeAudio&&p.clips.some(c=>c.streams!=="video"&&c.start<q.end&&c.start+c.duration>q.start&&audible.has(c.track)&&c.gain>0&&(p.assets[c.asset].has_audio||p.assets[c.asset].kind==="audio"));
 }
 
 /** Same framing as fitGeometry, rounded to even internal dimensions for the

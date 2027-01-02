@@ -52,12 +52,25 @@ pub struct Asset {pub path:PathBuf,pub kind:MediaKind,pub duration:i64,#[serde(d
 impl Asset{
     pub fn generated(name:String,duration:i64,generator:crate::generator::Generator)->Self{Self{path:name.into(),kind:MediaKind::Image,duration,has_audio:false,generator:Some(generator)}}
 }
+/// Stream selection belongs to the timeline instance, never the source asset.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all="snake_case")]
+pub enum Streams {
+    #[default]
+    All,
+    Video,
+    Audio,
+}
+impl Streams {
+    fn all(&self)->bool { *self == Self::All }
+}
 /// A split clip retains the parent envelope's original time domain.
 #[derive(Debug,Clone,Copy,Serialize,Deserialize,PartialEq,Eq)]
 pub struct FadeWindow{pub offset:i64,pub duration:i64}
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct Clip {
     pub id:String,pub asset:String,pub start:i64,pub source_in:i64,pub duration:i64,pub track:i32,
+    #[serde(default,skip_serializing_if="Streams::all")]pub streams:Streams,
     #[serde(default="one")]pub gain:f64,
     #[serde(default,skip_serializing_if="crate::master_audio::Settings::is_default")]pub audio_effects:crate::master_audio::Settings,
     #[serde(default="unit_curve")]pub volume:Curve,
@@ -89,7 +102,9 @@ fn half()->f64{0.5}
 fn zero()->Curve{Curve::constant(0.0)}
 fn unit_curve()->Curve{Curve::constant(1.0)}
 impl Clip {
-    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,gain:1.0,audio_effects:Default::default(),volume:unit_curve(),pan:zero(),fade_in:0,fade_out:0,fade_window:None,anchor_x:0.5,anchor_y:0.5,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero(),grade:Default::default(),blend:Default::default(),sampling:Default::default(),mask:Default::default(),surface:None,roto:None,effects:vec![],ramp:None}}
+    pub fn includes_video(&self)->bool { self.streams != Streams::Audio }
+    pub fn includes_audio(&self)->bool { self.streams != Streams::Video }
+    pub fn new(id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32)->Self{Self{id,asset,start,source_in,duration,track,streams:Streams::All,gain:1.0,audio_effects:Default::default(),volume:unit_curve(),pan:zero(),fade_in:0,fade_out:0,fade_window:None,anchor_x:0.5,anchor_y:0.5,x:zero(),y:zero(),scale_x:unit_curve(),scale_y:unit_curve(),opacity:unit_curve(),rotation:zero(),grade:Default::default(),blend:Default::default(),sampling:Default::default(),mask:Default::default(),surface:None,roto:None,effects:vec![],ramp:None}}
     pub fn envelope(&self)->FadeWindow{self.fade_window.unwrap_or(FadeWindow{offset:0,duration:self.duration})}
     pub fn end(&self)->Option<i64>{self.start.checked_add(self.duration)}
     /// Stable group order (first occurrence by property, then layer stack).
@@ -305,6 +320,7 @@ pub enum Edit {
     SetGenerator {id:String,generator:crate::generator::Generator},
     RelinkAsset {id:String,asset:Asset},
     AddClip {clip:Clip},
+    DetachAudio {id:String,new_id:String,track:i32},
     PlaceShot {clip:Clip,mode:crate::assembly::Placement},
     PrecisionTrim {id:String,kind:crate::assembly::Trim,delta:i64},
     AssertClipWindow {id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32},
@@ -379,6 +395,11 @@ impl Project {
         for c in &self.clips {
             c.audio_effects.validate()?;
             let a=self.assets.get(&c.asset).ok_or_else(||anyhow!("Unknown asset {}",c.asset))?;
+            match c.streams {
+                Streams::Video if a.kind!=MediaKind::Video => bail!("No video stream on {}",c.id),
+                Streams::Audio if a.kind!=MediaKind::Audio && !(a.kind==MediaKind::Video && a.has_audio) => bail!("No audio stream on {}",c.id),
+                _=>{}
+            }
             let env=c.envelope();
             if env.offset<0||env.duration<=0||env.offset.checked_add(c.duration).is_none_or(|t|t>env.duration){bail!("Invalid audio envelope {}",c.id)}
             if c.id.is_empty()||!ids.insert(&c.id)||c.start<0||c.source_in<0||c.duration<=0||c.end().filter(|e|*e<=self.duration).is_none()||c.source_in.checked_add(c.duration).filter(|e|a.kind==MediaKind::Image||*e<=a.duration).is_none()||!c.gain.is_finite()||c.gain<0.0||c.gain>64.0||c.fade_in<0||c.fade_out<0||c.fade_in>env.duration||c.fade_out>env.duration||!(0.0..=1.0).contains(&c.anchor_x)||!(0.0..=1.0).contains(&c.anchor_y)||!c.x.valid()||!c.y.valid()||!c.scale_x.valid()||!c.scale_y.valid()||!c.opacity.valid()||!c.rotation.valid()||!c.grade.valid()||!c.mask.valid()||!c.volume.valid()||!c.pan.valid(){bail!("Invalid clip {}",c.id)}
@@ -406,7 +427,7 @@ impl Project {
             if link.source.font_id.as_ref().is_some_and(|id|id.len()!=64||!id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))){bail!("Invalid linked caption font")}
             let clip=self.clips.iter().find(|c|c.id==link.clip_id).context("Missing narration clip")?;
             let asset=self.assets.get(&clip.asset).context("Missing narration asset")?;
-            if asset.kind!=MediaKind::Audio&&!asset.has_audio{bail!("Linked narration has no audio")}
+            if !clip.includes_audio()||(asset.kind!=MediaKind::Audio&&!asset.has_audio){bail!("Linked narration has no audio")}
             let mut end=0;for w in &link.source.words{if w.text.trim().is_empty()||w.start<end||w.end<=w.start||w.end>asset.duration{bail!("Invalid source word timing in {id}")}end=w.end;}
             let projected=Self::project_caption(link,clip)?;
             if visible_captions.get(id).copied()!=projected.as_ref(){bail!("Stale linked caption projection {id}")}
@@ -491,7 +512,7 @@ impl Project {
                 Edit::AccentMarkers{id,effect,strength,layer_id}=>{
                     crate::rhythm::validate(&p.markers,p.duration)?;
                     let c=p.clips.iter().find(|c|&c.id==id).context("Missing clip")?;
-                    if p.assets.get(&c.asset).is_none_or(|a|a.kind==MediaKind::Audio){bail!("Select a visual clip")}
+                    if !c.includes_video() || p.assets.get(&c.asset).is_none_or(|a|a.kind==MediaKind::Audio){bail!("Select a visual clip")}
                     let op=crate::rhythm::accent(c,&p.markers,*effect,*strength,layer_id)?;
                     p.apply(&[op])?;
                 },
@@ -503,6 +524,7 @@ impl Project {
                     if original.kind!=asset.kind{bail!("Relink cannot change media kind")}
                     *original=asset.clone();
                 },
+                Edit::DetachAudio{id,new_id,track}=>p.detach_audio(id,new_id,*track)?,
                 Edit::PlaceShot{clip,mode}=>p.place_shot(clip,*mode)?,
                 Edit::PrecisionTrim{id,kind,delta}=>p.precision_trim(id,*kind,*delta)?,
                 Edit::AddClip{clip}=>{p.require_unlocked(clip.track)?;p.clips.push(clip.clone());},

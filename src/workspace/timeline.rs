@@ -512,7 +512,12 @@ impl Workspace {
             });
             let a = &e.p.assets[&c.asset];
             let on = e.selected.as_ref() == Some(&c.id);
-            let (bg, line) = match a.kind {
+            let kind = if c.includes_video() {
+                a.kind
+            } else {
+                MediaKind::Audio
+            };
+            let (bg, line) = match kind {
                 MediaKind::Audio => (0x104a47, 0x38e1bf),
                 _ if c.roto.is_some() => (0x533e85, 0xc59aff),
                 MediaKind::Video => (0x194579, 0x63b8ff),
@@ -529,7 +534,7 @@ impl Workspace {
                 continue;
             }
             let len = (right - left - 1.).max(1.);
-            let muted = if a.kind == MediaKind::Audio {
+            let muted = if kind == MediaKind::Audio {
                 !e.p.track_audible(t) || c.gain == 0.
             } else {
                 !e.p.track_visible(t)
@@ -547,14 +552,18 @@ impl Workspace {
                 .child(div().w_full().h(px(3.)).bg(rgb(line)))
                 .when(muted, |d| d.opacity(0.47))
                 .when(on, |d| d.border_2().border_color(rgb(0xffcf74)));
-            let wave = e.waves.get(&c.asset);
+            let wave = if c.includes_audio() {
+                e.waves.get(&c.asset)
+            } else {
+                None
+            };
             if len > 28. {
                 let mut title = row()
                     .gap(px(6.))
                     .px_1()
                     .h(px(if wave.is_some() { 18. } else { 39. }))
                     .overflow_hidden();
-                if len > 110. && wave.is_none() {
+                if len > 110. && wave.is_none() && kind != MediaKind::Audio {
                     if let Some(thumbnail) = e.bin.thumbnail(&c.asset) {
                         title = title.child(
                             img(thumbnail.image())
@@ -577,6 +586,14 @@ impl Workspace {
                                 }),
                         );
                     }
+                }
+                if c.streams != crate::Streams::All {
+                    title = title.child(
+                        div()
+                            .text_color(rgb(line))
+                            .text_size(px(11.))
+                            .child(if c.includes_video() { "V" } else { "A" }),
+                    );
                 }
                 title = title.child(
                     div().truncate().flex_1().text_size(px(12.)).child(

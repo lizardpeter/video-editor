@@ -46,7 +46,13 @@ impl Editor {
             .monitor
             .iter()
             .map(|m| &m.id)
-            .chain(self.p.clips.iter().map(|c| &c.asset))
+            .chain(
+                self.p
+                    .clips
+                    .iter()
+                    .filter(|c| c.includes_audio())
+                    .map(|c| &c.asset),
+            )
             .find(|id| {
                 self.p
                     .assets

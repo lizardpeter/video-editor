@@ -21,7 +21,7 @@ pub fn project_summary(p:&Project)->Result<Value>{
 pub fn timeline_at(p:&Project,tick:i64)->Result<Value>{
     ensure!(tick>=0&&tick<p.duration,"Inspection tick outside project");
     let visual=crate::frame_plan::samples_at(p,tick)?;
-    let audio=p.active_clips(tick).into_iter().filter(|c|{let a=&p.assets[&c.asset];p.track_audible(c.track)&&c.gain>0.0&&(a.kind==MediaKind::Audio||(a.kind==MediaKind::Video&&a.has_audio))}).map(|c|json!({"id":c.id,"track":c.track,"asset":c.asset,"source_tick":c.source_in+tick-c.start,"gain":c.gain,"volume":c.volume.sample(tick-c.start),"pan":c.pan.sample(tick-c.start)})).collect::<Vec<_>>();
+    let audio=p.active_clips(tick).into_iter().filter(|c|{let a=&p.assets[&c.asset];c.includes_audio()&&p.track_audible(c.track)&&c.gain>0.0&&(a.kind==MediaKind::Audio||(a.kind==MediaKind::Video&&a.has_audio))}).map(|c|json!({"id":c.id,"track":c.track,"asset":c.asset,"source_tick":c.source_in+tick-c.start,"gain":c.gain,"volume":c.volume.sample(tick-c.start),"pan":c.pan.sample(tick-c.start)})).collect::<Vec<_>>();
     let captions=p.captions.iter().filter(|c|tick>=c.words[0].start&&tick<c.words.last().unwrap().end).map(|c|json!({"id":c.id,"font_id":c.font_id,"words":c.words,"active_word":c.words.iter().position(|w|w.start<=tick&&tick<w.end),"source_linked":p.caption_links.contains_key(&c.id)})).collect::<Vec<_>>();
     Ok(json!({"report_version":REPORT_VERSION,"tick":tick,"visual_layers":visual,"audio_clips":audio,"caption_groups":captions}))
 }
