@@ -6,7 +6,42 @@ use serde::Serialize;
 struct Info {duration_us:i64,video:c_int,audio:c_int,width:c_int,height:c_int}
 #[repr(C)]
 struct Frame {data:*mut u8,width:c_int,height:c_int,stride:c_int,pts_us:i64}
-extern "C" {
+#[cfg(bundled_windows)]
+pub(crate) mod runtime;
+#[cfg(any(bundled_windows,test))]
+mod cache;
+#[cfg(bundled_windows)]
+pub use runtime::init_runtime;
+
+// Keep a single ABI declaration for linked SDKs and the portable Windows build.
+macro_rules! media_api {
+    ($(fn $name:ident($($arg:ident:$ty:ty),*) $(-> $result:ty)?;)+) => {
+        #[cfg(not(bundled_windows))]
+        extern "C" { $(fn $name($($arg:$ty),*) $(-> $result)?;)+ }
+
+        #[cfg(bundled_windows)]
+        struct Api {
+            _library: libloading::os::windows::Library,
+            $($name: unsafe extern "C" fn($($ty),*) $(-> $result)?,)+
+        }
+        #[cfg(bundled_windows)]
+        impl Api {
+            unsafe fn load(library: libloading::os::windows::Library) -> Result<Self> {
+                Ok(Self {
+                    $($name: *library.get(concat!(stringify!($name),"\0").as_bytes())?,)+
+                    _library: library,
+                })
+            }
+        }
+        $(
+            #[cfg(bundled_windows)]
+            unsafe fn $name($($arg:$ty),*) $(-> $result)? {
+                (runtime::api().$name)($($arg),*)
+            }
+        )+
+    }
+}
+media_api! {
     fn ve_media_version()->*const c_char;
     fn ve_media_error(code:c_int,buf:*mut c_char,size:usize);
     fn ve_media_probe(path:*const c_char,out:*mut Info)->c_int;

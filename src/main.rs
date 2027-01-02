@@ -1,3 +1,5 @@
+#![cfg_attr(all(feature = "desktop", windows), windows_subsystem = "windows")]
+
 use anyhow::{Context,Result};
 use video_editor::compositor::{Acceleration,Compositor};
 use clap::{Parser,Subcommand};
@@ -70,7 +72,46 @@ enum Commands{
     RenderAlpha{project:PathBuf,output:PathBuf,#[arg(long)]marked:bool,#[arg(long)]gif:bool,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
     Preview{project:PathBuf,output:PathBuf,#[arg(long,default_value_t=0)]frame:u64,#[arg(long,value_enum,default_value="auto")]acceleration:Acceleration},
 }
+#[cfg(feature = "desktop")]
+fn opens_workspace(mut args: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    let Some(first) = args.next() else { return true };
+    args.next().is_none() && !first.as_encoded_bytes().starts_with(b"-")
+        && std::path::Path::new(&first).extension().is_some_and(|e| e.eq_ignore_ascii_case("json"))
+}
+
+#[cfg(all(test, feature = "desktop"))]
+#[test]
+fn launch_modes() {
+    let gui = |args: &[&str]| opens_workspace(args.iter().map(std::ffi::OsString::from));
+    assert!(gui(&[]));
+    assert!(gui(&["My Project.JSON"]));
+    assert!(!gui(&["new", "project.json"]));
+    assert!(!gui(&["--help"]));
+    assert!(!gui(&["render"]));
+}
+
 fn main()->Result<()>{
+    #[cfg(feature="desktop")]
+    let gui = opens_workspace(std::env::args_os().skip(1));
+    #[cfg(all(feature="desktop",windows))]
+    if !gui {
+        #[link(name="kernel32")]
+        extern "system" { fn AttachConsole(process: u32) -> i32; }
+        // Inherited pipe handles already work. Attach interactive CLI invocations
+        // to their parent's terminal without opening a console on double-click.
+        unsafe { AttachConsole(u32::MAX); }
+    }
+    #[cfg(bundled_windows)]
+    if let Err(err) = video_editor::native_media::init_runtime() {
+        if gui {
+            rfd::MessageDialog::new().set_title("Cannot start media engine")
+                .set_description(format!("{err:#}")).show();
+        }
+        return Err(err)
+    }
+    #[cfg(feature="desktop")]
+    if gui { return video_editor::workspace::run(); }
+
     match Args::parse().command{
         #[cfg(feature="native-media")]
         Commands::Studio(tool)=>println!("{}",serde_json::to_string_pretty(&studio::run(tool)?)?),

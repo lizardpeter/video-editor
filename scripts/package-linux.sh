@@ -5,7 +5,7 @@ dist="$root/dist/video-editor-linux-x86_64"
 sdk="$root/target/ffmpeg-sdk"
 release="$root/target/release"
 mkdir -p "$dist/media/lib" "$dist/fonts"
-cp "$release/video-editor" "$release/video-editor-gui" "$dist/"
+cp "$release/video-editor" "$dist/"
 cp -a "$release/media/." "$dist/media/"
 cp -a "$sdk/lib/"*.so* "$dist/media/lib/"
 cp -a fonts/. "$dist/fonts/"
@@ -36,7 +36,7 @@ for f in "$dist/media/lib/"*.so*; do
   patchelf --set-rpath '$ORIGIN' "$f"
 done
 for f in "$dist/media/ffmpeg" "$dist/media/ffprobe"; do patchelf --set-rpath '$ORIGIN/lib' "$f"; done
-for f in "$dist/video-editor" "$dist/video-editor-gui"; do patchelf --set-rpath '$ORIGIN/media/lib' "$f"; done
+patchelf --set-rpath '$ORIGIN/media/lib' "$dist/video-editor"
 unset LD_LIBRARY_PATH
 # Validate without the build SDK on the library search path.
 "$dist/video-editor" font-list > "$dist/font-catalog.json"

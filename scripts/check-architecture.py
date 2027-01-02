@@ -39,7 +39,9 @@ workspace = root / "src/workspace"
 def require(path, fragment):
     if fragment not in (root / path).read_text():
         raise SystemExit(f"{path} must use {fragment!r}")
-require("src/desktop.rs", "video_editor::workspace::run()")
+require("src/main.rs", "video_editor::workspace::run()")
+if [t["name"] for t in packages["video-editor"]["targets"] if "bin" in t["kind"]] != ["video-editor"]:
+    raise SystemExit("Keep GUI and CLI in one editor executable")
 require("src/workspace/view.rs", "impl Render for Workspace")
 require("src/workspace/view.rs", "gpui_platform::application()")
 require("src/workspace/browser.rs", "gpui_platform::single_threaded_web()")

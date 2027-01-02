@@ -6,6 +6,8 @@
 
 [Editing and shortcuts](docs/editing.md) · [Browser screenshot](docs/web.png) · [Compact layout](docs/compact.png) · [Open the sample project file](examples/studio-motion.json)
 
+Double-click **video-editor.exe** or open a project JSON with it. The same executable accepts CLI commands. **Edit**, **Create** and **Color** change the tools on the right. The left panel keeps its selected tab.
+
 New projects start at **60 fps**. Under **Project → Project format**, choose a frame rate from 24 presets or enter a custom numerator and denominator. The CLI accepts whole rates, standard fractional labels and exact ratios such as `--fps 120`, `--fps 23.976` and `--fps 24000/1001`. Saved projects retain their frame rates.
 
 [Reusable templates](docs/templates.md) · Bind two shots and editable text to a beat with Subject switch.
@@ -26,7 +28,7 @@ Install Rust, C build tools, nasm, pkg-config, libx264-dev, libass-dev, and X11/
 ```sh
 cargo build --release --features desktop
 bash scripts/build-ffmpeg.sh target/release/media
-target/release/video-editor-gui project.json
+target/release/video-editor project.json
 ```
 
 Desktop and web share a [GPUI workspace](docs/architecture.md). The desktop UI uses D3D11 on Windows, wgpu 31 on Linux and the Apple backend on macOS. The video compositor uses wgpu 31 or CPU. Packaged desktop builds include the native libav integration and application-local FFmpeg 9.1 tools. See [distribution](docs/distribution.md) for dependencies and licenses.

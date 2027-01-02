@@ -6042,6 +6042,7 @@ dependencies = [
  "image",
  "js-sys",
  "jxl-oxide",
+ "libloading",
  "pkg-config",
  "pollster",
  "rayon",

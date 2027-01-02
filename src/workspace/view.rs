@@ -1,6 +1,6 @@
 //! Platform-independent GPUI application shell and event routing.
 use super::design::{emblem, glow, heading, symbol, wash};
-use super::{form, timeline, widgets, Acceleration, Edit, Editor, TICKS_PER_SECOND};
+use super::{form, timeline, widgets, Acceleration, Edit, Editor, Page, TICKS_PER_SECOND};
 use editor_interface::Action;
 use gpui::{prelude::*, *};
 use std::{
@@ -375,18 +375,8 @@ impl Workspace {
                     e.status = "Mark In and Out to review a range".into()
                 }
             }
-            "media" | "create" | "project" | "scopes" => {
-                if (cmd == "scopes") != (e.media_tab == 3) {
-                    e.clear_previews();
-                }
-                e.media_tab = match cmd {
-                    "media" => 0,
-                    "create" => 1,
-                    "project" => 2,
-                    _ => 3,
-                };
-            }
-            "clip" | "captions" => e.inspector_tab = if cmd == "clip" { 0 } else { 1 },
+            "page-edit" | "page-create" | "page-color" | "generator" | "templates" | "media"
+            | "create" | "project" | "scopes" | "clip" | "captions" => e.navigate(cmd),
             "play" => {
                 if e.is_playing() {
                     e.stop_playback()
@@ -805,14 +795,9 @@ impl Workspace {
                 .border_1()
                 .border_color(rgba(0x719fe02b));
             for (id, label, icon, active) in [
-                (
-                    "media",
-                    "Edit",
-                    "edit",
-                    e.media_tab == 0 || e.media_tab == 2,
-                ),
-                ("create", "Create", "create", e.media_tab == 1),
-                ("scopes", "Color", "color", e.media_tab == 3),
+                ("page-edit", "Edit", "edit", e.page == Page::Edit),
+                ("page-create", "Create", "create", e.page == Page::Create),
+                ("page-color", "Color", "color", e.page == Page::Color),
             ] {
                 let mut item = self
                     .tool(cx, id, "", active, false)
@@ -881,6 +866,15 @@ impl Workspace {
                     ("scopes", "Scopes"),
                 ],
             )
+        } else if self.width >= 1020. && e.page == Page::Create {
+            (
+                "Create",
+                self.right,
+                e.create_tab,
+                &[("generator", "Generator"), ("templates", "Templates")],
+            )
+        } else if self.width >= 1020. && e.page == Page::Color {
+            ("Color", self.right, 0, &[])
         } else {
             (
                 "Inspector",
@@ -907,7 +901,13 @@ impl Workspace {
         if left {
             e.library(&mut ui, &self.wake, idle)
         } else {
-            e.inspector(&mut ui, &self.wake, idle)
+            match e.page {
+                _ if self.width < 1020. => e.inspector(&mut ui, &self.wake, idle),
+                Page::Edit => e.inspector(&mut ui, &self.wake, idle),
+                Page::Create if e.create_tab == 0 => e.generator_controls(&mut ui, idle),
+                Page::Create => e.template_controls(&mut ui, idle),
+                Page::Color => e.grade(&mut ui, idle),
+            }
         }
         let nodes = ui.finish();
         let mut tabs = row()
@@ -952,7 +952,7 @@ impl Workspace {
                         )))
                     }),
             )
-            .child(tabs)
+            .when(!items.is_empty(), |d| d.child(tabs))
             .child(
                 column()
                     .id(SharedString::from(key))

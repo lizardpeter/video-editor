@@ -31,6 +31,13 @@ use std::{
     path::PathBuf,
     sync::mpsc::{self, Receiver},
 };
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page {
+    Edit,
+    Create,
+    Color,
+}
+
 enum Preview {
     Pixels(image::RgbaImage),
     #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
@@ -59,6 +66,8 @@ struct Editor {
     #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
     preview_device: std::sync::Weak<wgpu::Device>,
     device_preview: bool,
+    page: Page,
+    create_tab: u8,
     media_tab: u8,
     inspector_tab: u8,
     template: crate::templates::SubjectSwitch,
@@ -171,6 +180,8 @@ impl Editor {
             #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
             preview_device: Default::default(),
             device_preview: false,
+            page: Page::Edit,
+            create_tab: 0,
             media_tab: 0,
             inspector_tab: 0,
             template: crate::templates::SubjectSwitch {
@@ -682,6 +693,156 @@ impl Editor {
     }
 }
 impl Editor {
+    fn navigate(&mut self, cmd: &str) {
+        match cmd {
+            "page-edit" => self.page = Page::Edit,
+            "page-create" => self.page = Page::Create,
+            "page-color" => self.page = Page::Color,
+            "generator" => self.create_tab = 0,
+            "templates" => self.create_tab = 1,
+            "clip" => self.inspector_tab = 0,
+            "captions" => self.inspector_tab = 1,
+            "media" | "create" | "project" | "scopes" => {
+                if (cmd == "scopes") != (self.media_tab == 3) {
+                    self.clear_previews();
+                }
+                self.media_tab = match cmd {
+                    "media" => 0,
+                    "create" => 1,
+                    "project" => 2,
+                    _ => 3,
+                };
+            }
+            _ => unreachable!("Unknown navigation command"),
+        }
+    }
+    fn generator_controls(&mut self, ui: &mut form::Form, idle: bool) {
+        form::CollapsingHeader::new("Generated media")
+            .default_open(true)
+            .show(ui, |ui| {
+                use crate::generator::{FillKind, Shape};
+                let mut text = self.generator.title.is_some();
+                if ui.checkbox(&mut text, "Text / title").changed() {
+                    if text {
+                        let mut title = crate::title::Title::default();
+                        if let Some(f) = self.fonts.first() {
+                            title.font_id = f.id.clone();
+                        }
+                        self.generator.title = Some(title);
+                        self.generator.width = 1280;
+                        self.generator.height = 360;
+                    } else {
+                        self.generator.title = None;
+                    }
+                }
+                if self.generator.title.is_some() {
+                    widgets::title_controls(ui, &mut self.generator, &self.fonts, &self.presets);
+                } else {
+                    form::ComboBox::from_id_salt("generate-shape")
+                        .selected_text(self.generator.shape.label())
+                        .show_ui(ui, |ui| {
+                            for s in Shape::ALL {
+                                ui.selectable_value(&mut self.generator.shape, s, s.label());
+                            }
+                        });
+                    form::ComboBox::from_id_salt("generate-fill")
+                        .selected_text(self.generator.fill.label())
+                        .show_ui(ui, |ui| {
+                            for f in FillKind::ALL {
+                                ui.selectable_value(&mut self.generator.fill, f, f.label());
+                            }
+                        });
+                    ui.horizontal(|ui| {
+                        ui.label("Width");
+                        ui.add(form::DragValue::new(&mut self.generator.width).range(1..=4096));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Height");
+                        ui.add(form::DragValue::new(&mut self.generator.height).range(1..=4096));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Color A");
+                        ui.color_edit_button_srgba_unmultiplied(&mut self.generator.color_a);
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Color B");
+                        ui.color_edit_button_srgba_unmultiplied(&mut self.generator.color_b);
+                    });
+                    ui.add(
+                        form::Slider::new(&mut self.generator.radius.default, 0.0..=0.5)
+                            .text("Corner radius"),
+                    );
+                    ui.add(
+                        form::Slider::new(&mut self.generator.angle.default, -180.0..=180.0)
+                            .text("Gradient angle"),
+                    );
+                    ui.add(
+                        form::Slider::new(&mut self.generator.ring_width.default, 0.0..=0.5)
+                            .text("Ring width"),
+                    );
+                }
+                if ui
+                    .add_enabled(
+                        idle,
+                        form::Button::new(if text {
+                            "Create title asset"
+                        } else {
+                            "Create generated asset"
+                        }),
+                    )
+                    .clicked()
+                {
+                    match widgets::validate_generator(&self.generator) {
+                        Ok(()) => {
+                            let id = self.unique("generated");
+                            let name = if let Some(t) = &self.generator.title {
+                                format!(
+                                    "Title: {}",
+                                    t.text
+                                        .replace('\n', " ")
+                                        .chars()
+                                        .take(72)
+                                        .collect::<String>()
+                                )
+                            } else {
+                                format!(
+                                    "{} / {}",
+                                    self.generator.shape.label(),
+                                    self.generator.fill.label()
+                                )
+                            };
+                            let asset = crate::Asset::generated(
+                                name,
+                                5 * TICKS_PER_SECOND,
+                                self.generator.clone(),
+                            );
+                            self.edit(&[Edit::AddAsset { id, asset }]);
+                        }
+                        Err(e) => self.status = format!("{e:#}"),
+                    }
+                }
+            });
+    }
+    fn grade(&mut self, ui: &mut form::Form, idle: bool) {
+        let Some(clip) = self.p.clips.iter().find(|c| {
+            Some(&c.id) == self.selected.as_ref()
+                && self.p.assets[&c.asset].kind != MediaKind::Audio
+        }) else {
+            ui.label("Select a video, image or title on the timeline to adjust its color.");
+            return;
+        };
+        ui.strong(&clip.id);
+        if !idle || self.p.track_locked(clip.track) {
+            ui.label("Color controls are unavailable during export or on locked tracks.");
+            return;
+        }
+        let local = (self.p.fps.frame_tick(self.frame).unwrap_or(clip.start) - clip.start)
+            .clamp(0, clip.duration - 1);
+        let ops = widgets::properties(ui, clip, local, true);
+        if !ops.is_empty() {
+            self.edit(&ops);
+        }
+    }
     fn library(&mut self, ui: &mut form::Form, ctx: &Wake, idle: bool) {
         if self.media_tab == 3 {
             let old = self.scope_mode;
@@ -1134,109 +1295,7 @@ impl Editor {
                 );
             });
         } else if self.media_tab == 1 {
-            ui.collapsing("Generated media", |ui| {
-                use crate::generator::{FillKind, Shape};
-                let mut text = self.generator.title.is_some();
-                if ui.checkbox(&mut text, "Text / title").changed() {
-                    if text {
-                        let mut title = crate::title::Title::default();
-                        if let Some(f) = self.fonts.first() {
-                            title.font_id = f.id.clone();
-                        }
-                        self.generator.title = Some(title);
-                        self.generator.width = 1280;
-                        self.generator.height = 360;
-                    } else {
-                        self.generator.title = None;
-                    }
-                }
-                if self.generator.title.is_some() {
-                    widgets::title_controls(ui, &mut self.generator, &self.fonts, &self.presets);
-                } else {
-                    form::ComboBox::from_id_salt("generate-shape")
-                        .selected_text(self.generator.shape.label())
-                        .show_ui(ui, |ui| {
-                            for s in Shape::ALL {
-                                ui.selectable_value(&mut self.generator.shape, s, s.label());
-                            }
-                        });
-                    form::ComboBox::from_id_salt("generate-fill")
-                        .selected_text(self.generator.fill.label())
-                        .show_ui(ui, |ui| {
-                            for f in FillKind::ALL {
-                                ui.selectable_value(&mut self.generator.fill, f, f.label());
-                            }
-                        });
-                    ui.horizontal(|ui| {
-                        ui.label("Width");
-                        ui.add(form::DragValue::new(&mut self.generator.width).range(1..=4096));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Height");
-                        ui.add(form::DragValue::new(&mut self.generator.height).range(1..=4096));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Color A");
-                        ui.color_edit_button_srgba_unmultiplied(&mut self.generator.color_a);
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Color B");
-                        ui.color_edit_button_srgba_unmultiplied(&mut self.generator.color_b);
-                    });
-                    ui.add(
-                        form::Slider::new(&mut self.generator.radius.default, 0.0..=0.5)
-                            .text("Corner radius"),
-                    );
-                    ui.add(
-                        form::Slider::new(&mut self.generator.angle.default, -180.0..=180.0)
-                            .text("Gradient angle"),
-                    );
-                    ui.add(
-                        form::Slider::new(&mut self.generator.ring_width.default, 0.0..=0.5)
-                            .text("Ring width"),
-                    );
-                }
-                if ui
-                    .add_enabled(
-                        idle,
-                        form::Button::new(if text {
-                            "Create title asset"
-                        } else {
-                            "Create generated asset"
-                        }),
-                    )
-                    .clicked()
-                {
-                    match widgets::validate_generator(&self.generator) {
-                        Ok(()) => {
-                            let id = self.unique("generated");
-                            let name = if let Some(t) = &self.generator.title {
-                                format!(
-                                    "Title: {}",
-                                    t.text
-                                        .replace('\n', " ")
-                                        .chars()
-                                        .take(72)
-                                        .collect::<String>()
-                                )
-                            } else {
-                                format!(
-                                    "{} / {}",
-                                    self.generator.shape.label(),
-                                    self.generator.fill.label()
-                                )
-                            };
-                            let asset = crate::Asset::generated(
-                                name,
-                                5 * TICKS_PER_SECOND,
-                                self.generator.clone(),
-                            );
-                            self.edit(&[Edit::AddAsset { id, asset }]);
-                        }
-                        Err(e) => self.status = format!("{e:#}"),
-                    }
-                }
-            });
+            self.generator_controls(ui, idle);
         } else {
             if ui
                 .add_enabled_ui(idle, |ui| {
@@ -1345,7 +1404,7 @@ impl Editor {
                 }
                 if idle && !self.p.track_locked(c.track) {
                     self.shot_tools(ui, &c);
-                    let ops = widgets::properties(ui, &c, local);
+                    let ops = widgets::properties(ui, &c, local, false);
                     if !ops.is_empty() {
                         self.edit(&ops);
                     }
@@ -2286,6 +2345,29 @@ mod editing_tests {
             },
         );
         e
+    }
+    #[test]
+    fn pages_and_panel_selections_are_independent() {
+        let mut e = setup();
+        e.navigate("captions");
+        e.navigate("templates");
+        for (i, panel) in ["media", "create", "project", "scopes"].iter().enumerate() {
+            e.navigate(panel);
+            for (id, page) in [
+                ("page-create", Page::Create),
+                ("page-color", Page::Color),
+                ("page-edit", Page::Edit),
+            ] {
+                e.navigate(id);
+                assert_eq!(
+                    (e.media_tab, e.inspector_tab, e.create_tab),
+                    (i as u8, 1, 1)
+                );
+                e.navigate("media");
+                assert_eq!(e.page, page);
+                e.navigate(panel);
+            }
+        }
     }
     #[test]
     fn draft_quality_is_view_only_and_resets_pending_frames() {

@@ -1,5 +1,18 @@
 fn main() {
     println!("cargo:rerun-if-changed=native/media.c");
+    println!("cargo:rustc-check-cfg=cfg(bundled_windows)");
+    println!("cargo:rerun-if-env-changed=VE_BUNDLE_DIR");
+    if let Some(dir) = std::env::var_os("VE_BUNDLE_DIR") {
+        assert_eq!(std::env::var("CARGO_CFG_TARGET_OS").unwrap(), "windows");
+        assert!(std::env::var_os("CARGO_FEATURE_DESKTOP").is_some());
+        assert!(std::env::var_os("CARGO_FEATURE_NATIVE_MEDIA").is_some());
+        let dir = std::path::PathBuf::from(dir);
+        assert!(dir.is_absolute() && dir.join("index.rs").is_file());
+        println!("cargo:rerun-if-changed={}",dir.display());
+        println!("cargo:rustc-cfg=bundled_windows");
+        println!("cargo:rustc-env=VE_BUNDLE_DIR={}",dir.display());
+        return;
+    }
     if std::env::var_os("CARGO_FEATURE_NATIVE_MEDIA").is_none() { return; }
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref()==Ok("wasm32"){return;}
     let mut build=cc::Build::new();
