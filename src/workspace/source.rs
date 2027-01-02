@@ -1,8 +1,7 @@
 //! Source monitor. Marks are local to a take and independent of program in/out.
 use super::{
-    source_frame,
     view::{self, Texture, Wake, Workspace},
-    widgets, Editor, MediaKind, Receiver,
+    widgets, Editor, MediaKind, Receiver, SourceReader,
 };
 use gpui::{prelude::*, *};
 use std::sync::mpsc;
@@ -10,10 +9,12 @@ use std::sync::mpsc;
 type Pending = (u64, Receiver<Result<image::RgbaImage, String>>);
 pub(super) struct Monitor {
     pub id: String,
-    frame: u64,
-    last: u64,
+    pub(super) frame: u64,
+    pub(super) last: u64,
+    reader: SourceReader,
+    target: i32,
     first: u64,
-    out: u64,
+    pub(super) out: u64,
     tex: Option<Texture>,
     shown: Option<u64>,
     pending: Option<Pending>,
@@ -40,7 +41,18 @@ impl Editor {
             / (i128::from(crate::TICKS_PER_SECOND) * i128::from(self.p.fps.den)))
         .max(0) as u64;
         self.stop_playback();
+        self.clear_source_cache();
+        self.status = "Ready".into();
+        let target = self
+            .p
+            .clips
+            .iter()
+            .find(|c| Some(&c.id) == self.selected.as_ref())
+            .map(|c| c.track)
+            .unwrap_or_else(|| self.destinations()[0]);
         self.monitor = Some(Monitor {
+            reader: Default::default(),
+            target,
             id,
             frame: 0,
             last,
@@ -54,12 +66,65 @@ impl Editor {
             bounds: Default::default(),
         });
     }
+    fn destinations(&self) -> Vec<i32> {
+        let mut lanes: Vec<_> = self
+            .p
+            .tracks
+            .keys()
+            .copied()
+            .chain(self.p.clips.iter().map(|c| c.track))
+            .collect();
+        lanes.sort_unstable();
+        lanes.dedup();
+        if lanes.is_empty() {
+            lanes.push(0);
+        }
+        lanes
+    }
     pub(super) fn monitor_action(&mut self, cmd: &str) {
+        if self.monitor.is_none() {
+            return;
+        }
+        if cmd == "target" {
+            let tracks = self.destinations();
+            let m = self.monitor.as_mut().unwrap();
+            let at = tracks.iter().position(|t| *t == m.target).unwrap_or(0);
+            m.target = tracks[(at + 1) % tracks.len()];
+            self.status = "Ready".into();
+            return;
+        }
+        if matches!(cmd, "play" | "start" | "play-range") {
+            if self.is_playing() && cmd != "play-range" {
+                if cmd == "play" {
+                    self.stop_playback()
+                }
+                return;
+            }
+            self.stop_playback();
+            let m = self.monitor.as_mut().unwrap();
+            if cmd == "play-range" || m.frame >= m.out {
+                m.frame = m.first
+            }
+            self.playback_end = Some(m.out + 1);
+            self.start_playback();
+            return;
+        }
+        if cmd != "mark-in" {
+            self.stop_playback();
+        }
+        if cmd == "cancel" {
+            self.clear_source_cache();
+        }
+
         let Some(m) = self.monitor.as_mut() else {
             return;
         };
         match cmd {
-            "cancel" => self.monitor = None,
+            "cancel" => {
+                self.monitor = None;
+                self.status = "Ready".into()
+            }
+            "audio" => self.audio_enabled = !self.audio_enabled,
             "prev" => m.frame = m.frame.saturating_sub(1),
             "next" => m.frame = (m.frame + 1).min(m.last),
             "first" => m.frame = 0,
@@ -80,7 +145,13 @@ impl Editor {
                 m.first = 0;
                 m.out = m.last;
             }
-            "insert-source" => {
+            "insert-source" | "insert" | "overwrite" => {
+                use crate::assembly::Placement;
+                let target = match cmd {
+                    "insert" => Some((m.target, Placement::Insert)),
+                    "overwrite" => Some((m.target, Placement::Overwrite)),
+                    _ => None,
+                };
                 let id = m.id.clone();
                 let start = self.p.fps.frame_tick(m.first).unwrap_or(0);
                 let duration = self.p.assets[&id].duration;
@@ -91,15 +162,17 @@ impl Editor {
                     .unwrap_or(duration)
                     .min(duration);
                 let rev = self.revision;
-                self.insert_source(id, start, end - start);
+                self.place_source(id, start, end - start, target);
                 if self.revision != rev {
                     self.monitor = None;
+                    self.clear_source_cache();
                 }
             }
             _ => {}
         }
     }
     fn update_source(&mut self, ctx: &Wake) {
+        let playing = self.is_playing();
         let Some(mut m) = self.monitor.take() else {
             return;
         };
@@ -118,7 +191,7 @@ impl Editor {
                 Err(_) => Some(Err("Source decoder closed".into())),
             };
             if let Some(result) = result {
-                if *f == tick {
+                if *f == tick || (playing && self.is_playing() && *f < tick) {
                     m.shown = Some(tick);
                     match result {
                         Ok(image) => {
@@ -136,11 +209,10 @@ impl Editor {
         }
         if a.kind != MediaKind::Audio && m.shown != Some(tick) && m.pending.is_none() {
             let (tx, rx) = mpsc::channel();
-            source_frame(
+            m.reader.request(
                 ctx,
                 self,
                 &m.id,
-                false,
                 self.p.fps.frame_tick(tick).unwrap_or(0),
                 tx,
             );
@@ -162,7 +234,7 @@ impl Workspace {
     }
     pub(super) fn source_view(&mut self, cx: &mut Context<Self>) -> Div {
         self.editor.update_source(&self.wake);
-        let e=&self.editor;
+        let e = &self.editor;
         let Some(m) = &e.monitor else { return div() };
         let asset = &e.p.assets[&m.id];
         let name = asset
@@ -251,6 +323,7 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|s, event: &MouseDownEvent, _, cx| {
+                    s.editor.stop_playback();
                     if let Some(m) = &mut s.editor.monitor {
                         m.dragging = true;
                         m.position(event.position);
@@ -268,6 +341,14 @@ impl Workspace {
                     .text_color(rgb(0xb6c9ea))
                     .child(name),
             )
+            .child(
+                self.tool(cx, "audio", "", false, e.audio_enabled)
+                    .child(super::design::symbol(
+                        if e.audio_enabled { "audio" } else { "muted" },
+                        16.,
+                        0xe1eaff,
+                    )),
+            )
             .child(self.tool(cx, "cancel", "Close", false, false));
         let mut bar = view::row()
             .w_full()
@@ -275,17 +356,60 @@ impl Workspace {
             .gap_2()
             .justify_center()
             .child(div().text_color(rgb(0x8dcaff)).child(tc(m.frame)));
-        for id in ["first", "prev", "next", "last"] {
+        for id in ["first", "prev", "play", "next", "last"] {
+            let icon = if id == "play" && e.is_playing() {
+                "pause"
+            } else {
+                id
+            };
             bar = bar.child(
-                self.tool(cx, id, "", false, false)
-                    .child(super::design::symbol(id, 15., 0xe1eaff)),
+                self.tool(cx, id, "", id == "play", false)
+                    .child(super::design::symbol(icon, 15., 0xe1eaff)),
             );
         }
         bar = bar
             .child(self.tool(cx, "mark-in", "In", false, m.first > 0))
             .child(self.tool(cx, "mark-out", "Out", false, m.out < m.last))
             .child(self.tool(cx, "clear-range", "Clear", false, false))
-            .child(self.tool(cx, "insert-source", "Add selection", true, false));
+            .child(self.tool(cx, "play-range", "Play range", false, false));
+        let z = e.p.track(m.target);
+        let label = if z.name.is_empty() {
+            format!("Track {}", i64::from(m.target) + 1)
+        } else {
+            z.name
+        };
+        let label: String = label.chars().take(if small { 12 } else { 20 }).collect();
+        let actions = view::row()
+            .flex_wrap()
+            .justify_center()
+            .gap_2()
+            .child(self.tool(
+                cx,
+                "target",
+                format!(
+                    "Target · {}{}  ↻",
+                    label,
+                    if z.locked { " (locked)" } else { "" }
+                ),
+                false,
+                true,
+            ))
+            .child(self.tool(cx, "insert", "Insert", false, false))
+            .child(self.tool(cx, "overwrite", "Overwrite", false, false))
+            .child(self.tool(cx, "insert-source", "New track", true, false));
+        let status = div()
+            .truncate()
+            .text_size(px(12.))
+            .text_color(rgb(0xb0c7ed))
+            .child(if e.status == "Ready" {
+                format!(
+                    "Program  {}    ·    {} fps",
+                    tc(e.frame),
+                    e.p.fps.num as f64 / e.p.fps.den as f64
+                )
+            } else {
+                e.status.clone()
+            });
         let details = view::row()
             .justify_between()
             .text_color(rgb(0x9ec1ea))
@@ -303,5 +427,7 @@ impl Workspace {
             .child(details)
             .child(scrub)
             .child(bar)
+            .child(actions)
+            .child(status)
     }
 }

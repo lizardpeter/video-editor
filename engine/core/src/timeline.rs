@@ -4,7 +4,20 @@ use serde::{Serialize,Deserialize};
 use crate::{Clip,Edit,FadeWindow,Project,Property,Rate,TICKS_PER_SECOND};
 pub fn trim_window(c:&Clip,start:i64,end:i64)->Result<Clip>{
     ensure!(start>=c.start&&end<=c.end().context("Clip end overflow")?&&end>start,"Trim window must be inside the clip");
-    let cut=start-c.start;let mut out=c.clone();out.start=start;out.duration=end-start;
+    resize_window(c,start,end)
+}
+// Roll and slide may recover source handles beyond an earlier trim. Keep the
+// clocks of retained animation, fades and effects fixed relative to source.
+pub(crate) fn resize_window(c:&Clip,start:i64,end:i64)->Result<Clip>{
+    ensure!(start>=0 && end>start && c.start>=0,"Trim would remove a clip");
+    let old_end=c.end().context("Clip end overflow")?;
+    ensure!(start<old_end && end>c.start,"Trim would cross a neighboring cut");
+    let cut=start-c.start;
+    ensure!(c.source_in.checked_add(cut).is_some_and(|v|v>=0),"Not enough source media before this cut");
+    if start<c.start || end>old_end {
+        ensure!(!c.effects.iter().any(|fx|fx.edge.is_some()),"Remove the cut transition before extending this edge");
+    }
+    let mut out=c.clone();out.start=start;out.duration=end-start;
     out.source_in=c.source_in.checked_add(cut).context("Source time overflow")?;
     if let Some(r)=&mut out.ramp{r.offset=r.offset.checked_add(cut).context("Ramp offset overflow")?;}
     for fx in &mut out.effects{fx.amount=fx.amount.shifted(-cut)?;fx.phase=fx.phase.checked_add(cut).context("Effect clock overflow")?;}

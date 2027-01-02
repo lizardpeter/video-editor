@@ -13,6 +13,7 @@ pub mod generator;
 pub mod temporal;
 pub mod timeline;
 pub mod timeline_tools;
+pub mod assembly;
 pub mod title;
 pub mod captions;
 pub mod silence;

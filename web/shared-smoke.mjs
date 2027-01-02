@@ -68,6 +68,16 @@ try {
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===2);
   assert.deepEqual(await project(),p);
   // The desktop example has integer track IDs serialized as JSON object keys.
+  // Observe the real preview bridge so the test distinguishes a cache hit
+  // from an extra render of exactly the same image.
+  await page.evaluate(()=>{
+    const host=window.editorHost;
+    window.previewFrames=[];
+    window.editorHost=(op,payload)=>{
+      if(op==="preview") window.previewFrames.push(JSON.parse(payload)[0]);
+      return host(op,payload);
+    };
+  });
   const studio=await fs.readFile(new URL("../examples/studio-motion.json",import.meta.url));
   await pick(1305,34,{name:"studio-motion.json",mimeType:"application/json",buffer:studio});
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===5);
@@ -104,6 +114,26 @@ try {
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===5);
   assert.deepEqual((await project()).clips,opened.clips);
   await snapshot("timeline");
+  await key("Alt+x");
+  await key("Home");await key("i");await click(250,610);await key("o");
+  await waitFor(()=>JSON.parse(window.editorHost("draft","null")).timeline_range?.end===56000);
+  await page.evaluate(()=>{window.previewFrames=[]});
+  await key("Shift+r");
+  // Frames 0 and 6 may already be in the cache from navigation.
+  await page.waitForFunction(()=>[1,2,3,4,5].every(f=>window.previewFrames.includes(f)),null,{timeout:90000});
+  await page.waitForTimeout(1100);
+  const rendered=await page.evaluate(()=>window.previewFrames.slice());
+  await key("Home");await key("ArrowRight");await key("Shift+Space");
+  await page.waitForTimeout(900);
+  assert.deepEqual(await page.evaluate(()=>window.previewFrames),rendered);
+  await click(400,703);await key("b");
+  await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===6);
+  await page.waitForFunction(n=>window.previewFrames.length>n,rendered.length);
+  await click(205,702);await key("t");await key(",");
+  await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.find(c=>c.track===3).duration===40000);
+  await key("Control+z");await key("Control+z");
+  await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===5);
+  assert.deepEqual((await project()).clips,opened.clips);
   assert.deepEqual(errors,[]);
-  console.log("Source selection, mask painting, undo, save, track controls, ranges and ripple editing passed.");
+  console.log("Source selection, mask painting, undo, save, track controls, ranges, ripple editing, preview caching and roll passed.");
 } finally {await browser.close();}

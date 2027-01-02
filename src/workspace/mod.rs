@@ -46,6 +46,9 @@ enum Job {
 struct Editor {
     paint: Option<paint::Studio>,
     monitor: Option<source::Monitor>,
+    trim_mode: crate::assembly::Trim,
+    #[cfg(feature = "native-media")]
+    source_cache: Option<crate::playback::Prepared>,
     revision: u64,
     scrub_revision: Option<u64>,
     #[cfg(target_arch = "wasm32")]
@@ -91,6 +94,10 @@ struct Editor {
     speed_graph: bool,
     fonts: Vec<crate::fonts::FontInfo>,
     metrics: performance::Metrics,
+    cache: performance::Cache,
+    prefetch: bool,
+    cached: bool,
+    playback_end: Option<u64>,
     inspector_clip: Option<(u64, std::sync::Arc<Clip>)>,
     #[cfg(not(target_arch = "wasm32"))]
     imports: Option<FileWorker>,
@@ -150,6 +157,9 @@ impl Editor {
         Ok(Self {
             paint: None,
             monitor: None,
+            trim_mode: Default::default(),
+            #[cfg(feature = "native-media")]
+            source_cache: None,
             revision: 0,
             scrub_revision: None,
             #[cfg(target_arch = "wasm32")]
@@ -197,6 +207,10 @@ impl Editor {
             custom_spring: [0.72, 2.0],
             speed_graph: true,
             fonts: list_fonts()?,
+            cache: Default::default(),
+            prefetch: false,
+            cached: false,
+            playback_end: None,
             metrics: Default::default(),
             inspector_clip: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -263,8 +277,7 @@ impl Editor {
             self.redo.push(current);
         }
         self.texture = None;
-        self.requested = None;
-        self.displayed = None;
+        self.clear_previews();
     }
     fn edit(&mut self, ops: &[Edit]) {
         let metadata_only = ops
@@ -276,6 +289,10 @@ impl Editor {
                     if let Edit::RelinkAsset { id, .. } = op {
                         self.bin.invalidate(id);
                         self.waves.invalidate(id);
+                        if self.monitor.as_ref().is_some_and(|m| &m.id == id) {
+                            self.monitor = None;
+                            self.clear_source_cache();
+                        }
                     }
                 }
                 self.frame = before.fps.convert_frame(self.frame, self.p.fps);
@@ -301,8 +318,7 @@ impl Editor {
                 }
                 if !metadata_only {
                     self.invalidate_audio();
-                    self.requested = None;
-                    self.displayed = None;
+                    self.clear_previews();
                 }
                 self.status = "Edited".into()
             }
@@ -324,6 +340,7 @@ impl Editor {
         #[cfg(target_arch = "wasm32")]
         self.stop_audio();
         self.playing = None;
+        self.playback_end = None;
         #[cfg(feature = "native-media")]
         {
             self.audio_prepare = None;
@@ -337,9 +354,51 @@ impl Editor {
             self.audio_cache = None;
         }
     }
-    fn start_playback(&mut self) {
+    fn transport_frame(&self) -> u64 {
+        self.monitor.as_ref().map_or(self.frame, |m| m.frame)
+    }
+    fn set_transport_frame(&mut self, f: u64) {
+        if let Some(m) = &mut self.monitor {
+            m.frame = f.min(m.last)
+        } else {
+            self.frame = f
+        }
+    }
+    fn clear_source_cache(&mut self) {
         #[cfg(feature = "native-media")]
-        if self.audio_enabled && crate::playback::has_audio(&self.p) {
+        {
+            self.source_cache = None;
+        }
+    }
+    fn start_playback(&mut self) {
+        self.cache.warm = None;
+        #[cfg(feature = "native-media")]
+        if let Some(m) = &self.monitor {
+            let asset = &self.p.assets[&m.id];
+            if self.audio_enabled && (asset.has_audio || asset.kind == MediaKind::Audio) {
+                if let Some(pcm) = self.source_cache.clone() {
+                    self.start_audio_device(pcm);
+                } else {
+                    let mut take =
+                        Project::new(self.p.width, self.p.height, self.p.fps, asset.duration);
+                    take.assets.insert(m.id.clone(), asset.clone());
+                    take.clips.push(Clip::new(
+                        "take".into(),
+                        m.id.clone(),
+                        0,
+                        0,
+                        asset.duration,
+                        0,
+                    ));
+                    self.audio_prepare =
+                        Some(crate::playback::Preparation::start(take, self.path.clone()));
+                    self.status = "Preparing source audio…".into();
+                }
+                return;
+            }
+        }
+        #[cfg(feature = "native-media")]
+        if self.monitor.is_none() && self.audio_enabled && crate::playback::has_audio(&self.p) {
             if let Some(pcm) = self.audio_cache.clone() {
                 self.start_audio_device(pcm);
             } else {
@@ -355,14 +414,18 @@ impl Editor {
         if self.audio_enabled && self.start_audio() {
             return;
         }
-        self.playing = Some((web_time::Instant::now(), self.frame));
+        self.playing = Some((web_time::Instant::now(), self.transport_frame()));
     }
     #[cfg(feature = "native-media")]
     fn start_audio_device(&mut self, pcm: crate::playback::Prepared) {
         let result = (|| -> anyhow::Result<_> {
-            let tick = self.p.fps.frame_tick(self.frame)?;
-            let start = crate::audio::sample_floor(tick)?;
-            crate::playback::Playback::start(pcm, start)
+            let tick = self.p.fps.frame_tick(self.transport_frame())?;
+            let start = crate::audio::sample_ceil(tick)?;
+            let end = self
+                .playback_end
+                .map(|f| self.p.fps.frame_tick(f).and_then(crate::audio::sample_ceil))
+                .transpose()?;
+            crate::playback::Playback::interval(pcm, start, end)
         })();
         match result {
             Ok(p) => {
@@ -397,6 +460,7 @@ impl Editor {
             _ => None,
         });
         if let Some(job) = done {
+            let prefetch = std::mem::take(&mut self.prefetch);
             self.pending = None;
             self.exporting = false;
             match job {
@@ -408,18 +472,51 @@ impl Editor {
                         self.preview_key = None;
                     }
                 }
+                Job::Preview(frame, Ok(preview)) if prefetch => {
+                    self.requested = self.displayed;
+                    if self.cache.warm.is_some() && self.media_tab != 3 {
+                        let (image, device) = match preview {
+                            Preview::Pixels(pixels) => (view::texture(pixels, ctx), false),
+                            #[cfg(all(
+                                feature = "native-media",
+                                feature = "gpu",
+                                target_os = "linux"
+                            ))]
+                            Preview::Device(frame, device) => {
+                                self.preview_device = device;
+                                if !self.current_device() {
+                                    self.clear_previews();
+                                    return;
+                                }
+                                (view::device_texture(frame, ctx), true)
+                            }
+                        };
+                        self.cache.put(
+                            frame,
+                            image,
+                            device,
+                            performance::capacity(self.p.width, self.p.height),
+                        );
+                    }
+                }
                 Job::Preview(frame, Ok(_)) if !self.is_playing() && frame != self.frame => {
                     self.requested = None;
                 }
                 Job::Preview(frame, Ok(img)) => {
                     self.metrics.accept(self.is_playing());
                     self.displayed = Some(frame);
+                    self.cached = false;
 
                     self.scope_texture = None;
                     match img {
                         Preview::Pixels(pixels) => {
-                            self.last_image = Some(pixels);
-                            self.texture = None;
+                            if self.media_tab == 3 {
+                                self.texture = Some(view::texture(pixels.clone(), ctx));
+                                self.last_image = Some(pixels);
+                            } else {
+                                self.texture = Some(view::texture(pixels, ctx));
+                                self.last_image = None;
+                            }
                             self.device_preview = false;
                         }
                         #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
@@ -436,6 +533,19 @@ impl Editor {
                             }
                         }
                     }
+                    if self.media_tab != 3
+                        && self.displayed == Some(frame)
+                        && self.cache.warm.is_none()
+                    {
+                        if let Some(tex) = &self.texture {
+                            self.cache.put(
+                                frame,
+                                tex.clone(),
+                                self.device_preview,
+                                performance::capacity(self.p.width, self.p.height),
+                            );
+                        }
+                    }
                 }
                 Job::Export(Ok(())) => self.status = "Export complete".into(),
                 Job::Preview(_, Err(e)) | Job::Export(Err(e)) => {
@@ -443,6 +553,7 @@ impl Editor {
                     {
                         self.preview_key = None;
                     }
+                    self.cache.warm = None;
                     self.status = e;
                     self.stop_playback();
                 }
@@ -458,7 +569,11 @@ impl Editor {
         self.poll_files(ctx);
         self.update_waveforms(ctx);
         // An export owns the output. A replaceable preview never owns the editor.
-        let max = ((i128::from(self.p.duration) * i128::from(self.p.fps.num) - 1)
+        let duration = self
+            .monitor
+            .as_ref()
+            .map_or(self.p.duration, |m| self.p.assets[&m.id].duration);
+        let max = ((i128::from(duration) * i128::from(self.p.fps.num) - 1)
             / (i128::from(TICKS_PER_SECOND) * i128::from(self.p.fps.den)))
         .min(i128::from(u64::MAX)) as u64;
         #[cfg(feature = "native-media")]
@@ -467,7 +582,11 @@ impl Editor {
                 self.audio_prepare = None;
                 match result {
                     Ok(pcm) => {
-                        self.audio_cache = Some(pcm.clone());
+                        if self.monitor.is_some() {
+                            self.source_cache = Some(pcm.clone())
+                        } else {
+                            self.audio_cache = Some(pcm.clone());
+                        }
                         self.start_audio_device(pcm);
                     }
                     Err(e) => self.status = e,
@@ -478,15 +597,19 @@ impl Editor {
                 let sample = play.sample();
                 let frames = u128::from(sample) * u128::from(self.p.fps.num)
                     / (48000u128 * u128::from(self.p.fps.den));
-                self.frame = (frames.min(u128::from(max))) as u64;
+                let pos = (frames.min(u128::from(max))) as u64;
                 let failed = play.failed();
                 let ended = play.ended();
+                self.set_transport_frame(pos);
                 if failed || ended {
+                    let playback_end = self.playback_end;
                     self.stop_playback();
                     if failed {
                         self.status = "Audio device disconnected or failed".into();
                     } else {
-                        self.frame = max;
+                        self.set_transport_frame(
+                            playback_end.map_or(max, |v| v.saturating_sub(1)).min(max),
+                        );
                     }
                 }
             }
@@ -494,13 +617,40 @@ impl Editor {
         if let Some((start, base)) = self.playing {
             let elapsed =
                 start.elapsed().as_secs_f64() * self.p.fps.num as f64 / self.p.fps.den as f64;
-            self.frame = base.saturating_add(elapsed.floor() as u64).min(max);
-            if self.frame == max {
+            self.set_transport_frame(base.saturating_add(elapsed.floor() as u64).min(max));
+            if self.transport_frame() == max {
                 self.playing = None;
+                if self.playback_end.is_some_and(|end| end > max) {
+                    self.playback_end = None;
+                }
             }
         }
 
-        self.frame = self.frame.min(max);
+        if let Some(end) = self.playback_end {
+            if self.transport_frame() >= end {
+                self.stop_playback();
+                self.set_transport_frame(end.saturating_sub(1));
+            }
+        }
+        self.set_transport_frame(self.transport_frame().min(max));
+        if self.monitor.is_none()
+            && self.paint.is_none()
+            && self.media_tab != 3
+            && self.pending.is_none()
+            && self.requested != Some(self.frame)
+        {
+            if let Some((tex, device)) = self.cache.get(self.frame) {
+                self.metrics.request();
+                self.metrics.accept(self.is_playing());
+                self.texture = Some(tex);
+                self.device_preview = device;
+                self.scope_texture = None;
+                self.last_image = None;
+                self.cached = true;
+                self.displayed = Some(self.frame);
+                self.requested = Some(self.frame);
+            }
+        }
     }
     fn preview(&mut self, ctx: &Wake) {
         #[cfg(target_arch = "wasm32")]
@@ -517,7 +667,14 @@ impl Editor {
             && self.pending.is_none()
             && self.requested != Some(self.frame)
         {
-            self.launch(ctx, true, false);
+            self.launch(ctx, Some(self.frame), false);
+        } else if self.pending.is_none()
+            && self.monitor.is_none()
+            && self.paint.is_none()
+            && self.media_tab != 3
+            && !self.is_playing()
+        {
+            self.cache_next(ctx);
         }
     }
 }
@@ -2145,6 +2302,56 @@ mod editing_tests {
         assert_eq!(e.p.timeline_range.unwrap().end, 24000);
         e.restore_history(false);
         assert!(e.p.clips.is_empty());
+    }
+    #[test]
+    fn targeted_insert_and_overwrite_restore_program_with_one_undo() {
+        for op in ["insert", "overwrite"] {
+            let mut e = setup();
+            e.p.clips
+                .push(Clip::new("bed".into(), "media".into(), 0, 0, 80000, 1));
+            e.p.clips
+                .push(Clip::new("take".into(), "media".into(), 0, 0, 80000, 2));
+            e.frame = 5;
+            e.selected = Some("bed".into());
+            let before = serde_json::to_string(&e.p).unwrap();
+            e.inspect_source("media".into());
+            for cmd in ["next", "mark-in", "next", "mark-out", "target", op] {
+                e.monitor_action(cmd);
+            }
+            assert!(e.monitor.is_none());
+            assert_eq!(e.frame, 5);
+            assert_eq!(e.p.clips[0].duration, 80000);
+            let new = e.p.clips.last().unwrap();
+            assert_eq!(
+                (new.track, new.start, new.duration, new.source_in),
+                (2, 20000, 8000, 4000)
+            );
+            let tail =
+                e.p.clips
+                    .iter()
+                    .find(|c| c.track == 2 && c.start == 28000)
+                    .unwrap();
+            assert_eq!(tail.source_in, if op == "insert" { 20000 } else { 28000 });
+            e.restore_history(false);
+            assert_eq!(serde_json::to_string(&e.p).unwrap(), before);
+        }
+    }
+    #[test]
+    fn source_playback_and_cancel_leave_program_alone() {
+        let mut e = setup();
+        e.frame = 115;
+        e.audio_enabled = false;
+        e.inspect_source("media".into());
+        for cmd in ["next", "mark-in", "next", "mark-out", "play-range"] {
+            e.monitor_action(cmd);
+        }
+        assert!(e.is_playing());
+        assert_eq!(e.transport_frame(), 1);
+        assert_eq!(e.playback_end, Some(3));
+        e.monitor_action("cancel");
+        assert!(!e.is_playing());
+        assert_eq!(e.transport_frame(), 115);
+        assert!(e.undo.is_empty());
     }
     #[test]
     fn metadata_keeps_playing_and_scrub_is_one_undo() {

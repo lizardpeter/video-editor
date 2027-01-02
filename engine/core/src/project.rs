@@ -305,6 +305,8 @@ pub enum Edit {
     SetGenerator {id:String,generator:crate::generator::Generator},
     RelinkAsset {id:String,asset:Asset},
     AddClip {clip:Clip},
+    PlaceShot {clip:Clip,mode:crate::assembly::Placement},
+    PrecisionTrim {id:String,kind:crate::assembly::Trim,delta:i64},
     AssertClipWindow {id:String,asset:String,start:i64,source_in:i64,duration:i64,track:i32},
     MoveClip {id:String,start:i64,track:i32},
     TrimClip {id:String,source_in:i64,duration:i64},
@@ -461,7 +463,7 @@ impl Project {
         }
         Ok(())
     }
-    fn copy_caption_links(&mut self,id:&str,new_id:&str)->Result<()>{
+    pub(crate) fn copy_caption_links(&mut self,id:&str,new_id:&str)->Result<()>{
         let links:Vec<_>=self.caption_links.values().filter(|l|l.clip_id==id).cloned().collect();
         for mut link in links{
             // Length prefix makes concatenation unambiguous; reject any user-ID collision.
@@ -501,6 +503,8 @@ impl Project {
                     if original.kind!=asset.kind{bail!("Relink cannot change media kind")}
                     *original=asset.clone();
                 },
+                Edit::PlaceShot{clip,mode}=>p.place_shot(clip,*mode)?,
+                Edit::PrecisionTrim{id,kind,delta}=>p.precision_trim(id,*kind,*delta)?,
                 Edit::AddClip{clip}=>{p.require_unlocked(clip.track)?;p.clips.push(clip.clone());},
                 Edit::AssertClipWindow{id,asset,start,source_in,duration,track}=>{
                     let c=p.clips.iter().find(|c|&c.id==id).context("Analysis clip no longer exists")?;
@@ -617,7 +621,7 @@ impl Project {
         p.sync_captions()?;
         p.validate()?; Ok(std::mem::replace(self,p))
     }
-    fn split_clip(&mut self,id:&str,new_id:&str,tick:i64)->Result<()>{
+    pub(crate) fn split_clip(&mut self,id:&str,new_id:&str,tick:i64)->Result<()>{
         self.require_clip_unlocked(id)?;let idx=self.clips.iter().position(|c|c.id==id).ok_or_else(||anyhow!("Unknown clip {id}"))?;
         let original=&self.clips[idx];let end=original.end().context("Clip end overflow")?;
         if tick<=original.start||tick>=end{bail!("Split must be strictly inside the clip")}

@@ -124,15 +124,34 @@ impl Editor {
         }
     }
     pub(super) fn insert_source(&mut self, id: String, source_in: i64, duration: i64) {
+        self.place_source(id, source_in, duration, None)
+    }
+    pub(super) fn place_source(
+        &mut self,
+        id: String,
+        source_in: i64,
+        duration: i64,
+        target: Option<(i32, crate::assembly::Placement)>,
+    ) {
         let start = self.p.fps.frame_tick(self.frame).unwrap_or(0);
-        let track = self
-            .p
-            .clips
-            .iter()
-            .map(|c| c.track)
-            .max()
-            .unwrap_or(-1)
-            .saturating_add(1);
+        let track = if let Some((track, _)) = target {
+            track
+        } else {
+            let Some(next) = self
+                .p
+                .clips
+                .iter()
+                .map(|c| c.track)
+                .chain(self.p.tracks.keys().copied())
+                .max()
+                .unwrap_or(-1)
+                .checked_add(1)
+            else {
+                self.status = "No higher track available".into();
+                return;
+            };
+            next
+        };
         let clip = Clip::new(self.unique("clip"), id, start, source_in, duration, track);
         let Some(end) = clip.end() else {
             self.status = "Clip end overflow".into();
@@ -143,7 +162,10 @@ impl Editor {
             ops.push(Edit::SetDuration { duration: end });
         }
         let selected = clip.id.clone();
-        ops.push(Edit::AddClip { clip });
+        ops.push(match target {
+            Some((_, mode)) => Edit::PlaceShot { clip, mode },
+            None => Edit::AddClip { clip },
+        });
         let rev = self.revision;
         self.edit(&ops);
         if rev != self.revision {

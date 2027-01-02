@@ -33,6 +33,20 @@ fn image(data: JsValue) -> Result<image::RgbaImage, String> {
     image::RgbaImage::from_raw(w, h, bytes[8..].to_vec())
         .ok_or_else(|| "Frame size mismatch".into())
 }
+#[derive(Default)]
+pub(super) struct SourceReader;
+impl SourceReader {
+    pub(super) fn request(
+        &mut self,
+        ctx: &Wake,
+        editor: &Editor,
+        id: &str,
+        tick: i64,
+        tx: mpsc::Sender<Result<image::RgbaImage, String>>,
+    ) {
+        source_frame(ctx, editor, id, false, tick, tx)
+    }
+}
 pub(super) fn source_frame(
     ctx: &Wake,
     _: &Editor,
@@ -104,9 +118,12 @@ impl Editor {
         if self.host.audio_active {
             let f = host("clock", "null").as_f64().unwrap_or(-2.);
             if f < -1. {
+                if let Some(end) = self.playback_end {
+                    self.set_transport_frame(end.saturating_sub(1));
+                }
                 self.stop_playback();
             } else if f >= 0. {
-                self.frame = f as u64;
+                self.set_transport_frame(f as u64);
             }
             // Active playback is paced by GPUI.
         }
@@ -165,12 +182,13 @@ impl Editor {
             }
         }
     }
-    pub(super) fn launch(&mut self, ctx: &Wake, preview: bool, marked: bool) {
+    pub(super) fn launch(&mut self, ctx: &Wake, request: Option<u64>, marked: bool) {
+        let preview = request.is_some();
         if self.pending.is_some() {
             return;
         }
         self.sync_browser();
-        let frame = self.frame;
+        let frame = request.unwrap_or(self.frame);
         let ctx = ctx.clone();
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
@@ -227,7 +245,13 @@ impl Editor {
     }
     pub(super) fn start_audio(&mut self) -> bool {
         self.sync_browser();
-        self.host.audio_active = call("play", json!(self.frame)).as_bool().unwrap_or(false);
+        let source = self.monitor.as_ref().map(|m| m.id.as_str());
+        self.host.audio_active = call(
+            "play",
+            json!([self.transport_frame(), source, self.playback_end]),
+        )
+        .as_bool()
+        .unwrap_or(false);
         self.host.audio_active
     }
 }

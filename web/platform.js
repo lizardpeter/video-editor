@@ -91,13 +91,16 @@ export function installHost(api){
     download(result.blob,name.replace(/\.mp4$/i,"")+".mp4");
   }
   function stop(){playing++;pending=false;clock=null;audio.stop();}
-  function play(frame){
-    const p=model();if(!audible(p))return false;
+  function play([frame,id,end]){
+    const p=model(),asset=id?p.assets[id]:null;
+    if(id?!(asset?.has_audio||asset?.kind==="audio"):!audible(p))return false;
     const version=++playing;pending=true;
-    audio.resume().then(()=>api.mix()).then(pcm=>{
+    audio.resume().then(()=>id?audio.decode(media.get(id).file):api.mix()).then(pcm=>{
       if(version!==playing)return;
       pending=false;
-      clock=audio.play(pcm,frame*p.fps.den/p.fps.num,()=>{clock=null;});
+      const samples=f=>Math.ceil(Math.floor(f*240000*p.fps.den/p.fps.num)/5);
+      const take=end==null?pcm:pcm.subarray(0,samples(end)*2);
+      clock=audio.play(take,samples(frame)/48000,()=>{clock=null;});
     }).catch(e=>{if(version===playing){stop();report(e);}});
     return true;
   }

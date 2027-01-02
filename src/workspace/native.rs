@@ -105,7 +105,8 @@ impl Editor {
             Err(e) => self.status = e.to_string(),
         }
     }
-    pub(super) fn launch(&mut self, ctx: &Wake, preview: bool, marked: bool) {
+    pub(super) fn launch(&mut self, ctx: &Wake, request: Option<u64>, marked: bool) {
+        let preview = request.is_some();
         if self.pending.is_some() {
             return;
         }
@@ -117,7 +118,7 @@ impl Editor {
         }
         let acceleration = self.acceleration;
 
-        let frame = self.frame;
+        let frame = request.unwrap_or(self.frame);
         let output = PathBuf::from(&self.output);
         let ctx = ctx.clone();
         if !preview {
@@ -318,6 +319,79 @@ impl Editor {
     }
 }
 
+type SourceReply = mpsc::Sender<Result<image::RgbaImage, String>>;
+#[derive(Default)]
+pub(super) struct SourceReader {
+    #[cfg(feature = "native-media")]
+    queue: Option<mpsc::Sender<(i64, SourceReply)>>,
+}
+impl SourceReader {
+    pub(super) fn request(
+        &mut self,
+        ctx: &Wake,
+        editor: &Editor,
+        id: &str,
+        tick: i64,
+        tx: SourceReply,
+    ) {
+        #[cfg(not(feature = "native-media"))]
+        source_frame(ctx, editor, id, false, tick, tx);
+        #[cfg(feature = "native-media")]
+        {
+            // One sequential decoder per open take. The monitor issues at most
+            // one request at once and drops the sender when the take closes.
+            let queue = self.queue.get_or_insert_with(|| {
+                let path = crate::project_root(&editor.path).join(&editor.p.assets[id].path);
+                let still = editor.p.assets[id].kind == MediaKind::Image;
+                let wake = ctx.clone();
+                let (send, recv) = mpsc::channel::<(i64, SourceReply)>();
+                thread::spawn(move || {
+                    let mut animation = None;
+                    let mut decoder = None;
+                    while let Ok((tick, reply)) = recv.recv() {
+                        let result = (|| -> anyhow::Result<_> {
+                            if animation.is_none() && decoder.is_none() {
+                                animation = crate::animated_image::open(&path)?;
+                                if animation.is_none() {
+                                    decoder =
+                                        Some(crate::native_render::Source::open(&path, false)?);
+                                }
+                            }
+                            if let Some(a) = &animation {
+                                return Ok(a.frame(tick).clone());
+                            }
+                            let f = decoder.as_mut().unwrap().at(tick, still)?;
+                            Ok(copy_frame(f))
+                        })()
+                        .map_err(|e| format!("{e:#}"));
+                        if reply.send(result).is_err() {
+                            break;
+                        }
+                        wake.request_repaint();
+                    }
+                });
+                send
+            });
+            if queue.send((tick, tx)).is_err() {
+                self.queue = None;
+                ctx.request_repaint()
+            }
+        }
+    }
+}
+#[cfg(feature = "native-media")]
+fn copy_frame(f: &crate::native_media::DecodedFrame) -> image::RgbaImage {
+    let mut img = image::RgbaImage::new(f.width(), f.height());
+    for (dst, src) in img
+        .as_mut()
+        .chunks_exact_mut(4 * f.width() as usize)
+        .zip(f.rgba().chunks_exact(f.stride()))
+    {
+        dst.copy_from_slice(&src[..dst.len()]);
+    }
+    img
+}
+
 pub(super) fn source_frame(
     ctx: &Wake,
     editor: &Editor,
@@ -339,15 +413,7 @@ pub(super) fn source_frame(
             {
                 let mut decoder = crate::native_render::Source::open(&path, false)?;
                 let f = decoder.at(tick, still)?;
-                let mut img = image::RgbaImage::new(f.width(), f.height());
-                for (dst, src) in img
-                    .as_mut()
-                    .chunks_exact_mut(4 * f.width() as usize)
-                    .zip(f.rgba().chunks_exact(f.stride()))
-                {
-                    dst.copy_from_slice(&src[..dst.len()]);
-                }
-                Ok(img)
+                Ok(copy_frame(f))
             }
             #[cfg(not(feature = "native-media"))]
             {

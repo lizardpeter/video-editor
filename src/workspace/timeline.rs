@@ -276,9 +276,35 @@ impl Workspace {
                 || matches!(id, "mark-in" | "mark-out") && e.p.timeline_range.is_some();
             bar = bar.child(self.tool(cx, id, label, false, selected).h(px(27.)).px_2());
         }
+        if available >= 1180. {
+            let label = match e.trim_mode {
+                crate::assembly::Trim::Slip => "Slip",
+                crate::assembly::Trim::Roll => "Roll",
+                crate::assembly::Trim::Slide => "Slide",
+            };
+            bar = bar
+                .child(div().w(px(1.)).h(px(18.)).mx_1().bg(rgb(0x39507b)))
+                .child(
+                    self.tool(cx, "trim-mode", label, false, true)
+                        .h(px(27.))
+                        .px_2(),
+                )
+                .child(
+                    self.tool(cx, "trim-left", "−1", false, false)
+                        .h(px(27.))
+                        .px_2(),
+                )
+                .child(
+                    self.tool(cx, "trim-right", "+1", false, false)
+                        .h(px(27.))
+                        .px_2(),
+                );
+        }
         bar = bar.child(div().flex_1());
         if available > 900. {
-            if e.device_preview && available > 1090. {
+            if e.cached && available > 1220. {
+                bar = bar.child(div().text_color(rgb(0x61dfcc)).child("Cached").mr_2());
+            } else if e.device_preview && available > 1090. {
                 bar = bar.child(div().text_color(rgb(0x61dfcc)).child("Vulkan").mr_2());
             }
             bar = bar.child(div().text_color(rgb(0x91add3)).child(e.metrics.label()));

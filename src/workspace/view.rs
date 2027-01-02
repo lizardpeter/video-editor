@@ -327,7 +327,7 @@ impl Workspace {
             "export" | "marked" => {
                 e.stop_playback();
                 if e.pending.is_none() {
-                    e.launch(&self.wake, false, cmd == "marked")
+                    e.launch(&self.wake, None, cmd == "marked")
                 } else {
                     e.status = "Preview finishing, retry export".into()
                 }
@@ -351,19 +351,33 @@ impl Workspace {
                     _ => Acceleration::Cpu,
                 };
                 e.stop_playback();
-                e.requested = None;
-                e.displayed = None;
+                e.clear_previews();
             }
             "refresh" => {
-                e.requested = None;
-                e.displayed = None;
-                e.scope_texture = None;
+                e.clear_previews();
             }
             "audio" => {
                 e.stop_playback();
                 e.audio_enabled = !e.audio_enabled
             }
+            "cache-range" => e.cache_range(),
+            "play-range" => {
+                if let Some(range) = e.p.timeline_range {
+                    e.stop_playback();
+                    e.frame = crate::timeline_tools::frame_at(e.p.fps, range.start, max);
+                    let end = crate::timeline_tools::frame_at(e.p.fps, range.end, max + 1);
+                    if end > e.frame {
+                        e.playback_end = Some(end);
+                        e.start_playback();
+                    }
+                } else {
+                    e.status = "Mark In and Out to review a range".into()
+                }
+            }
             "media" | "create" | "project" | "scopes" => {
+                if cmd == "scopes" && e.media_tab != 3 {
+                    e.clear_previews();
+                }
                 e.media_tab = match cmd {
                     "media" => 0,
                     "create" => 1,
@@ -440,6 +454,42 @@ impl Workspace {
                 match op {
                     Ok(edit) => e.edit(&[edit]),
                     Err(error) => e.status = error.to_string(),
+                }
+            }
+            "trim-mode" => {
+                use crate::assembly::Trim::*;
+                e.trim_mode = match e.trim_mode {
+                    Slip => Roll,
+                    Roll => Slide,
+                    Slide => Slip,
+                };
+                e.status = match e.trim_mode {
+                    Slip => "Slip · change source frames inside the selected clip",
+                    Roll => "Roll · move the cut after the selected clip",
+                    Slide => "Slide · shift the selected clip between its neighbors",
+                }
+                .into()
+            }
+            "trim-left" | "trim-right" | "trim-back" | "trim-forward" => {
+                if let Some(id) = &e.selected {
+                    let n = if matches!(cmd, "trim-back" | "trim-forward") {
+                        10
+                    } else {
+                        1
+                    };
+                    let step = e.p.fps.frame_tick(n).unwrap_or(0);
+                    let delta = if matches!(cmd, "trim-left" | "trim-back") {
+                        -step
+                    } else {
+                        step
+                    };
+                    e.edit(&[Edit::PrecisionTrim {
+                        id: id.clone(),
+                        kind: e.trim_mode,
+                        delta,
+                    }]);
+                } else {
+                    e.status = "Select a clip for precision trimming".into()
                 }
             }
             "ripple" => {
@@ -559,6 +609,18 @@ impl Workspace {
             (true, "y") => "redo",
             (true, "o") => "open",
             (false, "enter") if self.editor.monitor.is_some() => "insert-source",
+            (false, "f9" | "v") if self.editor.monitor.is_some() => "insert",
+            (false, "f10" | "w") if self.editor.monitor.is_some() => "overwrite",
+            (false, "t") if self.editor.monitor.is_some() => "target",
+            (false, "t") => "trim-mode",
+            (false, "<") => "trim-back",
+            (false, ">") => "trim-forward",
+            (false, ",") if ks.modifiers.shift => "trim-back",
+            (false, ".") if ks.modifiers.shift => "trim-forward",
+            (false, ",") => "trim-left",
+            (false, ".") => "trim-right",
+            (false, "space") if ks.modifiers.shift => "play-range",
+            (false, "r") if ks.modifiers.shift => "cache-range",
             (false, "space") => "play",
             (false, "left") => "prev",
             (false, "right") => "next",
@@ -1124,6 +1186,21 @@ impl Workspace {
             d = d.child(self.tool(cx, "browse", "Browse", false, false));
         }
         if self.editor.p.timeline_range.is_some() {
+            if self.width >= 1000. {
+                d = d
+                    .child(self.tool(
+                        cx,
+                        "cache-range",
+                        if self.editor.cache.warm.is_some() {
+                            "Stop caching"
+                        } else {
+                            "Cache range"
+                        },
+                        false,
+                        self.editor.cache.warm.is_some(),
+                    ))
+                    .child(self.tool(cx, "play-range", "Play range", false, false));
+            }
             d = d.child(self.tool(cx, "marked", "Export marked", false, false));
         }
         d.child(self.tool(
@@ -1148,7 +1225,7 @@ impl Render for Workspace {
         if self.editor.device_preview
             && (self.editor.media_tab == 3 || !self.editor.current_device())
         {
-            self.editor.requested = None;
+            self.editor.clear_previews();
             self.editor.device_preview = false;
         }
         self.editor.tick(&self.wake);
@@ -1244,11 +1321,6 @@ impl Render for Workspace {
                 area = area.child(self.side(false, cx))
             }
 
-            if self.editor.texture.is_none() {
-                if let Some(img) = self.editor.last_image.as_ref() {
-                    self.editor.texture = Some(texture(img.clone(), &self.wake));
-                }
-            }
             if viewer {
                 area = area.child(self.viewer(cx));
                 if show_right {
