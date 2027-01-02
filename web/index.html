@@ -6,14 +6,13 @@
   <meta name="theme-color" content="#05070c">
   <title>Video Editor</title>
   <style>
-    html,body { margin:0; background:#05070c; color:#e2ebff; font:14px system-ui; }
-    #editor { width:max(1040px,100vw); height:max(660px,100dvh); display:block; touch-action:none; }
+    html,body { margin:0; height:100%; overflow:hidden; background:#05070c; color:#e2ebff; font:14px system-ui; }
+    #editor { width:100%; height:100%; display:block; touch-action:none; }
     #loading { position:fixed; inset:40% 15%; text-align:center; }
     a { color:#8ccfff; }
   </style>
 </head>
 <body>
-  <canvas id="editor" aria-label="Video Editor"></canvas>
   <div id="loading" role="status">Opening editor…</div>
   <script type="module" src="app.js"></script>
 </body>

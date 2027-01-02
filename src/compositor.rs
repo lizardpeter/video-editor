@@ -189,8 +189,8 @@ mod gpu{
             #[cfg(target_os="windows")] let backends=wgpu::Backends::VULKAN|wgpu::Backends::DX12;
             #[cfg(not(any(target_os="macos",target_os="windows")))] let backends=wgpu::Backends::VULKAN;
             let backends=if allow_software && std::env::var_os("VE_TEST_VULKAN").is_some(){wgpu::Backends::VULKAN}else{backends};
-            let instance=wgpu::Instance::new(&wgpu::InstanceDescriptor{backends,..Default::default()});
-            let mut adapters=instance.enumerate_adapters(backends);
+            let instance=wgpu::Instance::new(wgpu::InstanceDescriptor{backends,..wgpu::InstanceDescriptor::new_without_display_handle()});
+            let mut adapters=pollster::block_on(instance.enumerate_adapters(backends));
             adapters.sort_by_key(|a|match a.get_info().device_type{wgpu::DeviceType::DiscreteGpu=>0,wgpu::DeviceType::IntegratedGpu=>1,wgpu::DeviceType::VirtualGpu=>2,wgpu::DeviceType::Other=>3,wgpu::DeviceType::Cpu=>4});
             let mut last_error=String::from("No hardware graphics adapter");
             for adapter in adapters {
@@ -204,13 +204,13 @@ mod gpu{
             let mut required=wgpu::Limits::default();
             required.max_storage_buffer_binding_size=limits.max_storage_buffer_binding_size;
             required.max_buffer_size=limits.max_buffer_size;
-            let (device,queue)=pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor{label:Some("Editor compositor"),required_features:wgpu::Features::empty(),required_limits:required,memory_hints:wgpu::MemoryHints::Performance},None))?;
+            let (device,queue)=pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor{label:Some("Editor compositor"),required_features:wgpu::Features::empty(),required_limits:required,memory_hints:wgpu::MemoryHints::Performance,..Default::default()}))?;
             let lost=Arc::new(AtomicBool::new(false));let signal=lost.clone();
             device.set_device_lost_callback(move |_,_|{signal.store(true,Ordering::Relaxed);});
-            device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let check=device.push_error_scope(wgpu::ErrorFilter::Validation);
             let shader=device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Source over"),source:wgpu::ShaderSource::Wgsl(include_str!("composite.wgsl").into())});
             let pipeline=device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor{label:Some("Source over"),layout:None,module:&shader,entry_point:Some("main"),compilation_options:Default::default(),cache:None});
-            if let Some(e)=pollster::block_on(device.pop_error_scope()){bail!("GPU pipeline: {e}")}
+            if let Some(e)=pollster::block_on(check.pop()){bail!("GPU pipeline: {e}")}
             Ok(Self{device,queue,pipeline,adapter:adapter.get_info().name,backend:format!("{:?}",adapter.get_info().backend).to_lowercase(),lost})
         }
         fn check_size(&self,size:u64)->Result<()>{
@@ -224,11 +224,11 @@ mod gpu{
             let size=u64::from(w)*u64::from(h)*4;self.check_size(size)?;
             for l in layers{self.check_size(l.image.as_raw().len() as u64)?;}
             if layers.is_empty(){return cpu_with_alpha(w,h,layers,transparent)}
-            self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-            self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let memory=self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+            let validation_scope=self.device.push_error_scope(wgpu::ErrorFilter::Validation);
             let result=self.dispatch(w,h,size,layers,transparent);
-            let validation=pollster::block_on(self.device.pop_error_scope());
-            let oom=pollster::block_on(self.device.pop_error_scope());
+            let validation=pollster::block_on(validation_scope.pop());
+            let oom=pollster::block_on(memory.pop());
             if let Some(e)=validation.or(oom){bail!("GPU composition: {e}")}
             result
         }
@@ -256,9 +256,9 @@ mod gpu{
             self.queue.submit(Some(encoder.finish()));
             let slice=read.slice(..);let (tx,rx)=std::sync::mpsc::channel();
             slice.map_async(wgpu::MapMode::Read,move|r|{let _=tx.send(r);});
-            let _=d.poll(wgpu::Maintain::Wait);
+            d.poll(wgpu::PollType::wait_indefinitely())?;
             rx.recv().context("GPU readback callback lost")??;
-            let bytes=slice.get_mapped_range().to_vec();read.unmap();
+            let bytes=slice.get_mapped_range()?.to_vec();read.unmap();
             ensure!(!self.lost.load(Ordering::Relaxed),"Graphics device lost");
             RgbaImage::from_raw(w,h,bytes).context("Invalid readback size")
         }

@@ -15,9 +15,9 @@ New effects, edit semantics and timing belong in the shared packages. An adapter
 
 The PC application is the reference implementation. Build and test the full native path with native media and GPU support. Keep desktop performance and capabilities independent of browser constraints. Both the GUI and the agent CLI are native Rust executables. Neither requires a web server.
 
-The desktop and WebAssembly entry points construct the same `Editor` in `src/workspace/mod.rs`. This is the single eframe application. Its widgets, timeline, inspector, program monitor, painting, keyboard shortcuts, undo and redo compile for both. Put new controls there and edit semantics in the engine. The host modules `native.rs` and `browser.rs` supply device, file and codec services. The browser canvas uses WebGL for display. The browser media path uses WebGPU or CPU compositing. The PC uses direct native decode, GPU or CPU rendering and native audio devices.
+The desktop and WebAssembly entry points construct the same `Editor` in `src/workspace/mod.rs`. The shared GPUI root is `Workspace` in `src/workspace/view.rs`. Its widgets, timeline, inspector, program monitor, painting, keyboard shortcuts, undo and redo compile for both. Put new controls there and edit semantics in the engine. The host modules `native.rs` and `browser.rs` supply device, file and codec services. GPUI creates the browser canvas and selects WebGPU or WebGL2 for display. The browser media path uses WebGPU or CPU compositing. The PC uses direct native decode, GPU or CPU rendering and native audio devices.
 
-Desktop preview keeps a session per project revision and renderer. A seek reuses the decoder and project. Edits, undo and redo invalidate it. Each opened project gets a fresh worker. The UI and GPU texture upload share the same frame allocation.
+Desktop preview keeps a session per project revision and renderer. A seek reuses the decoder and project. Edits, undo and redo invalidate it. Each opened project gets a fresh worker. The worker returns decoded pixels for display and scopes.
 
 The default web entry point runs the shared workspace. The older DOM tools are reachable at `tools.html` for workflows such as model-assisted point selection, automatic brush tracking and advanced browser delivery. This is a migration path. New editing features belong in the shared application. Move existing specialist controls there with regression coverage before retiring their previous entry point. The native CLI provides optional CPU model tracking with its own runtime. Browser file handles cannot be recovered from project JSON. Relink files when changing pages.
 
@@ -45,3 +45,11 @@ Next: CI smoke tests and packaging; native libav integration; Vulkan render grap
 
 ## Implementation milestone: direct media I/O
 The optional native-media build uses a C ABI shim against pinned FFmpeg 9.1 shared libraries; native import metadata and sequential video decoding are implemented with ownership-safe Rust wrappers. The portable font library validates and hashes exact font bytes, and shapes a text run with Rustybuzz. Native glyph rasterization and project font references remain separate from the temporary ASS renderer.
+
+## Graphics paths
+
+The editor uses GPUI 0.3. The standard Windows platform draws the interface with D3D11. macOS uses its Apple backend. Linux uses GPUI’s wgpu 31 renderer with X11 and Wayland support. The native compute compositor uses wgpu 31 with Vulkan on Linux, Vulkan or DX12 on Windows and Metal on macOS. The headless CLI can build without windowing dependencies.
+
+The preview worker returns an RGBA image. GPU compositing still maps a readback buffer, and the viewer converts the image to BGRA for the GPUI atlas. Retire stale images with Window::drop_image. A direct graphics implementation would need a texture presentation API, matching adapters, synchronization and lifetime management. Preserve CPU fallback, scopes and export parity.
+
+Run `python3 scripts/check-architecture.py` and the shared browser interaction test after changes. For Linux desktop builds install the XKB, XKB-X11, X11-XCB, fontconfig, Wayland and ALSA development packages listed in the CI workflow.

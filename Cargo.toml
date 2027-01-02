@@ -17,10 +17,13 @@ crate-type = ["rlib"]
 default = ["gpu"]
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 native-media = []
-web = ["dep:wasm-bindgen", "dep:eframe", "dep:web-sys", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-time"]
-desktop = ["dep:eframe", "dep:web-time", "dep:cpal", "dep:rfd"]
+web = ["dep:wasm-bindgen", "dep:gpui", "dep:gpui_platform", "dep:async-channel", "dep:web-sys", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-time"]
+desktop = ["dep:gpui", "dep:gpui_platform", "dep:async-channel", "dep:web-time", "dep:cpal", "dep:rfd"]
 
 [dependencies]
+gpui = { version = "=0.3.0", default-features = false, optional = true }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["x11", "wayland"], optional = true }
+async-channel = { version = "2", optional = true }
 web-time = { version = "1", optional = true }
 editor-core = { path = "engine/core" }
 editor-interface = { path = "engine/interface" }
@@ -39,15 +42,13 @@ jxl-oxide = { version = "=0.12.6", default-features = false, features = ["image"
 clap = { version = "4.5", features = ["derive"] }
 tempfile = "3"
 rayon = "1.10"
-wgpu = { version = "24", optional = true, default-features = false, features = ["wgsl", "dx12", "metal"] }
+wgpu = { version = "31", optional = true, default-features = false, features = ["std", "wgsl", "dx12", "metal", "vulkan"] }
 pollster = { version = "0.4", optional = true }
 bytemuck = { version = "1", optional = true }
 cpal = { version = "0.15.3", optional = true }
 rfd = { version = "0.15", optional = true }
-eframe = { version = "0.31", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"], optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }
 web-sys = { version = "0.3", features = ["HtmlCanvasElement"], optional = true }
 js-sys = { version = "0.3", optional = true }

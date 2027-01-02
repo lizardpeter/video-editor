@@ -18,6 +18,7 @@ export function installHost(api){
   let wake;
   window.editorSetWake=callback=>{
     wake=callback;
+    window.editorReady?.();
     if(queue.length)wake();
   };
   function enqueue(event){
@@ -62,7 +63,7 @@ export function installHost(api){
     input.onchange=()=>ingest([...input.files],id);
     input.click();
   }
-  // eframe receives pointer events. File bytes stay with the browser decoders.
+  // GPUI receives pointer events. File bytes stay with the browser decoders.
   for(const type of ["dragover","drop"])window.addEventListener(type,e=>{
     if(!e.dataTransfer?.types.includes("Files"))return;
     e.preventDefault();e.stopImmediatePropagation();

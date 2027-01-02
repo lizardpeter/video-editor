@@ -34,7 +34,7 @@ fn image(data: JsValue) -> Result<image::RgbaImage, String> {
         .ok_or_else(|| "Frame size mismatch".into())
 }
 pub(super) fn source_frame(
-    ctx: &egui::Context,
+    ctx: &Wake,
     _: &Editor,
     asset_id: &str,
     thumbnail: bool,
@@ -46,7 +46,9 @@ pub(super) fn source_frame(
     spawn_local(async move {
         let _ = tx.send(future.await.map_err(error).and_then(image).map(|img| {
             if thumbnail {
-                image::DynamicImage::ImageRgba8(img).thumbnail(160, 90).into_rgba8()
+                image::DynamicImage::ImageRgba8(img)
+                    .thumbnail(160, 90)
+                    .into_rgba8()
             } else {
                 img
             }
@@ -96,7 +98,7 @@ enum Event {
     },
 }
 impl Editor {
-    pub(super) fn poll_browser(&mut self, ctx: &egui::Context) {
+    pub(super) fn poll_browser(&mut self, ctx: &Wake) {
         if self.host.audio_active {
             let f = host("clock", "null").as_f64().unwrap_or(-2.);
             if f < -1. {
@@ -104,9 +106,9 @@ impl Editor {
             } else if f >= 0. {
                 self.frame = f as u64;
             }
-            ctx.request_repaint();
+            // Active playback is paced by GPUI.
         }
-        if self.pending.is_some() || self.paint.is_some() {
+        if self.exporting || self.paint.is_some() {
             return;
         }
         let event = text("event");
@@ -160,7 +162,7 @@ impl Editor {
             }
         }
     }
-    pub(super) fn launch(&mut self, ctx: &egui::Context, preview: bool, marked: bool) {
+    pub(super) fn launch(&mut self, ctx: &Wake, preview: bool, marked: bool) {
         if self.pending.is_some() {
             return;
         }
@@ -190,15 +192,7 @@ impl Editor {
         spawn_local(async move {
             let result = future.await.map_err(error);
             let job = if preview {
-                Job::Preview(
-                    frame,
-                    result.and_then(image).map(|i| {
-                        egui::ColorImage::from_rgba_unmultiplied(
-                            [i.width() as usize, i.height() as usize],
-                            i.as_raw(),
-                        )
-                    }),
-                )
+                Job::Preview(frame, result.and_then(image).map(|i| i))
             } else {
                 Job::Export(result.map(|_| ()))
             };
@@ -209,7 +203,7 @@ impl Editor {
     pub(super) fn pick_project(&mut self) {
         host("open", "null");
     }
-    pub(super) fn pick_media(&mut self, _ctx: &egui::Context, id: Option<&str>) {
+    pub(super) fn pick_media(&mut self, _ctx: &Wake, id: Option<&str>) {
         call("pick", json!(id));
     }
     pub(super) fn save(&mut self) {
@@ -235,7 +229,7 @@ impl Editor {
     }
 }
 #[wasm_bindgen]
-pub async fn start_workspace(canvas: web_sys::HtmlCanvasElement) -> Result<(), JsValue> {
+pub async fn start_workspace() -> Result<(), JsValue> {
     let mut editor =
         Editor::new("project.json".into()).map_err(|e| JsValue::from_str(&e.to_string()))?;
     let draft = text("draft");
@@ -247,18 +241,11 @@ pub async fn start_workspace(canvas: web_sys::HtmlCanvasElement) -> Result<(), J
         editor.p = p;
     }
     editor.sync_browser();
-    eframe::WebRunner::new()
-        .start(
-            canvas,
-            Default::default(),
-            Box::new(move |cc| {
-                // Imports and project loads can finish while the pointer is idle.
-                let ctx = cc.egui_ctx.clone();
-                let wake = Closure::<dyn Fn()>::new(move || ctx.request_repaint());
-                set_wake(wake.into_js_value());
-                widgets::theme(&cc.egui_ctx);
-                Ok(Box::new(editor))
-            }),
-        )
-        .await
+
+    view::open(editor, gpui_platform::single_threaded_web());
+    Ok(())
+}
+pub(super) fn register(ctx: Wake) {
+    let wake = Closure::<dyn Fn()>::new(move || ctx.request_repaint());
+    set_wake(wake.into_js_value());
 }

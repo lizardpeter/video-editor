@@ -1,7 +1,7 @@
-use super::{egui, seconds, Editor, MediaKind, TICKS_PER_SECOND};
+use super::{form, seconds, Editor, MediaKind, TICKS_PER_SECOND};
 
 impl Editor {
-    pub(super) fn template_controls(&mut self, ui: &mut egui::Ui, idle: bool) {
+    pub(super) fn template_controls(&mut self, ui: &mut form::Form, idle: bool) {
         ui.strong("Subject switch");
         ui.weak("Two lines behind a masked subject. The background ripples into the next shot.");
         let t = &mut self.template;
@@ -15,8 +15,7 @@ impl Editor {
             ("Next shot", &mut t.incoming),
         ] {
             ui.label(label);
-            egui::ComboBox::from_id_salt(label)
-                .width(ui.available_width())
+            form::ComboBox::from_id_salt(label)
                 .selected_text(if slot.is_empty() {
                     "Choose timeline clip"
                 } else {
@@ -41,10 +40,9 @@ impl Editor {
             ("Yellow accent", &mut t.accent),
         ] {
             ui.add(
-                egui::TextEdit::singleline(slot)
+                form::TextEdit::singleline(slot)
                     .hint_text(label)
-                    .char_limit(80)
-                    .desired_width(f32::INFINITY),
+                    .char_limit(80),
             );
         }
         ui.horizontal(|ui| {
@@ -52,7 +50,7 @@ impl Editor {
             let mut ms = seconds(t.overlap_ticks) * 1000.;
             if ui
                 .add(
-                    egui::DragValue::new(&mut ms)
+                    form::DragValue::new(&mut ms)
                         .range(1.0..=60000.)
                         .suffix(" ms"),
                 )
@@ -62,8 +60,7 @@ impl Editor {
             }
         });
         ui.label("Peak timing");
-        egui::ComboBox::from_id_salt("switch-timing")
-            .width(ui.available_width())
+        form::ComboBox::from_id_salt("switch-timing")
             .selected_text(t.peak_tick.map_or_else(
                 || "After last picture".to_owned(),
                 |tick| format!("Peak at {:.3}s", seconds(tick)),
@@ -94,7 +91,7 @@ impl Editor {
         if ui
             .add_enabled(
                 idle && !self.is_playing() && ready,
-                egui::Button::new("Insert subject switch"),
+                form::Button::new("Insert subject switch"),
             )
             .clicked()
         {

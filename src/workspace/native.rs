@@ -6,7 +6,7 @@ pub(super) struct PreviewRequest {
     rebuild: Option<(Project, PathBuf, Acceleration)>,
     frame: u64,
     reply: mpsc::Sender<Job>,
-    ctx: egui::Context,
+    ctx: Wake,
 }
 #[cfg(feature = "native-media")]
 pub(super) fn preview_worker() -> mpsc::Sender<PreviewRequest> {
@@ -15,7 +15,7 @@ pub(super) fn preview_worker() -> mpsc::Sender<PreviewRequest> {
         let mut session: Option<crate::native_render::Session> = None;
 
         while let Ok(req) = rx.recv() {
-            let result = (|| -> anyhow::Result<egui::ColorImage> {
+            let result = (|| -> anyhow::Result<image::RgbaImage> {
                 if let Some((project, path, mode)) = req.rebuild {
                     session = Some(crate::native_render::Session::replace_project(
                         session.take(),
@@ -28,10 +28,7 @@ pub(super) fn preview_worker() -> mpsc::Sender<PreviewRequest> {
                     .as_mut()
                     .ok_or_else(|| anyhow::anyhow!("Refresh the preview"))?
                     .frame(req.frame)?;
-                Ok(egui::ColorImage::from_rgba_unmultiplied(
-                    [img.width() as usize, img.height() as usize],
-                    img.as_raw(),
-                ))
+                Ok(img)
             })()
             .map_err(|e| format!("{e:#}"));
             if result.is_err() {
@@ -66,7 +63,7 @@ impl Editor {
             Err(e) => self.status = e.to_string(),
         }
     }
-    pub(super) fn launch(&mut self, ctx: &egui::Context, preview: bool, marked: bool) {
+    pub(super) fn launch(&mut self, ctx: &Wake, preview: bool, marked: bool) {
         if self.pending.is_some() {
             return;
         }
@@ -115,15 +112,12 @@ impl Editor {
             let job = if preview {
                 Job::Preview(
                     frame,
-                    (|| -> anyhow::Result<egui::ColorImage> {
+                    (|| -> anyhow::Result<image::RgbaImage> {
                         let tmp = tempfile::tempdir()?;
                         let png = tmp.path().join("preview.png");
                         render::preview_with(&p, &path, &png, frame, acceleration)?;
                         let img = image::open(png)?.to_rgba8();
-                        Ok(egui::ColorImage::from_rgba_unmultiplied(
-                            [img.width() as usize, img.height() as usize],
-                            img.as_raw(),
-                        ))
+                        Ok(img)
                     })()
                     .map_err(|e| format!("{e:#}")),
                 )
@@ -141,7 +135,7 @@ impl Editor {
             ctx.request_repaint();
         });
     }
-    pub(super) fn pick_media(&mut self, ctx: &egui::Context, key: Option<&str>) {
+    pub(super) fn pick_media(&mut self, ctx: &Wake, key: Option<&str>) {
         if let Some(id) = key {
             let id = id.to_owned();
             let a = &self.p.assets[&id];
@@ -205,18 +199,18 @@ impl Editor {
         }
     }
 
-    pub(super) fn import_path(&mut self, ctx: &egui::Context, path: PathBuf) {
+    pub(super) fn import_path(&mut self, ctx: &Wake, path: PathBuf) {
         let tx = self.file_worker(ctx);
         let _ = tx.send(FileTask::Import(path));
         self.status = "Reading media…".into();
     }
-    fn file_worker(&mut self, ctx: &egui::Context) -> &mpsc::Sender<FileTask> {
+    fn file_worker(&mut self, ctx: &Wake) -> &mpsc::Sender<FileTask> {
         &self
             .imports
             .get_or_insert_with(|| FileWorker::start(ctx.clone()))
             .tx
     }
-    pub(super) fn poll_files(&mut self, ctx: &egui::Context) {
+    pub(super) fn poll_files(&mut self, ctx: &Wake) {
         if !self.exporting {
             let mut error = None;
             for _ in 0..16 {
@@ -262,7 +256,6 @@ impl Editor {
                 ctx.request_repaint();
             });
         }
-        ctx.request_repaint_after(std::time::Duration::from_secs(5));
     }
     pub(super) fn pick_project(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
@@ -275,7 +268,7 @@ impl Editor {
 }
 
 pub(super) fn source_frame(
-    ctx: &egui::Context,
+    ctx: &Wake,
     editor: &Editor,
     asset_id: &str,
     thumbnail: bool,
@@ -325,7 +318,9 @@ pub(super) fn source_frame(
         .map_err(|e| format!("{e:#}"));
         let _ = tx.send(result.map(|img| {
             if thumbnail {
-                image::DynamicImage::ImageRgba8(img).thumbnail(160, 90).into_rgba8()
+                image::DynamicImage::ImageRgba8(img)
+                    .thumbnail(160, 90)
+                    .into_rgba8()
             } else {
                 img
             }
@@ -343,7 +338,7 @@ pub(super) struct FileWorker {
     rx: Receiver<Result<(Option<String>, crate::Asset), String>>,
 }
 impl FileWorker {
-    fn start(ctx: egui::Context) -> Self {
+    fn start(ctx: Wake) -> Self {
         let (tx, jobs) = mpsc::channel();
         let (send, rx) = mpsc::channel();
         thread::spawn(move || {

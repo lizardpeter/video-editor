@@ -40,16 +40,30 @@ def require(path, fragment):
     if fragment not in (root / path).read_text():
         raise SystemExit(f"{path} must use {fragment!r}")
 require("src/desktop.rs", "video_editor::workspace::run()")
-require("src/workspace/mod.rs", "impl eframe::App for Editor")
+require("src/workspace/view.rs", "impl Render for Workspace")
+require("src/workspace/view.rs", "gpui_platform::application()")
+require("src/workspace/browser.rs", "gpui_platform::single_threaded_web()")
+for file in workspace.glob("*.rs"):
+    if re.search(r"\b(?:egui|eframe)\b", file.read_text()):
+        raise SystemExit(f"Use GPUI in {file}")
+for pkg in packages.values():
+    if any(dep["name"] in ("egui","eframe") for dep in pkg["dependencies"]):
+        raise SystemExit("Retired UI dependency")
+import tomllib
+lock = root / "Cargo.lock"
+if lock.exists():
+    for p in tomllib.loads(lock.read_text())["package"]:
+        if p["name"] in ("eframe", "egui") or (p["name"] == "wgpu" and not p["version"].startswith("31.")):
+            raise SystemExit(f'Unexpected graphics dependency {p["name"]} {p["version"]}')
 require("src/workspace/mod.rs", "self.open_paint(ctx,")
 require("src/workspace/browser.rs", "Editor::new(")
-require("web/index.html", '<canvas id="editor"')
-require("web/app.js", 'await start_workspace($("editor"))')
+require("web/app.js", 'surface.id="editor"')
+require("web/app.js", 'await start_workspace()')
 for name in ("native.rs", "browser.rs"):
     source = (workspace / name).read_text()
-    if re.search(r'\begui::(?:Ui|Button|Slider|CentralPanel|SidePanel|Window)\b|impl\s+eframe::App', source):
+    if re.search(r'\b(?:div|row|column|canvas|button)\(|impl\s+Render\s+for', source):
         raise SystemExit(f"Move widgets from {name} into the shared workspace")
-for name in ("paint.rs", "widgets.rs", "surface.rs", "templates.rs", "bin.rs", "performance.rs"):
+for name in ("form.rs", "timeline.rs", "paint.rs", "widgets.rs", "surface.rs", "templates.rs", "bin.rs", "performance.rs"):
     if "#[cfg(" in (workspace / name).read_text():
         raise SystemExit(f"Keep {name} portable and handle platform I/O in adapters")
 print("Shared workspace entry points and controls passed")

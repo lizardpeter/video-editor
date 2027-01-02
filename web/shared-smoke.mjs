@@ -28,18 +28,18 @@ try {
     return canvas.toDataURL().split(",")[1];
   });
   await page.waitForTimeout(800);await snapshot("initial");
-  await pick(118,151,{name:"subject.png",mimeType:"image/png",buffer:Buffer.from(png,"base64")});
+  await pick(118,160,{name:"subject.png",mimeType:"image/png",buffer:Buffer.from(png,"base64")});
   await waitFor(()=>Object.keys(JSON.parse(window.editorHost("draft","null")).assets).length===1);
   assert.deepEqual((await project()).fps,{num:60,den:1});
   await page.waitForTimeout(500);await snapshot("imported");
-  // The collapsed Templates row uses the shared 28 px control height and 7 px gap.
-  await click(85,287); // First media row inserts at playhead
+  await click(85,288); // First media row inserts at playhead
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===1);
   await page.waitForTimeout(800);await snapshot("inserted");
-  await click(1117,178);
+  await click(1180,187);
   await page.waitForTimeout(650);await snapshot("studio");
-  await page.mouse.move(580,492);await page.mouse.down();
-  await page.mouse.move(795,492,{steps:10});await page.mouse.up();
+  // The canvas is centered between 105 px of tools and the 32 px footer.
+  await page.mouse.move(580,461);await page.mouse.down();
+  await page.mouse.move(795,461,{steps:10});await page.mouse.up();
   await page.waitForTimeout(450);await snapshot("painted");
   await click(1321,22);
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===2);
@@ -53,12 +53,12 @@ try {
   await click(1210,27);
   const saved=await fs.readFile(await (await download).path());
   assert.deepEqual(JSON.parse(saved),p);
-  await click(1090,28);
+  await click(1062,28);
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===1);
-  await click(1143,28);
+  await click(1124,28);
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===2);
   assert.deepEqual(await project(),p);
-  await click(1086,28);
+  await click(1062,28);
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===1);
   page.on("dialog",dialog=>dialog.accept());
   await pick(1316,28,{name:"saved.json",mimeType:"application/json",buffer:saved});

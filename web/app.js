@@ -783,7 +783,19 @@ async function startShared(){
     mix:range=>audio.mix(engine,model(),media,()=>{},undefined,range),
     save:()=>saveChain
   });
-  await start_workspace($("editor"));
+  const ready = new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error("Graphics initialization timed out")),45000);
+    window.editorReady=()=>{
+      const surface=document.querySelector("body > canvas");
+      if(!surface)return;
+      surface.id="editor";
+      surface.setAttribute("aria-label","Video Editor");
+      clearTimeout(timer);
+      resolve();
+    };
+  });
+  await start_workspace();
+  await ready;
   $("loading").remove();
   document.body.dataset.ready="true";
 }
