@@ -7,8 +7,10 @@ mod native;
 mod paint;
 mod panels;
 mod performance;
+mod source;
 mod surface;
 mod templates;
+mod waveform;
 mod widgets;
 use crate::compositor::Acceleration;
 use crate::{seconds, Clip, Edit, MediaKind, Project, Rate, TICKS_PER_SECOND};
@@ -43,7 +45,9 @@ enum Job {
 }
 struct Editor {
     paint: Option<paint::Studio>,
+    monitor: Option<source::Monitor>,
     revision: u64,
+    scrub_revision: Option<u64>,
     #[cfg(target_arch = "wasm32")]
     host: BrowserHost,
     scope_mode: crate::scopes::Scope,
@@ -56,8 +60,11 @@ struct Editor {
     inspector_tab: u8,
     template: crate::templates::SubjectSwitch,
     bin: bin::Bin,
+    waves: waveform::Cache,
     media_search: String,
     timeline_zoom: f32,
+    timeline_pan: f32,
+    last_head: u64,
     timeline_snap: bool,
     transition: std::collections::HashMap<String, (usize, u64, f64)>,
     generator: crate::generator::Generator,
@@ -142,7 +149,9 @@ impl Editor {
         let p = Project::new(1920, 1080, Rate::STANDARD, 10 * TICKS_PER_SECOND);
         Ok(Self {
             paint: None,
+            monitor: None,
             revision: 0,
+            scrub_revision: None,
             #[cfg(target_arch = "wasm32")]
             host: Default::default(),
             scope_mode: Default::default(),
@@ -158,8 +167,11 @@ impl Editor {
                 ..Default::default()
             },
             bin: Default::default(),
+            waves: Default::default(),
             media_search: String::new(),
             timeline_zoom: 1.0,
+            timeline_pan: 0.,
+            last_head: 0,
             timeline_snap: true,
             transition: Default::default(),
             generator: Default::default(),
@@ -232,7 +244,16 @@ impl Editor {
             return;
         };
         self.revision += 1;
-        self.bin = Default::default();
+        for (id, asset) in &self.p.assets {
+            if p.assets.get(id).is_none_or(|other| {
+                asset.path != other.path
+                    || asset.duration != other.duration
+                    || asset.has_audio != other.has_audio
+            }) {
+                self.bin.invalidate(id);
+                self.waves.invalidate(id);
+            }
+        }
         self.invalidate_audio();
         self.frame = self.p.fps.convert_frame(self.frame, p.fps);
         let current = std::mem::replace(&mut self.p, p);
@@ -246,24 +267,43 @@ impl Editor {
         self.displayed = None;
     }
     fn edit(&mut self, ops: &[Edit]) {
-        self.invalidate_audio();
+        let metadata_only = ops
+            .iter()
+            .all(|op| matches!(op, Edit::SetMarkers { .. } | Edit::SetTimelineRange { .. }));
         match self.p.apply_with_history(ops) {
             Ok(before) => {
                 for op in ops {
                     if let Edit::RelinkAsset { id, .. } = op {
                         self.bin.invalidate(id);
+                        self.waves.invalidate(id);
                     }
                 }
                 self.frame = before.fps.convert_frame(self.frame, self.p.fps);
+                let merged = self
+                    .scrub_revision
+                    .is_some_and(|first| self.revision > first);
                 self.revision += 1;
-                self.undo.push(before);
+                if !merged {
+                    self.undo.push(before);
+                }
                 if self.undo.len() > 64 {
                     self.undo.remove(0);
                 }
                 self.redo.clear();
-                // Retain the last good texture during continuous property edits.
-                self.requested = None;
-                self.displayed = None;
+                // Reuse only a renderer that already matched the pre-edit project.
+                #[cfg(feature = "native-media")]
+                if metadata_only {
+                    if let Some((revision, _)) = &mut self.preview_key {
+                        if *revision == self.revision - 1 {
+                            *revision = self.revision;
+                        }
+                    }
+                }
+                if !metadata_only {
+                    self.invalidate_audio();
+                    self.requested = None;
+                    self.displayed = None;
+                }
                 self.status = "Edited".into()
             }
             Err(e) => self.status = e.to_string(),
@@ -416,6 +456,7 @@ impl Editor {
         self.poll_browser(ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_files(ctx);
+        self.update_waveforms(ctx);
         // An export owns the output. A replaceable preview never owns the editor.
         let max = ((i128::from(self.p.duration) * i128::from(self.p.fps.num) - 1)
             / (i128::from(TICKS_PER_SECOND) * i128::from(self.p.fps.den)))
@@ -471,6 +512,7 @@ impl Editor {
             self.scope_texture = None;
         }
         if self.paint.is_none()
+            && self.monitor.is_none()
             && (!self.p.clips.is_empty() || !self.p.captions.is_empty())
             && self.pending.is_none()
             && self.requested != Some(self.frame)
@@ -613,18 +655,14 @@ impl Editor {
                         self.edit(&[Edit::SetTimelineRange { range: Some(range) }]);
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("Mark in").clicked() {
-                            range.start = self.p.fps.frame_tick(self.frame).unwrap_or(0);
-                            self.edit(&[Edit::SetTimelineRange { range: Some(range) }]);
-                        }
-                        if ui.button("Mark out").clicked() {
-                            range.end = self
-                                .p
-                                .fps
-                                .frame_tick(self.frame.saturating_add(1))
-                                .unwrap_or(self.p.duration)
-                                .min(self.p.duration);
-                            self.edit(&[Edit::SetTimelineRange { range: Some(range) }]);
+                        for (label, out) in [("Mark in", false), ("Mark out", true)] {
+                            if ui.button(label).clicked() {
+                                if let Ok(edit) =
+                                    crate::timeline_tools::mark(&self.p, self.frame, out)
+                                {
+                                    self.edit(&[edit]);
+                                }
+                            }
                         }
                         if ui.button("Clear").clicked() {
                             self.edit(&[Edit::SetTimelineRange { range: None }]);
@@ -1091,7 +1129,7 @@ impl Editor {
                         .to_string_lossy(),
                 ));
                 let local = (self.p.fps.frame_tick(self.frame).unwrap_or(c.start) - c.start)
-                    .clamp(0, c.duration);
+                    .clamp(0, c.duration - 1);
                 if self.p.assets[&c.asset].kind != MediaKind::Audio
                     && self.p.assets[&c.asset].generator.is_none()
                 {
@@ -2069,5 +2107,70 @@ mod bin_tests {
         }
         assert!(super::bin::queue_visible(row(272.), viewport, &queued));
         assert!(!super::bin::queue_visible(row(336.), viewport, &queued));
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod editing_tests {
+    use super::*;
+    fn setup() -> Editor {
+        let mut e = Editor::new(PathBuf::from("test-missing-editor-file.json")).unwrap();
+        e.p.assets.insert(
+            "media".into(),
+            crate::Asset {
+                path: "test.mov".into(),
+                kind: MediaKind::Video,
+                has_audio: false,
+                duration: 240_011,
+                generator: None,
+            },
+        );
+        e
+    }
+    #[test]
+    fn source_marks_do_not_change_program_range_or_playhead() {
+        let mut e = setup();
+        e.frame = 60;
+        e.p.timeline_range = Some(crate::TimelineRange {
+            start: 8000,
+            end: 24000,
+        });
+        e.inspect_source("media".into());
+        for command in ["next", "mark-in", "last", "mark-out", "insert-source"] {
+            e.monitor_action(command);
+        }
+        assert_eq!(e.frame, 60);
+        let c = &e.p.clips[0];
+        assert_eq!((c.start, c.source_in, c.duration), (240000, 4000, 236011));
+        assert_eq!(e.p.timeline_range.unwrap().end, 24000);
+        e.restore_history(false);
+        assert!(e.p.clips.is_empty());
+    }
+    #[test]
+    fn metadata_keeps_playing_and_scrub_is_one_undo() {
+        let mut e = setup();
+        e.requested = Some(0);
+        #[cfg(feature = "native-media")]
+        {
+            e.preview_key = Some((e.revision, Acceleration::Auto));
+        }
+        e.playing = Some((web_time::Instant::now(), 0));
+        e.edit(&[crate::timeline_tools::toggle_marker(&e.p, 0).unwrap()]);
+        assert!(e.is_playing());
+        assert_eq!(e.requested, Some(0));
+        #[cfg(feature = "native-media")]
+        assert_eq!(e.preview_key.unwrap().0, e.revision);
+        e.scrub_revision = Some(e.revision);
+        let duration = e.p.duration;
+        for delta in 1..5 {
+            e.edit(&[Edit::SetDuration {
+                duration: duration + delta,
+            }]);
+        }
+        assert_eq!(e.undo.len(), 2);
+        e.scrub_revision = None;
+        e.restore_history(false);
+        assert_eq!(e.p.duration, duration);
+        assert_eq!(e.p.markers.len(), 1);
     }
 }

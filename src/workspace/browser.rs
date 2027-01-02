@@ -252,3 +252,23 @@ pub(super) fn register(ctx: Wake) {
     let wake = Closure::<dyn Fn()>::new(move || ctx.request_repaint());
     set_wake(wake.into_js_value());
 }
+
+pub(super) fn source_peaks(
+    ctx: &Wake,
+    _editor: &Editor,
+    id: &str,
+    tx: mpsc::Sender<Option<waveform::Peaks>>,
+) {
+    let future = JsFuture::from(Promise::resolve(&call("peaks", json!(id))));
+    let ctx = ctx.clone();
+    spawn_local(async move {
+        let peaks = future.await.ok().and_then(|result| {
+            let data = js_sys::Array::from(&result);
+            let frames = data.get(0).as_f64()? as i64;
+            let values = js_sys::Float32Array::new(&data.get(1)).to_vec();
+            (frames > 0 && !values.is_empty()).then(|| waveform::Peaks::new(frames * 5, values))
+        });
+        let _ = tx.send(peaks);
+        ctx.request_repaint();
+    });
+}

@@ -217,6 +217,9 @@ impl<'a, 'b> Form<'a, 'b> {
         }
         Response(changed)
     }
+    pub fn reset_value(&mut self) -> Response {
+        Response(self.icon_choice(String::new(), false, false, Some("reset")))
+    }
     pub fn keyframe(&mut self, active: bool) -> Response {
         Response(self.icon_choice(
             String::new(),
@@ -283,8 +286,10 @@ impl<'a, 'b> Form<'a, 'b> {
         audio: bool,
         tex: Option<&Texture>,
         queued: Option<std::rc::Rc<std::cell::Cell<bool>>>,
-    ) -> (bool, bool) {
+    ) -> (bool, bool, bool) {
         let key = format!("{}/asset/{id}", self.path);
+        let inspect = format!("{key}/monitor");
+        let open = self.hit(&inspect);
         let right = format!("{key}/relink");
         let hit = self.hit(&key);
         let relink = self.hit(&right);
@@ -384,20 +389,37 @@ impl<'a, 'b> Form<'a, 'b> {
             )
             .child(
                 div()
-                    .text_color(rgb(0x73bbff))
+                    .id(SharedString::from(format!("{key}/plus")))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(25.))
+                    .h(px(30.))
+                    .rounded_md()
+                    .text_color(rgb(0x98caff))
+                    .hover(|d| d.bg(rgb(0x3755a1)))
                     .text_size(px(18.))
-                    .child("+"),
+                    .child("+")
+                    .on_click(self.cx.listener({
+                        let add = key.clone();
+                        move |s, _, _, cx| {
+                            cx.stop_propagation();
+                            s.control(&add, cx)
+                        }
+                    })),
             );
         if self.enabled {
+            let target = if generator.is_none() { inspect } else { key };
             d = d
-                .on_click(self.cx.listener(move |s, _, _, cx| s.control(&key, cx)))
+                .on_click(self.cx.listener(move |s, _, _, cx| s.control(&target, cx)))
                 .on_mouse_down(
                     MouseButton::Right,
                     self.cx.listener(move |s, _, _, cx| s.control(&right, cx)),
                 );
         }
         self.push(d);
-        (hit, relink)
+        (hit, relink, open)
     }
     pub fn graph(
         &mut self,
@@ -768,6 +790,7 @@ impl<T: Numeric> Control for DragValue<'_, T> {
             d = d.cursor_col_resize().on_mouse_down(
                 MouseButton::Left,
                 ui.cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                    s.scrub_revision = Some(s.editor.revision);
                     s.controls.scrub = Some((key.clone(), e.position.x.into(), v, self.step));
                     s.controls.focus = None;
                     cx.notify();

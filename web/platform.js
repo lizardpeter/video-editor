@@ -1,6 +1,7 @@
 // Browser file handles, audio device, decoded frames and encoded downloads.
 // Editor state, widgets, timing decisions and commands live in Rust.
 import {exportVideo} from "./export.js";
+import {audio_peaks} from "./pkg/video_editor.js";
 
 function packed(w,h,rgba){
   const data=new Uint8Array(8+rgba.length),view=new DataView(data.buffer);
@@ -122,6 +123,10 @@ export function installHost(api){
         generation++;initial=true;queue.length=0;
         media.forEach(dispose);media.clear();staged.forEach(dispose);staged.clear();
         return api.reset();
+      case "peaks":return (async()=>{
+        const pcm=await audio.decode(media.get(args).file);
+        return [pcm.length/2,audio_peaks(pcm,16384)];
+      })();
       case "source":return source(args);
       case "preview":return preview(args);
       case "export":return exportMP4(args).catch(e=>Promise.reject(String(e)));

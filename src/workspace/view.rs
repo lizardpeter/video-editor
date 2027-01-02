@@ -152,12 +152,15 @@ pub(super) struct Workspace {
     pub mask_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     pub painting: bool,
     pub drag_start: Option<f32>,
+    pub scrub_revision: Option<u64>,
     preferred: [f32; 3],
     pub left: f32,
     pub right: f32,
     pub bottom: f32,
     pub resize: Option<(u8, f32, f32)>,
     pub ruler: bool,
+    pub guide: u8,
+    pub cinema: bool,
     pub dock: u8,
     pub width: f32,
 }
@@ -257,12 +260,15 @@ impl Workspace {
             mask_bounds: Default::default(),
             painting: false,
             drag_start: None,
+            scrub_revision: None,
             preferred: [272., 322., 250.],
             left: 272.,
             right: 322.,
             bottom: 250.,
             resize: None,
             ruler: false,
+            guide: 0,
+            cinema: false,
             dock: 0,
             width: 1380.,
         }
@@ -293,6 +299,14 @@ impl Workspace {
         self.controls.focus = None;
         let max = self.max();
         let e = &mut self.editor;
+        if e.monitor.is_some() {
+            e.monitor_action(cmd);
+            if e.monitor.is_none() {
+                self.dock = 0;
+            }
+            cx.notify();
+            return;
+        }
         if e.paint.is_some() {
             e.mask_action(cmd, &self.wake);
             cx.notify();
@@ -395,27 +409,94 @@ impl Workspace {
                 }
             }
             "snap" => e.timeline_snap = !e.timeline_snap,
-            "fit" => e.timeline_zoom = 1.,
-            "in" => e.timeline_zoom = (e.timeline_zoom * 1.5).min(16.),
-            "out" => e.timeline_zoom = (e.timeline_zoom / 1.5).max(1.),
-            "visible" | "mute" | "solo" | "lock" => {
-                if let Some(t) =
+            "fit" | "in" | "out" => {
+                let z = match cmd {
+                    "in" => e.timeline_zoom * 1.5,
+                    "out" => e.timeline_zoom / 1.5,
+                    _ => 1.,
+                };
+                e.set_zoom(z);
+            }
+            "cut-prev" | "cut-next" | "cue-prev" | "cue-next" => {
+                e.stop_playback();
+                if let Some(f) = crate::timeline_tools::adjacent(
+                    &e.p,
+                    e.frame,
+                    max,
+                    cmd.ends_with("next"),
+                    cmd.starts_with("cue"),
+                ) {
+                    e.frame = f;
+                } else {
+                    e.status = "No further edit point or marker".into();
+                }
+            }
+            "marker" | "mark-in" | "mark-out" | "clear-range" => {
+                let op = match cmd {
+                    "marker" => crate::timeline_tools::toggle_marker(&e.p, e.frame),
+                    "clear-range" => Ok(Edit::SetTimelineRange { range: None }),
+                    _ => crate::timeline_tools::mark(&e.p, e.frame, cmd == "mark-out"),
+                };
+                match op {
+                    Ok(edit) => e.edit(&[edit]),
+                    Err(error) => e.status = error.to_string(),
+                }
+            }
+            "ripple" => {
+                if let Some(id) = &e.selected {
+                    match crate::timeline_tools::ripple_delete(&e.p, id) {
+                        Ok(ops) => {
+                            let rev = e.revision;
+                            e.edit(&ops);
+                            if e.revision != rev {
+                                e.selected = None
+                            }
+                        }
+                        Err(error) => e.status = error.to_string(),
+                    }
+                } else {
+                    e.status = "Select a clip to ripple delete".into();
+                }
+            }
+            "trim-in" | "trim-out" => {
+                if let Some(c) =
                     e.p.clips
                         .iter()
                         .find(|c| Some(&c.id) == e.selected.as_ref())
-                        .map(|c| c.track)
                 {
-                    let mut z = e.p.track(t);
-                    match cmd {
-                        "visible" => z.visible = !z.visible,
-                        "mute" => z.muted = !z.muted,
-                        "solo" => z.solo = !z.solo,
-                        _ => z.locked = !z.locked,
+                    let tick = e.p.fps.frame_tick(e.frame).unwrap_or(0);
+                    let end = c.start + c.duration;
+                    if c.start < tick && tick < end {
+                        let (start, end) = if cmd == "trim-in" {
+                            (tick, end)
+                        } else {
+                            (c.start, tick)
+                        };
+                        e.edit(&[Edit::TrimWindow {
+                            id: c.id.clone(),
+                            start,
+                            end,
+                        }]);
+                    } else {
+                        e.status = "Place the playhead inside the selected clip".into();
                     }
-                    e.edit(&[Edit::SetTrack {
-                        track: t,
-                        settings: z,
-                    }]);
+                }
+            }
+            "guides" => self.guide = (self.guide + 1) % 3,
+            "cinema" => self.cinema = !self.cinema,
+            "cancel" => {
+                self.cinema = false;
+                self.drag = None;
+                self.ruler = false;
+                self.dock = 0;
+            }
+            "stop" => e.stop_playback(),
+            "start" => {
+                if !e.is_playing() {
+                    if e.frame >= max {
+                        e.frame = 0
+                    };
+                    e.start_playback()
                 }
             }
             _ => (),
@@ -477,12 +558,32 @@ impl Workspace {
             (true, "z") => "undo",
             (true, "y") => "redo",
             (true, "o") => "open",
+            (false, "enter") if self.editor.monitor.is_some() => "insert-source",
             (false, "space") => "play",
             (false, "left") => "prev",
             (false, "right") => "next",
             (false, "home") => "first",
             (false, "end") => "last",
-            (false, "b") => "split",
+            (false, "b") | (true, "b") => "split",
+            (false, "k") => "stop",
+            (false, "l") => "start",
+            (false, "up") if ks.modifiers.shift => "cue-prev",
+            (false, "down") if ks.modifiers.shift => "cue-next",
+            (false, "up") => "cut-prev",
+            (false, "down") => "cut-next",
+            (false, "m") => "marker",
+            (false, "i" | "o" | "x") if ks.modifiers.alt => "clear-range",
+            (false, "i") => "mark-in",
+            (false, "o") => "mark-out",
+            (false, "[") => "trim-in",
+            (false, "]") => "trim-out",
+            (false, "n") => "snap",
+            (false, "g") => "guides",
+            (false, "f") => "cinema",
+            (false, "=" | "+") => "in",
+            (false, "-") => "out",
+            (false, "0") => "fit",
+            (false, "delete" | "backspace") if ks.modifiers.shift => "ripple",
             (false, "delete" | "backspace") => "delete",
             (false, "escape") => "cancel",
             _ => return,
@@ -491,6 +592,10 @@ impl Workspace {
     }
     fn motion(&mut self, e: &MouseMoveEvent, w: &mut Window, cx: &mut Context<Self>) {
         if e.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        if self.source_drag(e.position, false) {
+            cx.notify();
             return;
         }
         let x = f32::from(e.position.x);
@@ -529,6 +634,10 @@ impl Workspace {
         }
     }
     fn release(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.source_drag(e.position, true) {
+            cx.notify();
+            return;
+        }
         if let Some((key, _, v, _)) = self.controls.scrub.take() {
             if self.drag_start.take().is_none() {
                 self.controls.focus = Some(super::field::Field::new(
@@ -804,6 +913,7 @@ impl Workspace {
         if let Some(t) = &e.texture {
             let image = t.image();
             let (width, height) = (e.p.width as f32, e.p.height as f32);
+            let guide = self.guide;
             surface = surface.child(
                 canvas(
                     |_, _, _| (),
@@ -818,6 +928,32 @@ impl Workspace {
                             window.paint_image(b, target, Default::default(), image, 0, false)
                         {
                             eprintln!("Preview presentation failed: {error:#}");
+                        }
+                        if guide != 0 {
+                            let line = |x: f32, y: f32, dx: f32, dy: f32| {
+                                let w = f32::from(target.size.width);
+                                let h = f32::from(target.size.height);
+                                fill(
+                                    Bounds::new(
+                                        target.origin + point(px(x * w), px(y * h)),
+                                        size(px((dx * w).max(1.)), px((dy * h).max(1.))),
+                                    ),
+                                    rgba(0xffffff8f),
+                                )
+                            };
+                            if guide == 1 {
+                                for k in [1. / 3., 2. / 3.] {
+                                    window.paint_quad(line(k, 0., 0., 1.));
+                                    window.paint_quad(line(0., k, 1., 0.));
+                                }
+                            } else {
+                                for k in [0.05, 0.1] {
+                                    for j in [k, 1. - k] {
+                                        window.paint_quad(line(j, k, 0., 1. - 2. * k));
+                                        window.paint_quad(line(k, j, 1. - 2. * k, 0.));
+                                    }
+                                }
+                            }
                         }
                     },
                 )
@@ -860,7 +996,7 @@ impl Workspace {
                         .child(caption(if e.p.assets.is_empty() {
                             "Drop footage here or import from your device"
                         } else {
-                            "Select a source in the media pool to add a clip"
+                            "Open a source to trim it or click + to add it"
                         }))
                         .child(
                             self.tool(cx, "import", "+   Import media", true, false)
@@ -884,6 +1020,19 @@ impl Workspace {
                     .child(widgets::timecode(e.frame, e.p.fps)),
             )
             .child(div().flex_1());
+        if (self.cinema && self.width >= 510.) || self.width >= 1190. {
+            transport = transport.child(
+                self.tool(
+                    cx,
+                    "guides",
+                    ["Guides", "Thirds", "Safe"][self.guide as usize],
+                    false,
+                    self.guide != 0,
+                )
+                .h(px(26.))
+                .mr_2(),
+            );
+        }
         for id in ["first", "prev", "play", "next", "last"] {
             let name = if id == "play" && e.is_playing() {
                 "pause"
@@ -900,11 +1049,23 @@ impl Workspace {
             }
             transport = transport.child(control);
         }
-        transport = transport
-            .child(div().flex_1())
-            .when(self.width >= 500., |d| {
-                d.child(caption(widgets::timecode(self.max(), e.p.fps)))
-            });
+        if self.cinema || self.width >= 1190. {
+            transport = transport.child(
+                self.tool(
+                    cx,
+                    "cinema",
+                    if self.cinema { "Exit" } else { "Focus" },
+                    false,
+                    self.cinema,
+                )
+                .h(px(26.))
+                .ml_2(),
+            );
+        }
+        transport = transport.child(div().flex_1()).when(
+            self.width >= 500. && (!self.cinema || self.width >= 580.),
+            |d| d.child(caption(widgets::timecode(self.max(), e.p.fps))),
+        );
         panel()
             .flex_1()
             .h_full()
@@ -992,6 +1153,9 @@ impl Render for Workspace {
         }
         self.editor.tick(&self.wake);
         let form_event = self.controls.click.is_some() || self.controls.input.is_some();
+        self.editor.scrub_revision = self
+            .scrub_revision
+            .filter(|_| self.controls.input.is_some());
         let size = w.viewport_size();
         let width = f32::from(size.width);
         let height = f32::from(size.height);
@@ -1041,8 +1205,12 @@ impl Render for Workspace {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
             .on_key_down(cx.listener(Self::key));
-        if self.editor.paint.is_some() {
+        if self.editor.monitor.is_some() {
+            root = root.child(self.source_view(cx));
+        } else if self.editor.paint.is_some() {
             root = root.child(self.mask_view(cx));
+        } else if self.cinema {
+            root = root.py_2().child(self.viewer(cx));
         } else {
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -1102,6 +1270,12 @@ impl Render for Workspace {
         if self.editor.is_playing() {
             w.request_animation_frame();
         }
+        // Roll continuous numeric changes into one undo step, including
+        // the final input dispatched in the mouse-up frame.
+        if self.controls.scrub.is_none() {
+            self.scrub_revision = None;
+        }
+        self.editor.scrub_revision = None;
         self.editor.preview(&self.wake);
         root
     }

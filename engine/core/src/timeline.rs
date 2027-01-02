@@ -53,7 +53,7 @@ pub fn drag(p:&Project,id:&str,kind:DragKind,desired:i64,track:i32,threshold:i64
             if distance<=threshold as u64&&best.is_none_or(|(d,t)|(distance,candidate)<(d,t)){best=Some((distance,candidate));}
         };
         // Align either edge of a moving clip with project/clip/playhead edges.
-        for edge in std::iter::once(0).chain(std::iter::once(p.duration)).chain(std::iter::once(playhead)).chain(p.clips.iter().filter(|v|v.id!=id).flat_map(|v|[v.start,v.end().unwrap_or(v.start)])){
+        for edge in std::iter::once(0).chain(std::iter::once(p.duration)).chain(std::iter::once(playhead)).chain(p.markers.iter().map(|m|m.tick)).chain(p.timeline_range.into_iter().flat_map(|r|[r.start,r.end])).chain(p.clips.iter().filter(|v|v.id!=id).flat_map(|v|[v.start,v.end().unwrap_or(v.start)])){
             consider(edge);if kind==DragKind::Move{if let Some(v)=edge.checked_sub(c.duration){consider(v);}}
         }
         result=best.map(|(_,t)|t).unwrap_or(frame);snapped=result!=raw;

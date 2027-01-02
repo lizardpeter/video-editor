@@ -32,7 +32,10 @@ try {
   await waitFor(()=>Object.keys(JSON.parse(window.editorHost("draft","null")).assets).length===1);
   assert.deepEqual((await project()).fps,{num:60,den:1});
   await page.waitForTimeout(500);await snapshot("imported");
-  await click(85,310); // First media row inserts at playhead
+  await click(85,310); // Preview first source independently of the program.
+  await page.waitForTimeout(700);await snapshot("source");
+  assert.equal((await project()).clips.length,0);
+  await page.keyboard.press("Enter");
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===1);
   await page.waitForTimeout(800);await snapshot("inserted");
   await click(1180,212);
@@ -72,6 +75,35 @@ try {
   assert.equal(opened.tracks["3"].name,"Headline");
   assert.equal(opened.width,960);
   assert.equal(opened.fps.num,30);
+  // Exercise shared timeline commands on the native multitrack sample.
+  const key=async code=>{await page.keyboard.press(code);await page.waitForTimeout(225);};
+  await page.waitForTimeout(500);await click(136,663); // Lock the highest track without selecting a clip.
+  await waitFor(()=>JSON.parse(window.editorHost("draft","null")).tracks["4"].locked);
+  await click(136,663);
+  await waitFor(()=>!JSON.parse(window.editorHost("draft","null")).tracks["4"].locked);
+  await click(474,703);
+  await click(773,612); // Halfway through 4 seconds at 30 fps.
+  await key("m");
+  await waitFor(()=>JSON.parse(window.editorHost("draft","null")).markers?.length===1);
+  assert.equal((await project()).markers[0].tick,480000);
+  await key("i");await key("ArrowRight");await key("o");
+  await waitFor(()=>JSON.parse(window.editorHost("draft","null")).timeline_range?.end===496000);
+  assert.equal((await project()).timeline_range.start,480000);
+  await key("g");await key("f");await snapshot("focus");await key("Escape");await key("g");
+  await key("ArrowLeft");
+  await key("=");await click(773,612);await key("m");
+  await waitFor(()=>!(JSON.parse(window.editorHost("draft","null")).markers?.length));
+  await key("0");await key("b");
+  await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===6);
+  await click(330,702);await key("Shift+Delete");
+  await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===5);
+  const afterRipple=await project();
+  const shifted=afterRipple.clips.find(c=>c.track===3);
+  assert.equal(shifted.start,0);assert.equal(shifted.duration,480000);
+  await key("Control+z");await key("Control+z");
+  await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===5);
+  assert.deepEqual((await project()).clips,opened.clips);
+  await snapshot("timeline");
   assert.deepEqual(errors,[]);
-  console.log("Shared workspace import, source painting, undo, redo and project download passed.");
+  console.log("Source selection, mask painting, undo, save, track controls, ranges and ripple editing passed.");
 } finally {await browser.close();}

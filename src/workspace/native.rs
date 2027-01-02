@@ -410,3 +410,74 @@ impl FileWorker {
         Self { tx, rx }
     }
 }
+
+pub(super) fn source_peaks(
+    ctx: &Wake,
+    editor: &Editor,
+    id: &str,
+    tx: mpsc::Sender<Option<waveform::Peaks>>,
+) {
+    let asset = &editor.p.assets[id];
+    let path = crate::project_root(&editor.path).join(&asset.path);
+    let duration = asset.duration;
+    let ctx = ctx.clone();
+    thread::spawn(move || {
+        let _ = tx.send(decode_peaks(&path, duration).ok());
+        ctx.request_repaint();
+    });
+}
+fn decode_peaks(path: &std::path::Path, duration: i64) -> anyhow::Result<waveform::Peaks> {
+    use std::{io::Read, process::Stdio};
+    // Stream 48 kHz stereo to a fixed-size envelope. Never buffer a whole source.
+    let frames = (duration.max(1) as u64).div_ceil(5);
+    let bins = frames.min(16384) as usize;
+    let mut values = vec![0f32; bins * 2];
+    let mut proc = crate::media::command("ffmpeg")?
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file",
+            "-i",
+        ])
+        .arg(path.canonicalize()?)
+        .args([
+            "-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "2", "-ar", "48000", "-f", "f32le",
+            "pipe:1",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let result = (|| -> std::io::Result<u64> {
+        let mut reader = std::io::BufReader::with_capacity(65536, proc.stdout.take().unwrap());
+        let mut buf = [0; 8];
+        let mut i = 0u64;
+        loop {
+            match reader.read_exact(&mut buf) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(e) => return Err(e),
+            }
+            if i < frames {
+                let bin = (((i + 1) as u128 * bins as u128 - 1) / frames as u128) as usize;
+                for channel in buf.chunks_exact(4) {
+                    let v = f32::from_le_bytes(channel.try_into().unwrap());
+                    if v.is_finite() {
+                        values[2 * bin] = values[2 * bin].min(v.max(-1.));
+                        values[2 * bin + 1] = values[2 * bin + 1].max(v.min(1.));
+                    }
+                }
+            }
+            i += 1;
+        }
+        Ok(i)
+    })();
+    if result.is_err() {
+        let _ = proc.kill();
+    }
+    let ok = proc.wait()?.success();
+    anyhow::ensure!(ok && result? > 0, "Could not decode source peaks");
+    Ok(waveform::Peaks::new(duration, values))
+}

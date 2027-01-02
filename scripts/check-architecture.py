@@ -69,7 +69,7 @@ for name in ("native.rs", "browser.rs"):
     source = (workspace / name).read_text()
     if re.search(r'\b(?:div|row|column|canvas|button)\(|impl\s+Render\s+for', source):
         raise SystemExit(f"Move widgets from {name} into the shared workspace")
-for name in ("form.rs", "timeline.rs", "paint.rs", "widgets.rs", "surface.rs", "templates.rs", "bin.rs", "performance.rs"):
-    if "#[cfg(" in (workspace / name).read_text():
+for name in ("form.rs", "timeline.rs", "paint.rs", "widgets.rs", "surface.rs", "templates.rs", "bin.rs", "performance.rs", "source.rs", "waveform.rs"):
+    if "#[cfg(" in (workspace / name).read_text().replace("#[cfg(test)]", ""):
         raise SystemExit(f"Keep {name} portable and handle platform I/O in adapters")
 print("Shared workspace entry points and controls passed")

@@ -23,6 +23,7 @@ pub fn timecode(frame: u64, rate: Rate) -> String {
 }
 pub fn properties(ui: &mut form::Form, c: &Clip, local: i64) -> Vec<Edit> {
     let mut ops = vec![];
+    let defaults = Clip::new(String::new(), String::new(), 0, 0, 1, 0);
     let groups: [(&str, &[Property], bool); 4] = [
         (
             "Transform",
@@ -76,14 +77,14 @@ pub fn properties(ui: &mut form::Form, c: &Clip, local: i64) -> Vec<Edit> {
                     let (min, max) = property.range();
                     ui.horizontal(|ui| {
                         ui.add_sized(
-                            [(ui.available_width() - 102.).clamp(74., 150.), 24.],
+                            [(ui.available_width() - 145.).clamp(65., 180.), 24.],
                             form::Label::new(if curve.layers.is_empty() {
                                 property.label().to_owned()
                             } else {
                                 format!("{} · base", property.label())
                             }),
                         );
-                        if ui
+                        let changed = ui
                             .add_sized(
                                 [58., 24.],
                                 form::DragValue::new(&mut value).range(min..=max).speed(
@@ -97,8 +98,13 @@ pub fn properties(ui: &mut form::Form, c: &Clip, local: i64) -> Vec<Edit> {
                                     },
                                 ),
                             )
-                            .changed()
-                        {
+                            .changed();
+                        let toggle = ui.keyframe(key.is_some()).clicked();
+                        let reset = ui.reset_value().clicked();
+                        if reset {
+                            value = property.get(&defaults).default;
+                        }
+                        if changed || reset {
                             if curve.keys.is_empty() {
                                 let mut next = curve.clone();
                                 next.default = value;
@@ -118,8 +124,7 @@ pub fn properties(ui: &mut form::Form, c: &Clip, local: i64) -> Vec<Edit> {
                                     },
                                 });
                             }
-                        }
-                        if ui.keyframe(key.is_some()).clicked() {
+                        } else if toggle {
                             ops.push(if key.is_some() {
                                 Edit::RemoveKeyframe {
                                     id: c.id.clone(),

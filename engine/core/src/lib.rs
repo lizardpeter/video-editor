@@ -12,6 +12,7 @@ pub mod surface;
 pub mod generator;
 pub mod temporal;
 pub mod timeline;
+pub mod timeline_tools;
 pub mod title;
 pub mod captions;
 pub mod silence;

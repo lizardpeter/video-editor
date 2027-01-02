@@ -15,6 +15,9 @@ pub(super) struct Bin {
     pending: Option<Pending>,
 }
 impl Bin {
+    pub(super) fn thumbnail(&self, id: &str) -> Option<Texture> {
+        self.entries.iter().find(|(key, _)| key.0 == id)?.1.clone()
+    }
     fn poll(&mut self, ctx: &Wake) {
         if let Some((key, rx)) = &self.pending {
             let result = match rx.try_recv() {
@@ -57,6 +60,7 @@ impl Editor {
         self.bin.poll(ctx);
         let search = self.media_search.to_lowercase();
         let mut insert = None;
+        let mut inspect = None;
         let queued = std::rc::Rc::new(std::cell::Cell::new(false));
         let mut relink = None;
         for (id, a) in &self.p.assets {
@@ -78,7 +82,7 @@ impl Editor {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_string();
-            let (add, replace) = ui.source(
+            let (add, replace, open) = ui.source(
                 id,
                 name,
                 format!(
@@ -99,6 +103,9 @@ impl Editor {
                 found.and_then(|(_, t)| t.as_ref()),
                 missing.then(|| queued.clone()),
             );
+            if idle && open {
+                inspect = Some(id.clone());
+            }
             if idle && add {
                 insert = Some((id.clone(), a.duration))
             }
@@ -109,32 +116,38 @@ impl Editor {
         if let Some(id) = relink {
             self.pick_media(&ctx, Some(&id));
         }
+        if let Some(id) = inspect {
+            self.inspect_source(id);
+        }
         if let Some((id, duration)) = insert {
-            let start = self.p.fps.frame_tick(self.frame).unwrap_or(0);
-            let track = self
-                .p
-                .clips
-                .iter()
-                .map(|c| c.track)
-                .max()
-                .unwrap_or(-1)
-                .saturating_add(1);
-            let clip = Clip::new(self.unique("clip"), id, start, 0, duration, track);
-            let Some(end) = clip.end() else {
-                self.status = "Clip end overflow".into();
-                return;
-            };
-            let mut ops = Vec::new();
-            if end > self.p.duration {
-                ops.push(Edit::SetDuration { duration: end });
-            }
-            let selected = clip.id.clone();
-            ops.push(Edit::AddClip { clip });
-            let rev = self.revision;
-            self.edit(&ops);
-            if rev != self.revision {
-                self.selected = Some(selected);
-            }
+            self.insert_source(id, 0, duration);
+        }
+    }
+    pub(super) fn insert_source(&mut self, id: String, source_in: i64, duration: i64) {
+        let start = self.p.fps.frame_tick(self.frame).unwrap_or(0);
+        let track = self
+            .p
+            .clips
+            .iter()
+            .map(|c| c.track)
+            .max()
+            .unwrap_or(-1)
+            .saturating_add(1);
+        let clip = Clip::new(self.unique("clip"), id, start, source_in, duration, track);
+        let Some(end) = clip.end() else {
+            self.status = "Clip end overflow".into();
+            return;
+        };
+        let mut ops = Vec::new();
+        if end > self.p.duration {
+            ops.push(Edit::SetDuration { duration: end });
+        }
+        let selected = clip.id.clone();
+        ops.push(Edit::AddClip { clip });
+        let rev = self.revision;
+        self.edit(&ops);
+        if rev != self.revision {
+            self.selected = Some(selected);
         }
     }
 }
