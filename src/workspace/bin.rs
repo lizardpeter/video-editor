@@ -81,7 +81,21 @@ impl Editor {
             let (add, replace) = ui.source(
                 id,
                 name,
-                format!("{:?}   ·   {:.2} s", a.kind, super::seconds(a.duration)),
+                format!(
+                    "{}   ·   {:.2} s",
+                    match &a.generator {
+                        Some(g) if g.title.is_some() => "Title",
+                        Some(_) => "Shape",
+                        None => match a.kind {
+                            MediaKind::Audio => "Audio",
+                            MediaKind::Video => "Video",
+                            _ => "Image",
+                        },
+                    },
+                    super::seconds(a.duration)
+                ),
+                a.generator.as_ref(),
+                a.kind == MediaKind::Audio,
                 found.and_then(|(_, t)| t.as_ref()),
                 missing.then(|| queued.clone()),
             );

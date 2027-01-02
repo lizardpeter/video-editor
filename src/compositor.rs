@@ -177,7 +177,7 @@ impl Compositor{
     }
 }
 #[cfg(all(feature="gpu",not(target_arch="wasm32")))]
-mod gpu{
+pub(crate) mod gpu{
     use super::*;
     use anyhow::{Context,ensure};
     use wgpu::util::DeviceExt;
@@ -207,13 +207,20 @@ mod gpu{
             let (device,queue)=pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor{label:Some("Editor compositor"),required_features:wgpu::Features::empty(),required_limits:required,memory_hints:wgpu::MemoryHints::Performance,..Default::default()}))?;
             let lost=Arc::new(AtomicBool::new(false));let signal=lost.clone();
             device.set_device_lost_callback(move |_,_|{signal.store(true,Ordering::Relaxed);});
+            Self::with_device(device,queue,adapter.get_info(),lost)
+        }
+        #[cfg(all(feature="desktop",feature="native-media",target_os="linux"))]
+        pub(crate) fn shared(c:&gpui_renderer_wgpu::resident::Context)->Result<Self>{
+            Self::with_device((*c.device).clone(),(*c.queue).clone(),c.adapter.clone(),Arc::new(AtomicBool::new(false)))
+        }
+        fn with_device(device:wgpu::Device,queue:wgpu::Queue,adapter:wgpu::AdapterInfo,lost:Arc<AtomicBool>)->Result<Self>{
             let check=device.push_error_scope(wgpu::ErrorFilter::Validation);
             let shader=device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Source over"),source:wgpu::ShaderSource::Wgsl(include_str!("composite.wgsl").into())});
             let pipeline=device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor{label:Some("Source over"),layout:None,module:&shader,entry_point:Some("main"),compilation_options:Default::default(),cache:None});
             if let Some(e)=pollster::block_on(check.pop()){bail!("GPU pipeline: {e}")}
-            Ok(Self{device,queue,pipeline,adapter:adapter.get_info().name,backend:format!("{:?}",adapter.get_info().backend).to_lowercase(),lost})
+            Ok(Self{device,queue,pipeline,adapter:adapter.name,backend:format!("{:?}",adapter.backend).to_lowercase(),lost})
         }
-        fn check_size(&self,size:u64)->Result<()>{
+        pub(crate) fn check_size(&self,size:u64)->Result<()>{
             let l=self.device.limits();ensure!(size<=u64::from(l.max_storage_buffer_binding_size)&&size<=l.max_buffer_size,"Frame exceeds Graphics storage limits");Ok(())
         }
         pub fn compose(&self,w:u32,h:u32,layers:&[Layer<'_>])->Result<RgbaImage>{
@@ -232,14 +239,13 @@ mod gpu{
             if let Some(e)=validation.or(oom){bail!("GPU composition: {e}")}
             result
         }
-        fn dispatch(&self,w:u32,h:u32,size:u64,layers:&[Layer<'_>],transparent:bool)->Result<RgbaImage>{
+        pub(crate) fn record(&self,w:u32,h:u32,layers:&[Layer<'_>],transparent:bool)->(wgpu::CommandEncoder,wgpu::Buffer){
             let d=&self.device;
             let initial=vec![if transparent{0u32}else{0xff000000u32};(w*h) as usize];
             let canvas=d.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Canvas"),contents:bytemuck::cast_slice(&initial),usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_SRC});
-            let read=d.create_buffer(&wgpu::BufferDescriptor{label:Some("Readback"),size,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
             let mut encoder=d.create_command_encoder(&wgpu::CommandEncoderDescriptor{label:Some("Composite")});
             let layout=self.pipeline.get_bind_group_layout(0);
-            // All passes share the GPU-resident canvas. Upload source layers, read back once.
+            // Export and preview share this exact stack of compositing passes.
             for l in layers{
                 let source=d.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Layer"),contents:l.image.as_raw(),usage:wgpu::BufferUsages::STORAGE});
                 let mut params=[0u32;36];params[..12].copy_from_slice(&[w,h,l.image.width(),l.image.height(),l.x as u32,l.y as u32,l.width,l.height,u32::from(l.opacity),l.cos_q as u32,l.sin_q as u32,l.blend as u32]);for (dst,&src) in params[12..24].iter_mut().zip(&l.color.0){*dst=src as u32;}params[24..].copy_from_slice(&l.raster.uniform());
@@ -252,6 +258,12 @@ mod gpu{
                 let mut pass=encoder.begin_compute_pass(&wgpu::ComputePassDescriptor{label:None,timestamp_writes:None});
                 pass.set_pipeline(&self.pipeline);pass.set_bind_group(0,&group,&[]);pass.dispatch_workgroups(w.div_ceil(16),h.div_ceil(16),1);
             }
+            (encoder,canvas)
+        }
+        fn dispatch(&self,w:u32,h:u32,size:u64,layers:&[Layer<'_>],transparent:bool)->Result<RgbaImage>{
+            let d=&self.device;
+            let read=d.create_buffer(&wgpu::BufferDescriptor{label:Some("Readback"),size,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
+            let (mut encoder,canvas)=self.record(w,h,layers,transparent);
             encoder.copy_buffer_to_buffer(&canvas,0,&read,0,size);
             self.queue.submit(Some(encoder.finish()));
             let slice=read.slice(..);let (tx,rx)=std::sync::mpsc::channel();

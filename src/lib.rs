@@ -33,3 +33,6 @@ pub mod loudness_plan;
     all(feature = "web", target_arch = "wasm32")
 ))]
 pub mod workspace;
+
+#[cfg(all(feature="desktop",feature="native-media",feature="gpu",target_os="linux"))]
+mod resident;

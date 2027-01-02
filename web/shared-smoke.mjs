@@ -28,14 +28,14 @@ try {
     return canvas.toDataURL().split(",")[1];
   });
   await page.waitForTimeout(800);await snapshot("initial");
-  await pick(118,160,{name:"subject.png",mimeType:"image/png",buffer:Buffer.from(png,"base64")});
+  await pick(118,180,{name:"subject.png",mimeType:"image/png",buffer:Buffer.from(png,"base64")});
   await waitFor(()=>Object.keys(JSON.parse(window.editorHost("draft","null")).assets).length===1);
   assert.deepEqual((await project()).fps,{num:60,den:1});
   await page.waitForTimeout(500);await snapshot("imported");
-  await click(85,288); // First media row inserts at playhead
+  await click(85,310); // First media row inserts at playhead
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===1);
   await page.waitForTimeout(800);await snapshot("inserted");
-  await click(1180,187);
+  await click(1180,212);
   await page.waitForTimeout(650);await snapshot("studio");
   // The canvas is centered between 105 px of tools and the 32 px footer.
   await page.mouse.move(580,461);await page.mouse.down();
@@ -50,18 +50,18 @@ try {
   assert.equal(raw[90*320+160],255);assert.equal(raw[0],0);
   await page.waitForTimeout(700);
   const download=page.waitForEvent("download");
-  await click(1210,27);
+  await click(1170,32);
   const saved=await fs.readFile(await (await download).path());
   assert.deepEqual(JSON.parse(saved),p);
-  await click(1062,28);
+  await click(1052,34);
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===1);
-  await click(1124,28);
+  await click(1091,34);
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===2);
   assert.deepEqual(await project(),p);
-  await click(1062,28);
+  await click(1052,34);
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===1);
   page.on("dialog",dialog=>dialog.accept());
-  await pick(1316,28,{name:"saved.json",mimeType:"application/json",buffer:saved});
+  await pick(1305,34,{name:"saved.json",mimeType:"application/json",buffer:saved});
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===2);
   assert.deepEqual(await project(),p);
   assert.deepEqual(errors,[]);

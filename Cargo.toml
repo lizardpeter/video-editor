@@ -18,7 +18,7 @@ default = ["gpu"]
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 native-media = []
 web = ["dep:unicode-segmentation", "dep:wasm-bindgen", "dep:gpui", "dep:gpui_platform", "dep:async-channel", "dep:web-sys", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-time"]
-desktop = ["dep:unicode-segmentation", "dep:gpui", "dep:gpui_platform", "dep:async-channel", "dep:web-time", "dep:cpal", "dep:rfd"]
+desktop = ["dep:gpui_renderer_wgpu", "dep:ash", "dep:unicode-segmentation", "dep:gpui", "dep:gpui_platform", "dep:async-channel", "dep:web-time", "dep:cpal", "dep:rfd"]
 
 [dependencies]
 unicode-segmentation = { version = "1", optional = true }
@@ -67,3 +67,10 @@ path = "src/main.rs"
 name = "video-editor-gui"
 path = "src/desktop.rs"
 required-features = ["desktop"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_renderer_wgpu = { version = "=0.3.0", optional = true }
+ash = { version = "0.38", default-features = false, optional = true }
+
+[patch.crates-io]
+gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }

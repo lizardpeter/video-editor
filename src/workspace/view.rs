@@ -1,4 +1,5 @@
 //! Platform-independent GPUI application shell and event routing.
+use super::design::{emblem, glow, heading, symbol, wash};
 use super::{form, timeline, widgets, Acceleration, Edit, Editor, TICKS_PER_SECOND};
 use editor_interface::Action;
 use gpui::{prelude::*, *};
@@ -18,7 +19,13 @@ impl Wake {
 }
 #[derive(Clone)]
 pub(super) struct Texture(Arc<Picture>);
-struct Picture(Arc<RenderImage>, Wake);
+struct Picture(
+    Arc<RenderImage>,
+    Wake,
+    #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
+    #[allow(dead_code)] // keep registration alive until GPUI retires the image
+    Option<gpui_renderer_wgpu::resident::Registration>,
+);
 impl Drop for Picture {
     fn drop(&mut self) {
         self.1.retired.lock().unwrap().push(self.0.clone());
@@ -36,7 +43,21 @@ pub(super) fn texture(mut rgba: image::RgbaImage, wake: &Wake) -> Texture {
     Texture(Arc::new(Picture(
         Arc::new(RenderImage::new([image::Frame::new(rgba)])),
         wake.clone(),
+        #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
+        None,
     )))
+}
+#[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
+pub(super) fn device_texture(
+    frame: Arc<gpui_renderer_wgpu::resident::Frame>,
+    wake: &Wake,
+) -> Texture {
+    // GPUI identifies the image by id. The atlas supplies the real tile dimensions.
+    let image = Arc::new(RenderImage::new([image::Frame::new(
+        image::RgbaImage::new(1, 1),
+    )]));
+    let registration = frame.register(image.id);
+    Texture(Arc::new(Picture(image, wake.clone(), Some(registration))))
 }
 pub(super) fn row() -> Div {
     div().flex().flex_row().items_center()
@@ -48,13 +69,13 @@ pub(super) fn panel() -> Div {
     column()
         .min_h_0()
         .min_w_0()
-        .rounded_xl()
+        .rounded(px(17.))
         .border_1()
-        .border_color(rgb(0x29374c))
+        .border_color(rgba(0x7d9eff45))
         .bg(linear_gradient(
             180.,
-            linear_color_stop(rgb(0x151f31), 0.),
-            linear_color_stop(rgb(0x101726), 1.),
+            linear_color_stop(rgb(0x162749), 0.),
+            linear_color_stop(rgb(0x0e162c), 1.),
         ))
         .overflow_hidden()
 }
@@ -64,30 +85,59 @@ pub(super) fn button(
     primary: bool,
     active: bool,
 ) -> Stateful<Div> {
+    let label = label.into();
     let mut b = row()
         .id(SharedString::from(id))
         .flex_none()
         .justify_center()
         .px(px(10.))
-        .h(px(29.))
+        .h(px(32.))
         .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
-        .rounded(px(7.))
+        .rounded(px(9.))
         .cursor_pointer()
         .text_color(rgb(0xe1ebff))
-        .child(div().truncate().child(label.into()));
+        .gap(px(6.));
+    let icon = match label.as_ref() {
+        "+   Import media" => Some("plus"),
+        "Save project" => Some("save"),
+        "Open project" => Some("folder"),
+        "Export MP4" => Some("upload"),
+        _ => None,
+    };
+    if let Some(name) = icon {
+        b = b.child(symbol(name, 16., 0xf1f7ff));
+    }
+    if !label.is_empty() {
+        b = b.child(div().truncate().child(if label.starts_with("+   ") {
+            SharedString::from("Import media")
+        } else {
+            label
+        }))
+    }
     if primary {
         b = b
             .bg(linear_gradient(
                 180.,
-                linear_color_stop(rgb(0x438cff), 0.),
-                linear_color_stop(rgb(0x225beb), 1.),
+                linear_color_stop(rgb(0x508fff), 0.),
+                linear_color_stop(rgb(0x1c55fa), 1.),
             ))
             .text_color(rgb(0xffffff))
+            .shadow(vec![glow(0x215aff61, 18.)])
             .hover(|s| s.bg(rgb(0x468cff)))
     } else {
         b = b
-            .bg(rgb(if active { 0x27457d } else { 0x1c293f }))
+            .bg(if active {
+                rgba(0x3264d97f)
+            } else {
+                rgba(0x5878be2e)
+            })
+            .border_1()
+            .border_color(if active {
+                rgba(0x619dff66)
+            } else {
+                rgba(0x96b8ff22)
+            })
             .hover(|s| s.bg(rgb(0x304667)))
     }
     b.active(|d| d.bg(rgb(0x3266c8)))
@@ -107,6 +157,8 @@ pub(super) struct Workspace {
     pub bottom: f32,
     pub resize: Option<(u8, f32, f32)>,
     pub ruler: bool,
+    pub dock: u8,
+    pub width: f32,
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run() -> anyhow::Result<()> {
@@ -209,6 +261,8 @@ impl Workspace {
             bottom: 250.,
             resize: None,
             ruler: false,
+            dock: 0,
+            width: 1380.,
         }
     }
     pub fn control(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -246,6 +300,10 @@ impl Workspace {
             return;
         }
         match cmd {
+            "dock-left" | "dock-right" => {
+                let side = if cmd == "dock-left" { 1 } else { 2 };
+                self.dock = if self.dock == side { 0 } else { side };
+            }
             "open" => e.pick_project(),
             "save" => e.save(),
             "undo" | "redo" => e.restore_history(cmd == "redo"),
@@ -501,9 +559,9 @@ impl Workspace {
     }
     fn handle(&self, i: u8, cx: &mut Context<Self>) -> Div {
         let d = if i == 2 {
-            div().w_full().h(px(8.)).cursor_row_resize()
+            div().w_full().h(px(12.)).cursor_row_resize()
         } else {
-            div().h_full().w(px(8.)).cursor_col_resize()
+            div().h_full().w(px(12.)).cursor_col_resize()
         };
         d.flex_none().on_mouse_down(
             MouseButton::Left,
@@ -532,48 +590,115 @@ impl Workspace {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        row()
-            .h(px(54.))
+        let small = self.width < 1020.;
+        let tight = self.width < 720.;
+        let mut bar = row()
+            .h(px(if tight { 54. } else { 68. }))
             .flex_none()
-            .gap_2()
-            .px_2()
+            .gap(px(if tight { 4. } else { 8. }))
+            .px_1()
             .child(
                 row()
-                    .justify_center()
-                    .bg(rgb(0x2864ed))
-                    .rounded_lg()
-                    .size(px(30.))
-                    .font_weight(FontWeight::BOLD)
-                    .child("VE"),
-            )
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(16.))
-                    .child("Video Editor"),
-            )
-            .child(div().w(px(1.)).h(px(19.)).mx_2().bg(rgb(0x36445d)))
-            .child(caption(title).truncate().flex_1())
-            .child(
-                row()
-                    .bg(rgb(0x090e1c))
-                    .p_1()
-                    .rounded_lg()
-                    .gap_1()
-                    .child(self.tool(cx, "media", "Edit", e.media_tab < 3, e.media_tab < 3))
-                    .child(self.tool(cx, "scopes", "Color", e.media_tab == 3, false)),
-            )
-            .child(div().flex_1())
-            .child(
-                self.tool(cx, "undo", "Undo", false, false)
-                    .opacity(if e.undo.is_empty() { 0.5 } else { 1. }),
-            )
-            .child(
-                self.tool(cx, "redo", "Redo", false, false)
-                    .opacity(if e.redo.is_empty() { 0.5 } else { 1. }),
-            )
-            .child(self.tool(cx, "save", "Save project", false, false))
-            .child(self.tool(cx, "open", "Open project", true, false))
+                    .gap_2()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .size(px(34.))
+                            .flex_none()
+                            .bg(wash(0x508cff, 0x3433de))
+                            .rounded(px(11.))
+                            .shadow(vec![glow(0x214ffc99, 24.)])
+                            .child(symbol("logo", 34., 0xffffff)),
+                    )
+                    .when(!small, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(19.))
+                                .font_weight(FontWeight::BOLD)
+                                .child("Video Editor"),
+                        )
+                        .child(div().w(px(1.)).h(px(20.)).mx_2().bg(rgba(0x7e9ddb59)))
+                    })
+                    .when(!tight, |d| d.child(caption(title).truncate().flex_1())),
+            );
+        if small {
+            for (id, label, side) in [("dock-left", "Media", 1), ("dock-right", "Inspector", 2)] {
+                bar = bar.child(
+                    self.tool(cx, id, label, self.dock == side, false)
+                        .px(px(8.)),
+                );
+            }
+        } else {
+            let mut nav = row()
+                .rounded(px(14.))
+                .p(px(4.))
+                .bg(rgba(0x060d20ee))
+                .gap_1()
+                .border_1()
+                .border_color(rgba(0x719fe02b));
+            for (id, label, icon, active) in [
+                (
+                    "media",
+                    "Edit",
+                    "edit",
+                    e.media_tab == 0 || e.media_tab == 2,
+                ),
+                ("create", "Create", "create", e.media_tab == 1),
+                ("scopes", "Color", "color", e.media_tab == 3),
+            ] {
+                let mut item = self
+                    .tool(cx, id, "", active, false)
+                    .w(px(if self.width < 1150. { 79. } else { 105. }))
+                    .h(px(34.))
+                    .px_0()
+                    .child(symbol(icon, 15., if active { 0xffffff } else { 0xaec3eb }))
+                    .child(label);
+                if !active {
+                    item = item
+                        .bg(transparent_black())
+                        .border_0()
+                        .text_color(rgb(0xbecdec))
+                }
+                nav = nav.child(item);
+            }
+            bar = bar.child(nav);
+        }
+        let mut commands = row()
+            .flex_1()
+            .justify_end()
+            .gap(px(if tight { 4. } else { 8. }));
+        if !tight {
+            for (id, enabled) in [("undo", !e.undo.is_empty()), ("redo", !e.redo.is_empty())] {
+                commands = commands.child(
+                    self.tool(cx, id, "", false, false)
+                        .w(px(32.))
+                        .px_0()
+                        .bg(transparent_black())
+                        .border_0()
+                        .opacity(if enabled { 1. } else { 0.48 })
+                        .child(symbol(id, 19., 0xeef5ff)),
+                );
+            }
+        }
+        let short = self.width < 1160.;
+        bar.child(
+            commands
+                .child(self.tool(
+                    cx,
+                    "save",
+                    if short { "Save" } else { "Save project" },
+                    false,
+                    false,
+                ))
+                .child(self.tool(
+                    cx,
+                    "open",
+                    if short { "Open" } else { "Open project" },
+                    true,
+                    false,
+                )),
+        )
     }
     fn side(&mut self, left: bool, cx: &mut Context<Self>) -> Div {
         let e = &mut self.editor;
@@ -597,6 +722,11 @@ impl Workspace {
                 &[("clip", "Clip"), ("captions", "Captions")],
             )
         };
+        let w = if self.width < 720. {
+            self.width - 12.
+        } else {
+            w
+        };
         let key = format!(
             "{title}-{tab}-{}",
             if left {
@@ -614,7 +744,7 @@ impl Workspace {
         }
         let nodes = ui.finish();
         let mut tabs = row()
-            .bg(rgb(0x090f1c))
+            .bg(rgb(0x0a1228))
             .p(px(3.))
             .rounded_lg()
             .gap(px(2.))
@@ -626,10 +756,10 @@ impl Workspace {
                 .flex_1()
                 .min_w_0()
                 .px_0()
-                .text_size(px(12.))
-                .h(px(27.));
+                .text_size(px(12.5))
+                .h(px(29.));
             if !on {
-                b = b.bg(rgb(0x090f1c)).text_color(rgb(0xa6b7d0))
+                b = b.border_0().bg(rgb(0x0a1228)).text_color(rgb(0xa6b7d0))
             }
             tabs = tabs.child(b)
         }
@@ -637,17 +767,12 @@ impl Workspace {
             .w(px(w))
             .h_full()
             .flex_none()
-            .p(px(12.))
-            .gap(px(10.))
+            .p(px(13.))
+            .gap(px(12.))
             .child(
                 row()
                     .justify_between()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(16.))
-                            .child(title),
-                    )
+                    .child(heading(if left { "folder" } else { "inspector" }, title))
                     .when(left, |d| {
                         d.child(caption(format!(
                             "{} source{}",
@@ -675,7 +800,7 @@ impl Workspace {
         let e = &self.editor;
         let mut surface = column()
             .relative()
-            .bg(rgb(0x06080c))
+            .bg(rgb(0x05080f))
             .flex_1()
             .min_h_0()
             .rounded_md()
@@ -683,29 +808,73 @@ impl Workspace {
             .items_center()
             .justify_center();
         if let Some(t) = &e.texture {
+            let image = t.image();
+            let (width, height) = (e.p.width as f32, e.p.height as f32);
             surface = surface.child(
-                img(t.image())
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .object_fit(ObjectFit::Contain),
-            )
-        } else if e.p.clips.is_empty() && e.p.captions.is_empty() {
-            surface = surface.child(
-                column()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(18.))
-                            .child("Start a timeline"),
-                    )
-                    .child(caption(
-                        "Choose a source in the media pool or drop a file here.",
-                    ))
-                    .child(self.tool(cx, "import", "Import media", true, false)),
+                canvas(
+                    |_, _, _| (),
+                    move |b, _, window, _| {
+                        let fit = (f32::from(b.size.width) / width)
+                            .min(f32::from(b.size.height) / height);
+                        let target = Bounds::centered_at(
+                            b.center(),
+                            size(px(width * fit), px(height * fit)),
+                        );
+                        if let Err(error) =
+                            window.paint_image(b, target, Default::default(), image, 0, false)
+                        {
+                            eprintln!("Preview presentation failed: {error:#}");
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0()
+                .size_full(),
             );
+        } else if e.p.clips.is_empty() && e.p.captions.is_empty() {
+            surface = surface
+                .bg(wash(0x102754, 0x090e23))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(-128.))
+                        .right(px(-70.))
+                        .size(px(160.))
+                        .rounded_full()
+                        .shadow(vec![glow(0x07c8ff55, 145.)]),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom(px(-150.))
+                        .left(px(-60.))
+                        .size(px(185.))
+                        .rounded_full()
+                        .shadow(vec![glow(0x5852ff9a, 160.)]),
+                )
+                .child(
+                    column()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(emblem())
+                        .child(
+                            div()
+                                .text_size(px(22.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Start your edit"),
+                        )
+                        .child(caption(if e.p.assets.is_empty() {
+                            "Drop footage here or import from your device"
+                        } else {
+                            "Select a source in the media pool to add a clip"
+                        }))
+                        .child(
+                            self.tool(cx, "import", "+   Import media", true, false)
+                                .mt_1()
+                                .px_4()
+                                .h(px(37.)),
+                        ),
+                );
         } else {
             surface = surface.child(caption("Preparing preview…"))
         }
@@ -721,22 +890,27 @@ impl Workspace {
                     .child(widgets::timecode(e.frame, e.p.fps)),
             )
             .child(div().flex_1());
-        for (id, t) in [
-            ("first", "|◀"),
-            ("prev", "◀"),
-            ("play", if e.is_playing() { "Ⅱ" } else { "▶" }),
-            ("next", "▶"),
-            ("last", "▶|"),
-        ] {
-            transport = transport.child(
-                self.tool(cx, id, t, id == "play", false)
-                    .w(px(if id == "play" { 43. } else { 32. }))
-                    .px_0(),
-            );
+        for id in ["first", "prev", "play", "next", "last"] {
+            let name = if id == "play" && e.is_playing() {
+                "pause"
+            } else {
+                id
+            };
+            let mut control = self
+                .tool(cx, id, "", id == "play", false)
+                .w(px(if id == "play" { 40. } else { 29. }))
+                .px_0()
+                .child(symbol(name, 17., 0xf3f8ff));
+            if id != "play" {
+                control = control.bg(transparent_black()).border_0()
+            }
+            transport = transport.child(control);
         }
         transport = transport
             .child(div().flex_1())
-            .child(caption(widgets::timecode(self.max(), e.p.fps)));
+            .when(self.width >= 500., |d| {
+                d.child(caption(widgets::timecode(self.max(), e.p.fps)))
+            });
         panel()
             .flex_1()
             .h_full()
@@ -748,7 +922,7 @@ impl Workspace {
                     .gap_2()
                     .h(px(32.))
                     .flex_none()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Program"))
+                    .child(heading("monitor", "Program"))
                     .child(
                         caption(format!(
                             "{} × {}   ·   {:.2} fps",
@@ -759,9 +933,19 @@ impl Workspace {
                         .truncate()
                         .flex_1(),
                     )
-                    .child(self.tool(cx, "audio", "Audio", false, e.audio_enabled))
+                    .child(
+                        self.tool(cx, "audio", "", false, e.audio_enabled)
+                            .px_2()
+                            .child(symbol(
+                                if e.audio_enabled { "audio" } else { "muted" },
+                                16.,
+                                0xe7f4ff,
+                            )),
+                    )
                     .child(self.tool(cx, "backend", format!("{:?}", e.acceleration), false, false))
-                    .child(self.tool(cx, "refresh", "Refresh", false, false)),
+                    .when(self.width >= 720., |d| {
+                        d.child(self.tool(cx, "refresh", "Refresh", false, false))
+                    }),
             )
             .child(surface)
             .child(transport)
@@ -777,7 +961,9 @@ impl Workspace {
             .child(caption(self.editor.status.clone()).flex_1().truncate());
         let mut ui = form::Form::new(cx, &mut self.controls, "file".into(), 210.);
         ui.text_edit_singleline(&mut self.editor.output);
-        d = d.child(div().w(px(200.)).children(ui.finish()));
+        if self.width >= 640. {
+            d = d.child(div().w(px(200.)).children(ui.finish()));
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             d = d.child(self.tool(cx, "browse", "Browse", false, false));
@@ -803,12 +989,20 @@ impl Render for Workspace {
         for old in self.wake.retired.lock().unwrap().drain(..) {
             let _ = w.drop_image(old);
         }
+        #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
+        if self.editor.device_preview
+            && (self.editor.media_tab == 3 || !self.editor.current_device())
+        {
+            self.editor.requested = None;
+            self.editor.device_preview = false;
+        }
         self.editor.tick(&self.wake);
         let form_event = self.controls.click.is_some() || self.controls.input.is_some();
         let size = w.viewport_size();
         let width = f32::from(size.width);
         let height = f32::from(size.height);
-        self.bottom = self.bottom.min((height - 380.).max(155.));
+        self.width = width;
+        self.bottom = self.bottom.min((height - 419.).max(143.));
         self.left = self.left.min((width - 680.).max(246.));
         self.right = self.right.min((width - self.left - 408.).max(275.));
         let mut root = column()
@@ -817,12 +1011,39 @@ impl Render for Workspace {
             .text_size(px(13.))
             .text_color(rgb(0xeaf2ff))
             .bg(linear_gradient(
-                155.,
-                linear_color_stop(rgb(0x101f3a), 0.),
-                linear_color_stop(rgb(0x070c16), 0.85),
+                165.,
+                linear_color_stop(rgb(0x0e2658), 0.),
+                linear_color_stop(rgb(0x090e26), 0.92),
             ))
-            .px(px(10.))
+            .relative()
+            .px(px(if width < 720. { 6. } else { 14. }))
             .overflow_hidden()
+            .child(
+                div()
+                    .absolute()
+                    .size(px(380.))
+                    .left(px(30.))
+                    .top(px(-320.))
+                    .rounded_full()
+                    .shadow(vec![glow(0x1959f6a0, 245.)]),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .size(px(310.))
+                    .right(px(0.))
+                    .top(px(-275.))
+                    .rounded_full()
+                    .shadow(vec![glow(0x1489b480, 180.)]),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .w_full()
+                    .h(px(40.))
+                    .bottom(px(-38.))
+                    .shadow(vec![glow(0x4e35c481, 180.)]),
+            )
             .track_focus(&self.focus)
             .on_mouse_move(cx.listener(Self::motion))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
@@ -848,27 +1069,37 @@ impl Render for Workspace {
                     cx.notify();
                 }));
             }
-            let left = self.side(true, cx);
-            let right = self.side(false, cx);
+            let wide = width >= 1020.;
+            let show_left = wide || self.dock == 1;
+            let show_right = wide || self.dock == 2;
+            let viewer = wide || self.dock == 0 || width >= 720.;
+            let mut area = row().flex_1().min_h_0();
+            if show_left {
+                area = area.child(self.side(true, cx));
+                if viewer {
+                    area = area.child(self.handle(0, cx))
+                }
+            }
+            if show_right && !viewer {
+                area = area.child(self.side(false, cx))
+            }
+
             if self.editor.texture.is_none() {
                 if let Some(img) = self.editor.last_image.as_ref() {
                     self.editor.texture = Some(texture(img.clone(), &self.wake));
                 }
             }
+            if viewer {
+                area = area.child(self.viewer(cx));
+                if show_right {
+                    area = area.child(self.handle(1, cx)).child(self.side(false, cx))
+                }
+            }
             root = root
                 .child(self.header(cx))
-                .child(
-                    row()
-                        .flex_1()
-                        .min_h_0()
-                        .child(left)
-                        .child(self.handle(0, cx))
-                        .child(self.viewer(cx))
-                        .child(self.handle(1, cx))
-                        .child(right),
-                )
+                .child(area)
                 .child(self.handle(2, cx))
-                .child(self.timeline(cx, width - 44.))
+                .child(self.timeline(cx, width - if width < 720. { 34. } else { 50. }))
                 .child(self.footer(cx));
         }
         self.controls.click = None;

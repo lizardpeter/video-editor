@@ -153,6 +153,20 @@ impl Session{
         RgbaImage::from_raw(w,h,accumulator.finish()?).context("Invalid temporal frame")
     }
     pub fn frame_at(&mut self,tick:i64)->Result<RgbaImage>{
+        let images=FrameLayers::new(&self.project,&self.compositor);
+        self.collect_layers(tick,images)?.finish(&self.project,&mut self.compositor)
+    }
+    #[cfg(all(feature="desktop",feature="gpu",target_os="linux"))]
+    pub(crate) fn resident_frame(&mut self,frame:u64,presenter:&crate::resident::Presenter)->Result<Option<std::sync::Arc<gpui_renderer_wgpu::resident::Frame>>>{
+        let p=&self.project;
+        let ticks=crate::temporal::export_ticks(p,frame,p.fps,0,p.duration)?;
+        if ticks.len()!=1{return Ok(None)}
+        let FrameLayers::Gpu(images)=self.collect_layers(ticks[0],FrameLayers::Gpu(Vec::new()))? else{unreachable!()};
+        let layers=images.iter().map(|(img,g)|layer(img,g)).collect::<Result<Vec<_>>>()?;
+        let p=&self.project;
+        Ok(Some(presenter.frame(p.width,p.height,&layers,p.transparent)?))
+    }
+    fn collect_layers(&mut self,tick:i64,mut images:FrameLayers)->Result<FrameLayers>{
         let p=&self.project;
         if tick<0||tick>=p.duration{bail!("Time outside project")}
         let active=p.active_clips(tick);
@@ -170,7 +184,7 @@ impl Session{
         let ids:BTreeSet<_>=owners.values().copied().collect();
         self.sources.retain(|id,_|ids.contains(id.as_str()));
         let active_assets:BTreeSet<_>=active.iter().map(|c|c.asset.as_str()).collect();self.generated.retain(|id,_|active_assets.contains(id.as_str()));self.animations.retain(|id,_|active_assets.contains(id.as_str()));self.titles.retain(|id,_|active_assets.contains(id.as_str()));
-        let mut images=FrameLayers::new(p,&self.compositor);
+
         for c in active{
             let a=&p.assets[&c.asset];if a.kind==MediaKind::Audio||!p.track_visible(c.track){continue}
             let local=tick-c.start;
@@ -227,7 +241,7 @@ impl Session{
             }
             images.push(img,geometry)?;
         }
-        images.finish(p,&mut self.compositor)
+        Ok(images)
     }
 }
 fn report(session:&Session){eprintln!("{}",serde_json::to_string(session.backend()).unwrap_or_default());}

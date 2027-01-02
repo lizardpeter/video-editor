@@ -137,7 +137,7 @@ impl<'a, 'b> Form<'a, 'b> {
         }
     }
     pub fn separator(&mut self) {
-        self.push(div().h(px(1.)).w_full().bg(rgb(0x293244)))
+        self.push(div().h(px(1.)).w_full().bg(rgb(0x2d4064)))
     }
     pub fn add_space(&mut self, h: f32) {
         self.push(div().h(px(h)))
@@ -250,6 +250,8 @@ impl<'a, 'b> Form<'a, 'b> {
         id: &str,
         title: String,
         caption: String,
+        generator: Option<&crate::generator::Generator>,
+        audio: bool,
         tex: Option<&Texture>,
         queued: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     ) -> (bool, bool) {
@@ -264,7 +266,44 @@ impl<'a, 'b> Form<'a, 'b> {
             .rounded_md()
             .overflow_hidden()
             .bg(rgb(0x080c15));
-        if let Some(t) = tex {
+        if let Some(g) = generator {
+            let color = |[r, g, b, _]: [u8; 4]| u32::from_be_bytes([0, r, g, b]);
+            tile = tile
+                .flex()
+                .items_center()
+                .justify_center()
+                .border_1()
+                .border_color(rgba(0x9ec7ff44));
+            if let Some(title) = &g.title {
+                tile = tile
+                    .bg(super::design::wash(0x3a3978, 0x201c44))
+                    .text_color(rgb(color(title.fill)))
+                    .text_size(px(24.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Tt");
+            } else {
+                let b = if g.fill == crate::generator::FillKind::Solid {
+                    g.color_a
+                } else {
+                    g.color_b
+                };
+                let scale = (62. / g.width as f32).min(38. / g.height as f32);
+                tile = tile.child(
+                    div()
+                        .w(px((g.width as f32 * scale).max(2.)))
+                        .h(px((g.height as f32 * scale).max(2.)))
+                        .bg(super::design::wash(color(g.color_a), color(b)))
+                        .rounded_sm(),
+                );
+            }
+        } else if audio {
+            tile = tile
+                .flex()
+                .justify_center()
+                .items_center()
+                .bg(super::design::wash(0x175058, 0x122933))
+                .child(super::design::symbol("audio", 24., 0x4aebd3));
+        } else if let Some(t) = tex {
             tile = tile.child(img(t.image()).size_full().object_fit(ObjectFit::Contain));
         } else if let Some(queued) = queued {
             // Layout determines visibility, so defer the single decode until after layout.
@@ -458,15 +497,15 @@ impl CollapsingHeader {
             .px_2()
             .gap_2()
             .w_full()
-            .bg(rgb(0x19253a))
+            .bg(rgb(0x1c3054))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(0x273958)))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(
-                div()
-                    .text_color(rgb(0x84b5fc))
-                    .child(if open { "−" } else { "+" }),
-            )
+            .child(super::design::symbol(
+                if open { "expand" } else { "next" },
+                13.,
+                0x7aceff,
+            ))
             .child(self.0);
         let route = key.clone();
         if ui.enabled {
@@ -554,9 +593,9 @@ impl Control for TextEdit<'_> {
             .py_1()
             .rounded_md()
             .cursor_text()
-            .bg(rgb(0x0a1120))
+            .bg(rgb(0x0a132c))
             .border_1()
-            .border_color(rgb(if focus.is_some() { 0x498fff } else { 0x263550 }))
+            .border_color(rgb(if focus.is_some() { 0x498fff } else { 0x304672 }))
             .child(if let Some(f) = focus {
                 f.label()
             } else if text.is_empty() {
@@ -690,7 +729,7 @@ impl<T: Numeric> Control for DragValue<'_, T> {
             .px_2()
             .justify_center()
             .rounded_md()
-            .bg(rgb(0x202e46))
+            .bg(rgb(0x23385e))
             .hover(|s| s.bg(rgb(0x2d476a)))
             .child(label);
         if let Some(w) = ui.width_hint {

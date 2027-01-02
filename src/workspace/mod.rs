@@ -14,6 +14,7 @@ use crate::compositor::Acceleration;
 use crate::{seconds, Clip, Edit, MediaKind, Project, Rate, TICKS_PER_SECOND};
 #[cfg(target_arch = "wasm32")]
 use browser::*;
+mod design;
 mod field;
 mod form;
 mod timeline;
@@ -28,8 +29,16 @@ use std::{
     path::PathBuf,
     sync::mpsc::{self, Receiver},
 };
+enum Preview {
+    Pixels(image::RgbaImage),
+    #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
+    Device(
+        std::sync::Arc<gpui_renderer_wgpu::resident::Frame>,
+        std::sync::Weak<wgpu::Device>,
+    ),
+}
 enum Job {
-    Preview(u64, Result<image::RgbaImage, String>),
+    Preview(u64, Result<Preview, String>),
     Export(Result<(), String>),
 }
 struct Editor {
@@ -40,6 +49,9 @@ struct Editor {
     scope_mode: crate::scopes::Scope,
     scope_texture: Option<Texture>,
     last_image: Option<image::RgbaImage>,
+    #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
+    preview_device: std::sync::Weak<wgpu::Device>,
+    device_preview: bool,
     media_tab: u8,
     inspector_tab: u8,
     template: crate::templates::SubjectSwitch,
@@ -136,6 +148,9 @@ impl Editor {
             scope_mode: Default::default(),
             scope_texture: None,
             last_image: None,
+            #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
+            preview_device: Default::default(),
+            device_preview: false,
             media_tab: 0,
             inspector_tab: 0,
             template: crate::templates::SubjectSwitch {
@@ -361,8 +376,26 @@ impl Editor {
                     self.displayed = Some(frame);
 
                     self.scope_texture = None;
-                    self.last_image = Some(img);
-                    self.texture = None;
+                    match img {
+                        Preview::Pixels(pixels) => {
+                            self.last_image = Some(pixels);
+                            self.texture = None;
+                            self.device_preview = false;
+                        }
+                        #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
+                        Preview::Device(frame, device) => {
+                            self.preview_device = device;
+                            if self.media_tab == 3 || !self.current_device() {
+                                self.requested = None;
+                                self.displayed = None;
+                                self.device_preview = false;
+                            } else {
+                                self.texture = Some(view::device_texture(frame, ctx));
+                                self.last_image = None;
+                                self.device_preview = true;
+                            }
+                        }
+                    }
                 }
                 Job::Export(Ok(())) => self.status = "Export complete".into(),
                 Job::Preview(_, Err(e)) | Job::Export(Err(e)) => {
@@ -434,6 +467,7 @@ impl Editor {
         if self.p.clips.is_empty() && self.p.captions.is_empty() {
             self.texture = None;
             self.last_image = None;
+            self.device_preview = false;
             self.scope_texture = None;
         }
         if self.paint.is_none()
@@ -1022,7 +1056,8 @@ impl Editor {
             if self.p.assets.is_empty() {
                 ui.add_space(14.);
                 ui.vertical_centered(|ui| {
-                    ui.label("Drop media files here");
+                    ui.push(design::symbol("video", 28., 0x6dccff));
+                    ui.strong("Your media pool is empty");
                     ui.weak("Originals stay on your device.");
                 });
             }
@@ -1821,10 +1856,31 @@ impl Editor {
                     }
                 });
             } else {
-                ui.add_space(48.);
+                ui.push(design::details(
+                    "Project format",
+                    vec![
+                        ("Canvas", format!("{} × {}", self.p.width, self.p.height)),
+                        (
+                            "Frame rate",
+                            format!("{} fps", self.p.fps.num as f64 / self.p.fps.den as f64),
+                        ),
+                        (
+                            "Duration",
+                            widgets::timecode(
+                                ((self.p.duration as f64 / TICKS_PER_SECOND as f64)
+                                    * self.p.fps.num as f64
+                                    / self.p.fps.den as f64)
+                                    .round() as u64,
+                                self.p.fps,
+                            ),
+                        ),
+                        ("Clips", self.p.clips.len().to_string()),
+                    ],
+                ));
+                ui.add_space(8.);
                 ui.vertical_centered(|ui| {
-                    ui.heading("Select a clip");
-                    ui.weak("Choose a clip in the timeline to edit its properties.");
+                    ui.heading("Clip properties");
+                    ui.weak("Select a clip to adjust its transform, color and mask.");
                 });
             }
         } else {

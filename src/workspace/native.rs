@@ -5,6 +5,8 @@ use std::thread;
 pub(super) struct PreviewRequest {
     rebuild: Option<(Project, PathBuf, Acceleration)>,
     frame: u64,
+    #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
+    target: Option<gpui_renderer_wgpu::resident::Context>,
     reply: mpsc::Sender<Job>,
     ctx: Wake,
 }
@@ -14,21 +16,53 @@ pub(super) fn preview_worker() -> mpsc::Sender<PreviewRequest> {
     thread::spawn(move || {
         let mut session: Option<crate::native_render::Session> = None;
 
+        #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
+        let mut presenter: Option<crate::resident::Presenter> = None;
+        #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
+        let mut disabled = std::sync::Weak::<wgpu::Device>::new();
+        let mut mode = Acceleration::Auto;
         while let Ok(req) = rx.recv() {
-            let result = (|| -> anyhow::Result<image::RgbaImage> {
-                if let Some((project, path, mode)) = req.rebuild {
+            let result = (|| -> anyhow::Result<Preview> {
+                if let Some((project, path, requested)) = req.rebuild {
+                    mode = requested;
+                    let mut session_mode = mode;
+                    #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
+                    if req.target.is_some() {
+                        session_mode = Acceleration::Cpu
+                    }
                     session = Some(crate::native_render::Session::replace_project(
                         session.take(),
                         project,
                         &path,
-                        mode,
+                        session_mode,
                     )?);
                 }
-                let img = session
+                let session = session
                     .as_mut()
-                    .ok_or_else(|| anyhow::anyhow!("Refresh the preview"))?
-                    .frame(req.frame)?;
-                Ok(img)
+                    .ok_or_else(|| anyhow::anyhow!("Refresh the preview"))?;
+                #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
+                if let Some(target) = req.target {
+                    let weak = std::sync::Arc::downgrade(&target.device);
+                    if !weak.ptr_eq(&disabled) {
+                        let attempt = (|| -> anyhow::Result<_> {
+                            if !presenter.as_ref().is_some_and(|p| p.matches(&target)) {
+                                presenter = Some(crate::resident::Presenter::new(target)?)
+                            }
+                            session.resident_frame(req.frame, presenter.as_ref().unwrap())
+                        })();
+                        match attempt {
+                            Ok(Some(frame)) => return Ok(Preview::Device(frame, weak)),
+                            Ok(None) => {}
+                            Err(e) if mode == Acceleration::Gpu => return Err(e),
+                            Err(e) => {
+                                eprintln!("Device preview unavailable, using pixels: {e:#}");
+                                disabled = weak;
+                                presenter = None;
+                            }
+                        }
+                    }
+                }
+                Ok(Preview::Pixels(session.frame(req.frame)?))
             })()
             .map_err(|e| format!("{e:#}"));
             if result.is_err() {
@@ -50,6 +84,14 @@ pub(super) fn preset_catalog() -> anyhow::Result<crate::presets::Catalog> {
     crate::presets::Catalog::portable()
 }
 impl Editor {
+    #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
+    pub(super) fn current_device(&self) -> bool {
+        crate::resident::current().is_some_and(|c| {
+            self.preview_device
+                .ptr_eq(&std::sync::Arc::downgrade(&c.device))
+        })
+    }
+
     pub(super) fn save(&mut self) {
         if std::fs::read(&self.path).ok() != self.disk {
             self.status = "External edit detected; reload before saving".into();
@@ -86,6 +128,12 @@ impl Editor {
         }
         #[cfg(feature = "native-media")]
         if preview {
+            #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
+            let target = if self.media_tab == 3 || acceleration == Acceleration::Cpu {
+                None
+            } else {
+                crate::resident::current()
+            };
             let key = (self.revision, acceleration);
             let rebuild = (self.preview_key != Some(key))
                 .then(|| (self.p.clone(), self.path.clone(), acceleration));
@@ -94,6 +142,8 @@ impl Editor {
                 .preview_tx
                 .send(PreviewRequest {
                     rebuild,
+                    #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
+                    target,
                     frame,
                     reply: tx,
                     ctx,
@@ -119,6 +169,7 @@ impl Editor {
                         let img = image::open(png)?.to_rgba8();
                         Ok(img)
                     })()
+                    .map(Preview::Pixels)
                     .map_err(|e| format!("{e:#}")),
                 )
             } else {

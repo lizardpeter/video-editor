@@ -192,7 +192,7 @@ impl Editor {
         spawn_local(async move {
             let result = future.await.map_err(error);
             let job = if preview {
-                Job::Preview(frame, result.and_then(image).map(|i| i))
+                Job::Preview(frame, result.and_then(image).map(Preview::Pixels))
             } else {
                 Job::Export(result.map(|_| ()))
             };

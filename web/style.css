@@ -205,3 +205,23 @@ input[type=checkbox],input[type=range],.roto-bar input[type=range]{accent-color:
   .transport-buttons .play-button{min-width:38px}
   :root{--media-width:192px;--inspector-width:236px}
 }
+
+/* Auxiliary browser tools share the editor's type, surfaces and focus states. */
+@font-face{font-family:Geist;src:url("./type/Geist-Regular.ttf");font-weight:400}
+@font-face{font-family:Geist;src:url("./type/Geist-Medium.ttf");font-weight:500}
+@font-face{font-family:Geist;src:url("./type/Geist-SemiBold.ttf");font-weight:600 900}
+:root{--bg:#090e26;--panel:#111f3c;--raised:#1c3054;--line:#314873;--text:#f1f5ff;--muted:#adbfdf;--accent:#75d9ff;--blue:#70c6ff;font-family:Geist,system-ui,sans-serif}
+body{background:radial-gradient(ellipse at 15% 0,#1c438d,transparent 58%),linear-gradient(155deg,#102448,#090d21)}
+.app-bar,.bottom-bar{background:transparent;border:0}
+.brand-mark,.primary,button.primary,.button.primary{color:white;background:linear-gradient(#508fff,#1c55fa);border-color:#538fff;border-radius:9px}
+.brand{font-size:16px}.project-name{color:var(--muted)}
+.workspace{background:transparent;gap:7px;padding:0 8px}
+.panel{background:linear-gradient(160deg,#162749,#0e162c);border:1px solid #304771;border-radius:14px}
+.panel-head,.timeline-tools{background:#152647;border-color:#2b4269}
+.panel-head h2,.timeline-tools h2{color:var(--text);font-size:14px}
+button,.button,select,input,textarea{background:#1d3155;border-color:#344c73;border-radius:7px;color:var(--text)}
+button:hover:not(:disabled),.button:hover{background:#28477a;border-color:#5282c8}
+button[aria-pressed=true],button[aria-selected=true]{color:white;background:#254681;border-color:#4c7ed0}
+input,textarea,.track,.ruler{background:#0a132b}
+.track:nth-child(even){background:#132341}
+.canvas{background:#05080f}

@@ -5,9 +5,9 @@ use crate::{
     MediaKind, TICKS_PER_SECOND,
 };
 use gpui::{prelude::*, *};
-const GUTTER: f32 = 82.;
+const GUTTER: f32 = 96.;
 const RULER: f32 = 27.;
-const TRACK: f32 = 44.;
+const TRACK: f32 = 46.;
 pub(super) struct Drag {
     clip: String,
     kind: DragKind,
@@ -158,12 +158,11 @@ impl Workspace {
         let tracks = self.tracks();
         let width = (available * e.timeline_zoom - GUTTER).max(1.);
         let x = |tick: i64| GUTTER + (tick as f64 / e.p.duration as f64 * width as f64) as f32;
-        let mut bar = row().h(px(41.)).flex_none().gap(px(6.)).child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .mr_1()
-                .child("Timeline"),
-        );
+        let mut bar = row()
+            .h(px(48.))
+            .flex_none()
+            .gap(px(6.))
+            .child(super::design::heading("timeline", "Timeline").mr_2());
         for (id, t) in [
             ("split", "Split"),
             ("duplicate", "Duplicate"),
@@ -173,30 +172,45 @@ impl Workspace {
             ("fit", "Fit"),
             ("in", "+"),
         ] {
+            if available < 680. && matches!(id, "duplicate" | "delete" | "fit") {
+                continue;
+            }
+            if available < 410. && matches!(id, "snap") {
+                continue;
+            }
             bar = bar.child(
                 self.tool(cx, id, t, false, id == "snap" && e.timeline_snap)
                     .h(px(26.)),
             )
         }
-        if let Some(c) =
-            e.p.clips
-                .iter()
-                .find(|c| Some(&c.id) == e.selected.as_ref())
-        {
-            let z = e.p.track(c.track);
-            bar = bar.child(div().ml_2().child(format!("Track {}", c.track)));
-            for (id, t, active) in [
-                ("visible", "V", z.visible),
-                ("mute", "M", z.muted),
-                ("solo", "S", z.solo),
-                ("lock", "L", z.locked),
-            ] {
-                bar = bar.child(self.tool(cx, id, t, false, active).h(px(26.)));
+        if available > 855. {
+            if let Some(c) =
+                e.p.clips
+                    .iter()
+                    .find(|c| Some(&c.id) == e.selected.as_ref())
+            {
+                let z = e.p.track(c.track);
+                bar = bar.child(
+                    div()
+                        .ml_2()
+                        .child(format!("Track {}", i64::from(c.track) + 1)),
+                );
+                for (id, t, active) in [
+                    ("visible", "V", z.visible),
+                    ("mute", "M", z.muted),
+                    ("solo", "S", z.solo),
+                    ("lock", "L", z.locked),
+                ] {
+                    bar = bar.child(self.tool(cx, id, t, false, active).h(px(26.)));
+                }
             }
         }
-        bar = bar
-            .child(div().flex_1())
-            .child(div().text_color(rgb(0x91add3)).child(e.metrics.label()));
+        bar = bar.child(div().flex_1()).when(available > 720., |d| {
+            d.when(e.device_preview && available > 1010., |d| {
+                d.child(div().text_color(rgb(0x61dfcc)).child("Vulkan").mr_2())
+            })
+            .child(div().text_color(rgb(0x91add3)).child(e.metrics.label()))
+        });
         let measure = self.track_bounds.clone();
         let h = RULER + tracks.len() as f32 * TRACK;
         let mut body = div()
@@ -204,7 +218,7 @@ impl Workspace {
             .flex_none()
             .w(px(width + GUTTER))
             .h(px(h))
-            .bg(rgb(0x090f1a))
+            .bg(rgb(0x0b1530))
             .child(
                 canvas(move |b, _, _| measure.set(b), |_, _, _, _| {})
                     .absolute()
@@ -247,14 +261,14 @@ impl Workspace {
                     .top(px(y))
                     .w_full()
                     .h(px(TRACK - 1.))
-                    .bg(rgb(if i % 2 == 0 { 0x101928 } else { 0x141d2d }))
+                    .bg(rgb(if i % 2 == 0 { 0x12213e } else { 0x152746 }))
                     .child(
                         div()
                             .w(px(GUTTER))
                             .px_2()
                             .text_color(rgb(0xadbed7))
                             .text_size(px(12.))
-                            .child(format!("Track {t}")),
+                            .child(format!("Track {}", i64::from(*t) + 1)),
                     ),
             );
         }
@@ -273,6 +287,10 @@ impl Workspace {
                 MediaKind::Audio => (0x11544e, 0x26cfba),
                 _ if c.roto.is_some() => (0x533e85, 0xc59aff),
                 MediaKind::Video => (0x1b447d, 0x55abff),
+                _ if a.generator.as_ref().is_some_and(|g| g.title.is_some()) => {
+                    (0x4d3894, 0xb298ff)
+                }
+                _ if a.generator.is_some() => (0x184768, 0x49d7f5),
                 _ => (0x433980, 0x9185ff),
             };
             let y = RULER + tracks.iter().position(|k| *k == t).unwrap_or(0) as f32 * TRACK + 2.;
@@ -285,7 +303,7 @@ impl Workspace {
                 .h(px(TRACK - 5.))
                 .w(px(len))
                 .rounded(px(5.))
-                .bg(rgb(bg))
+                .bg(super::design::wash(bg + 0x10101c, bg))
                 .cursor_pointer()
                 .child(div().w_full().h(px(3.)).bg(rgb(line)))
                 .when(on, |d| d.border_2().border_color(rgb(0xffcf74)));
@@ -313,6 +331,16 @@ impl Workspace {
                     .bg(rgb(0x68cdf9)),
             )
         }
+        if e.p.clips.is_empty() {
+            body = body.child(
+                div()
+                    .absolute()
+                    .left(px(GUTTER + 16.))
+                    .top(px(RULER + 13.))
+                    .text_color(rgb(0x859ec8))
+                    .child("Add a source from the media pool"),
+            );
+        }
         for m in &e.p.markers {
             body = body.child(
                 div()
@@ -333,7 +361,7 @@ impl Workspace {
                     .top_0()
                     .h_full()
                     .w(px(2.))
-                    .bg(rgb(0xff636f)),
+                    .bg(rgb(0xff517b)),
             )
             .child(
                 div()
@@ -342,7 +370,7 @@ impl Workspace {
                     .top_0()
                     .w(px(10.))
                     .h(px(12.))
-                    .bg(rgb(0xff636f))
+                    .bg(rgb(0xff517b))
                     .rounded_sm(),
             );
         panel()
