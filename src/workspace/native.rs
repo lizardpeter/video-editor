@@ -3,7 +3,7 @@ use crate::{probe, render};
 use std::thread;
 #[cfg(feature = "native-media")]
 pub(super) struct PreviewRequest {
-    rebuild: Option<(Project, PathBuf, Acceleration)>,
+    rebuild: Option<(Project, PathBuf, Acceleration, u32)>,
     frame: u64,
     #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
     target: Option<gpui_renderer_wgpu::resident::Context>,
@@ -22,20 +22,24 @@ pub(super) fn preview_worker() -> mpsc::Sender<PreviewRequest> {
         let mut disabled = std::sync::Weak::<wgpu::Device>::new();
         let mut mode = Acceleration::Auto;
         while let Ok(req) = rx.recv() {
+            let start = tracing().then(std::time::Instant::now);
             let result = (|| -> anyhow::Result<Preview> {
-                if let Some((project, path, requested)) = req.rebuild {
+                if let Some((project, path, requested, divisor)) = req.rebuild {
                     mode = requested;
                     let mut session_mode = mode;
                     #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
                     if req.target.is_some() {
                         session_mode = Acceleration::Cpu
                     }
-                    session = Some(crate::native_render::Session::replace_project(
-                        session.take(),
-                        project,
-                        &path,
-                        session_mode,
-                    )?);
+                    session = Some(
+                        crate::native_render::Session::replace_project(
+                            session.take(),
+                            project,
+                            &path,
+                            session_mode,
+                        )?
+                        .with_preview_divisor(divisor),
+                    );
                 }
                 let session = session
                     .as_mut()
@@ -68,7 +72,8 @@ pub(super) fn preview_worker() -> mpsc::Sender<PreviewRequest> {
             if result.is_err() {
                 session = None;
             }
-            let _ = req.reply.send(Job::Preview(req.frame, result));
+            let job = Job::Preview(req.frame, result, start.map(|t| t.elapsed()));
+            let _ = req.reply.send(job);
             req.ctx.request_repaint();
         }
     });
@@ -83,7 +88,27 @@ pub(super) fn font_bytes(id: &str) -> anyhow::Result<Vec<u8>> {
 pub(super) fn preset_catalog() -> anyhow::Result<crate::presets::Catalog> {
     crate::presets::Catalog::portable()
 }
+pub(super) fn tracing() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("VIDEO_EDITOR_TIMINGS").is_some())
+}
+pub(super) fn log_timings(line: std::fmt::Arguments<'_>) {
+    eprintln!("{line}");
+}
 impl Editor {
+    pub(super) fn reset_renderer(&mut self) {
+        #[cfg(feature = "native-media")]
+        {
+            self.preview_key = None;
+        }
+    }
+    pub(super) fn preview_project(&self) -> crate::Project {
+        let mut p = self.p.clone();
+        let (w, h) = self.preview_size();
+        crate::draft_size::resize(&mut p, w, h);
+        p
+    }
+
     #[cfg(all(feature = "native-media", feature = "gpu", target_os = "linux"))]
     pub(super) fn current_device(&self) -> bool {
         crate::resident::current().is_some_and(|c| {
@@ -136,8 +161,14 @@ impl Editor {
                 crate::resident::current()
             };
             let key = (self.revision, acceleration);
-            let rebuild = (self.preview_key != Some(key))
-                .then(|| (self.p.clone(), self.path.clone(), acceleration));
+            let rebuild = (self.preview_key != Some(key)).then(|| {
+                (
+                    self.preview_project(),
+                    self.path.clone(),
+                    acceleration,
+                    self.preview_divisor(),
+                )
+            });
             self.preview_key = Some(key);
             if self
                 .preview_tx
@@ -157,7 +188,11 @@ impl Editor {
             }
             return;
         }
-        let p = self.p.clone();
+        let p = if preview {
+            self.preview_project()
+        } else {
+            self.p.clone()
+        };
         let path = self.path.clone();
         thread::spawn(move || {
             let job = if preview {
@@ -172,6 +207,7 @@ impl Editor {
                     })()
                     .map(Preview::Pixels)
                     .map_err(|e| format!("{e:#}")),
+                    None,
                 )
             } else {
                 Job::Export(

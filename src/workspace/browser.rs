@@ -24,13 +24,14 @@ fn error(e: JsValue) -> String {
         .unwrap_or_else(|| "Browser request failed".into())
 }
 fn image(data: JsValue) -> Result<image::RgbaImage, String> {
-    let bytes = data.unchecked_into::<Uint8Array>().to_vec();
+    let data = data.unchecked_into::<Uint8Array>();
+    let bytes = data.subarray(0, 8).to_vec();
     if bytes.len() < 8 {
         return Err("Invalid frame".into());
     }
     let w = u32::from_le_bytes(bytes[..4].try_into().unwrap());
     let h = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
-    image::RgbaImage::from_raw(w, h, bytes[8..].to_vec())
+    image::RgbaImage::from_raw(w, h, data.subarray(8, data.length()).to_vec())
         .ok_or_else(|| "Frame size mismatch".into())
 }
 #[derive(Default)]
@@ -113,7 +114,13 @@ enum Event {
         message: String,
     },
 }
+pub(super) fn tracing() -> bool {
+    false
+}
+pub(super) fn log_timings(_: std::fmt::Arguments<'_>) {}
 impl Editor {
+    pub(super) fn reset_renderer(&mut self) {}
+
     pub(super) fn poll_browser(&mut self, ctx: &Wake) {
         if self.host.audio_active {
             let f = host("clock", "null").as_f64().unwrap_or(-2.);
@@ -207,13 +214,14 @@ impl Editor {
                 frame,
                 format!("{:?}", self.acceleration).to_lowercase(),
                 marked,
-                self.output
+                self.output,
+                preview.then(|| (self.preview_size(), self.preview_divisor()))
             ]),
         )));
         spawn_local(async move {
             let result = future.await.map_err(error);
             let job = if preview {
-                Job::Preview(frame, result.and_then(image).map(Preview::Pixels))
+                Job::Preview(frame, result.and_then(image).map(Preview::Pixels), None)
             } else {
                 Job::Export(result.map(|_| ()))
             };

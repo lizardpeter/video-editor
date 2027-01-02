@@ -75,8 +75,8 @@ export function installHost(api){
     const {src_width:w,src_height:h,rgba}=await api.read(media.get(id),tick);
     return packed(w,h,rgba);
   }
-  async function preview([frame,mode]){
-    const {width,height,rgba}=await api.frame(frame,mode);
+  async function preview([frame,mode,,,size]){
+    const {width,height,rgba}=await api.frame(frame,mode,null,size);
     return packed(width,height,rgba);
   }
   const audible=p=>p.clips.some(c=>p.assets[c.asset].has_audio && c.gain!==0);

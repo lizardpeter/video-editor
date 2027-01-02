@@ -6,11 +6,7 @@ use std::{
     io::{Read, Write},
 };
 use tempfile::NamedTempFile;
-use video_editor::{
-    animation::{Curve, LayerMode},
-    compositor::Acceleration,
-    native_render,
-};
+use video_editor::{compositor::Acceleration, native_render};
 
 pub fn digest(path: &Path) -> Result<String> {
     let mut f = File::open(path)?;
@@ -25,19 +21,6 @@ pub fn digest(path: &Path) -> Result<String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
-fn scale(c: &mut Curve, k: f64) {
-    c.default *= k;
-    for key in &mut c.keys {
-        key.value *= k;
-    }
-    for l in &mut c.layers {
-        if l.mode != LayerMode::Multiply {
-            for key in &mut l.keys {
-                key.value *= k;
-            }
-        }
-    }
-}
 fn resize(p: &mut Project, edge: u32) -> Result<()> {
     ensure!(
         (64..=4096).contains(&edge),
@@ -46,12 +29,7 @@ fn resize(p: &mut Project, edge: u32) -> Result<()> {
     let f = (edge as f64 / p.width.min(p.height) as f64).min(1.);
     let (w, h) = (p.width, p.height);
     let dim = |v| ((f * v as f64 / 2.).round() as u32).max(1) * 2;
-    p.width = dim(w);
-    p.height = dim(h);
-    for c in &mut p.clips {
-        scale(&mut c.x, p.width as f64 / w as f64);
-        scale(&mut c.y, p.height as f64 / h as f64);
-    }
+    video_editor::draft_size::resize(p, dim(w), dim(h));
     p.validate()
 }
 fn cached(file: &Path) -> Result<bool> {
@@ -269,18 +247,6 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn pixel_motion_scales() {
-        let mut x = Curve::constant(99.);
-        x.set_key(video_editor::animation::Keyframe {
-            tick: 4000,
-            value: 9.,
-            easing: Default::default(),
-        });
-        scale(&mut x, 1. / 3.);
-        assert_eq!(x.default, 33.);
-        assert_eq!(x.sample(4000), 3.);
-    }
     #[test]
     fn reject_damaged_cache() -> Result<()> {
         let dir = tempfile::tempdir()?;

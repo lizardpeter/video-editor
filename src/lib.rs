@@ -4,6 +4,7 @@ mod probe;
 #[cfg(not(target_arch="wasm32"))]
 pub use probe::probe;
 pub mod compositor;
+pub mod draft_size;
 #[cfg(not(target_arch="wasm32"))]
 pub mod render;
 #[cfg(not(target_arch="wasm32"))]

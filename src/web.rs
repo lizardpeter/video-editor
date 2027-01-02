@@ -65,6 +65,21 @@ impl BrowserProject{
             Ok(c.filter_source(img,t-c.start)?.into_raw())
         })())
     }
+    /// Only the workspace preview uses this path. Export uses process_source.
+    pub fn draft_source(&self,id:&str,tick:f64,sw:u32,sh:u32,rgba:Vec<u8>,divisor:u32)->std::result::Result<Vec<u8>,JsValue>{
+        js((||{
+            let t=tick_value(tick)?;
+            let c=self.project.clips.iter().find(|c|c.id==id).context("Missing clip")?;
+            if t<c.start||t>=c.end().context("Invalid clip")?||sw==0||sh==0||sw>16384||sh>16384||rgba.len()!=sw as usize*sh as usize*4||!matches!(divisor,2|4){bail!("Invalid draft input")}
+            let img=RgbaImage::from_raw(sw,sh,rgba).context("Invalid source")?;
+            let img=crate::draft_size::filtered(c,img,t-c.start,divisor)?;
+            let mut data=Vec::with_capacity(img.as_raw().len()+8);
+            data.extend_from_slice(&img.width().to_le_bytes());
+            data.extend_from_slice(&img.height().to_le_bytes());
+            data.extend_from_slice(img.as_raw());
+            Ok(data)
+        })())
+    }
     /// Surface coordinates use the current composition size, including a delivery variant.
     pub fn project_surface(&self,id:&str,tick:f64,sw:u32,sh:u32,rgba:Vec<u8>)->std::result::Result<Vec<u8>,JsValue>{
         js((||{

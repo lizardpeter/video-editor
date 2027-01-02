@@ -52,6 +52,20 @@ try {
   assert.equal(raw.length,320*180);
   assert.equal(raw[90*320+160],255);assert.equal(raw[0],0);
   await page.waitForTimeout(700);
+  // A draft with a tracked foreground must still use the original mask on save.
+  await page.evaluate(()=>{
+    const original=window.editorHost;
+    window.editorHost=(op,payload)=>{
+      const result=original(op,payload);
+      if(op==="preview")return result.then(data=>{
+        window.maskDraftBytes=data.length;
+        return data;
+      });
+      return result;
+    };
+  });
+  await page.keyboard.press("q");
+  await waitFor(()=>window.maskDraftBytes===960*540*4+8);
   const download=page.waitForEvent("download");
   await click(1170,32);
   const saved=await fs.readFile(await (await download).path());
@@ -73,8 +87,16 @@ try {
   await page.evaluate(()=>{
     const host=window.editorHost;
     window.previewFrames=[];
+    window.previewSizes=[];
     window.editorHost=(op,payload)=>{
-      if(op==="preview") window.previewFrames.push(JSON.parse(payload)[0]);
+      if(op==="preview"){
+        window.previewFrames.push(JSON.parse(payload)[0]);
+        return host(op,payload).then(data=>{
+          const view=new DataView(data.buffer,data.byteOffset,8);
+          window.previewSizes.push([view.getUint32(0,true),view.getUint32(4,true)]);
+          return data;
+        });
+      }
       return host(op,payload);
     };
   });
@@ -134,6 +156,16 @@ try {
   await key("Control+z");await key("Control+z");
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===5);
   assert.deepEqual((await project()).clips,opened.clips);
+  // Read actual frame headers and require a fresh render even at the same tick.
+  for(const size of [[480,270],[240,136],[960,540]]){
+    const count=await page.evaluate(()=>window.previewSizes.length);
+    await key("q");
+    await page.waitForFunction(([n,w,h])=>window.previewSizes.length>n&&
+      window.previewSizes.at(-1)[0]===w&&window.previewSizes.at(-1)[1]===h,[count,...size]);
+    const draft=await project();
+    assert.equal(draft.width,960);assert.equal(draft.height,540);
+    assert.deepEqual(draft.clips,opened.clips);
+  }
   assert.deepEqual(errors,[]);
-  console.log("Source selection, mask painting, undo, save, track controls, ranges, ripple editing, preview caching and roll passed.");
+  console.log("Source selection, mask painting, undo, save, track controls, ranges, ripple editing, preview caching, roll and preview resolution passed.");
 } finally {await browser.close();}

@@ -40,7 +40,7 @@ enum Preview {
     ),
 }
 enum Job {
-    Preview(u64, Result<Preview, String>),
+    Preview(u64, Result<Preview, String>, Option<std::time::Duration>),
     Export(Result<(), String>),
 }
 struct Editor {
@@ -94,6 +94,7 @@ struct Editor {
     speed_graph: bool,
     fonts: Vec<crate::fonts::FontInfo>,
     metrics: performance::Metrics,
+    quality: performance::Quality,
     cache: performance::Cache,
     prefetch: bool,
     cached: bool,
@@ -212,6 +213,7 @@ impl Editor {
             cached: false,
             playback_end: None,
             metrics: Default::default(),
+            quality: Default::default(),
             inspector_clip: None,
             #[cfg(not(target_arch = "wasm32"))]
             imports: None,
@@ -463,8 +465,11 @@ impl Editor {
             let prefetch = std::mem::take(&mut self.prefetch);
             self.pending = None;
             self.exporting = false;
+            if let Job::Preview(_, _, Some(elapsed)) = &job {
+                self.metrics.worker(*elapsed);
+            }
             match job {
-                Job::Preview(frame, _) if self.requested != Some(frame) => {
+                Job::Preview(frame, _, _) if self.requested != Some(frame) => {
                     // The user edited the project while this request was in flight.
                     // Never publish either a stale image or its error.
                     #[cfg(feature = "native-media")]
@@ -472,7 +477,7 @@ impl Editor {
                         self.preview_key = None;
                     }
                 }
-                Job::Preview(frame, Ok(preview)) if prefetch => {
+                Job::Preview(frame, Ok(preview), _) if prefetch => {
                     self.requested = self.displayed;
                     if self.cache.warm.is_some() && self.media_tab != 3 {
                         let (image, device) = match preview {
@@ -491,18 +496,13 @@ impl Editor {
                                 (view::device_texture(frame, ctx), true)
                             }
                         };
-                        self.cache.put(
-                            frame,
-                            image,
-                            device,
-                            performance::capacity(self.p.width, self.p.height),
-                        );
+                        self.cache.put(frame, image, device, self.cache_capacity());
                     }
                 }
-                Job::Preview(frame, Ok(_)) if !self.is_playing() && frame != self.frame => {
+                Job::Preview(frame, Ok(_), _) if !self.is_playing() && frame != self.frame => {
                     self.requested = None;
                 }
-                Job::Preview(frame, Ok(img)) => {
+                Job::Preview(frame, Ok(img), _) => {
                     self.metrics.accept(self.is_playing());
                     self.displayed = Some(frame);
                     self.cached = false;
@@ -542,13 +542,13 @@ impl Editor {
                                 frame,
                                 tex.clone(),
                                 self.device_preview,
-                                performance::capacity(self.p.width, self.p.height),
+                                self.cache_capacity(),
                             );
                         }
                     }
                 }
                 Job::Export(Ok(())) => self.status = "Export complete".into(),
-                Job::Preview(_, Err(e)) | Job::Export(Err(e)) => {
+                Job::Preview(_, Err(e), _) | Job::Export(Err(e)) => {
                     #[cfg(feature = "native-media")]
                     {
                         self.preview_key = None;
@@ -642,6 +642,9 @@ impl Editor {
             if let Some((tex, device)) = self.cache.get(self.frame) {
                 self.metrics.request();
                 self.metrics.accept(self.is_playing());
+                if tracing() {
+                    self.metrics.hit();
+                }
                 self.texture = Some(tex);
                 self.device_preview = device;
                 self.scope_texture = None;
@@ -2283,6 +2286,45 @@ mod editing_tests {
             },
         );
         e
+    }
+    #[test]
+    fn draft_quality_is_view_only_and_resets_pending_frames() {
+        let mut e = setup();
+        e.p.width = 1920;
+        e.p.height = 1080;
+        let mut clip = Clip::new("c".into(), "media".into(), 0, 8000, 40000, 0);
+        clip.x.default = 124.;
+        clip.y.default = -36.;
+        e.p.clips.push(clip);
+        let before = serde_json::to_string(&e.p).unwrap();
+        e.requested = Some(0);
+        e.cache.warm = Some((1, 4));
+        #[cfg(feature = "native-media")]
+        {
+            e.preview_key = Some((e.revision, Acceleration::Cpu));
+        }
+        e.cycle_quality();
+        assert_eq!(e.cache_capacity(), 64);
+        assert_eq!(e.preview_size(), (960, 540));
+        assert!(e.requested.is_none() && e.cache.warm.is_none());
+        #[cfg(feature = "native-media")]
+        assert!(e.preview_key.is_none());
+        e.cycle_quality();
+        assert_eq!(e.cache_capacity(), 180);
+        let p = e.preview_project();
+        assert_eq!((p.width, p.height), (480, 270));
+        let c = &p.clips[0];
+        assert_eq!((c.x.default, c.y.default, c.source_in), (31., -9., 8000));
+        e.media_tab = 3;
+        e.cycle_quality();
+        assert_eq!(e.preview_size(), (1920, 1080));
+        assert_eq!(e.preview_divisor(), 1);
+        e.media_tab = 0;
+        assert_eq!(e.preview_size(), (480, 270));
+        assert_eq!(serde_json::to_string(&e.p).unwrap(), before);
+        assert!(e.undo.is_empty());
+        e.cycle_quality();
+        assert_eq!(e.preview_size(), (1920, 1080));
     }
     #[test]
     fn source_marks_do_not_change_program_range_or_playhead() {

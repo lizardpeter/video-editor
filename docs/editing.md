@@ -36,6 +36,7 @@ Select a clip to edit it. Drag the center to move or an edge to trim inward. Hol
 | T | Cycle Slip, Roll and Slide in the timeline |
 | Comma, period | Adjust the chosen trim mode by −1 or +1 frame |
 | Shift + comma, Shift + period | Adjust by −10 or +10 frames |
+| Q | Cycle Program resolution through Full, Half and Quarter |
 | Shift + R | Cache a marked program range or cancel caching |
 | Shift + Space | Review the marked range in the active viewer |
 | N | Toggle snapping |
@@ -65,4 +66,23 @@ Roll and Slide need touching clips. Extensions need sufficient media beyond the 
 
 ## Review a short section
 
-Set program In and Out, then use **Cache range**. Once the status reads **Range cached**, press **Shift + Space**. Cached frames can also be scrubbed or stepped. The cache uses an estimated 256 MiB budget and at most 180 full-resolution frames. That permits 16 frames at 1920 × 1080 and four at UHD. Actual memory use varies with the graphics backend. Longer selections can play without pre-rendering. Visual edits, undo, refresh and backend changes invalidate the cache. The Color scopes view uses fresh pixel data. Export always renders directly from the project.
+Use **Q** or click **Full** in the Program header to cycle preview resolution. Half and Quarter reduce each dimension, rounded to even pixels. The viewer keeps its size. This setting lasts for the open project and leaves the edit history, frame rate, audio and export dimensions unchanged. Color scopes use the full canvas and the source viewer keeps the original media.
+
+Set In and Out, then use **Cache range**. Once **Range cached** appears, press **Shift + Space**. You can also scrub or step through these frames. Longer selections play without pre-rendering. The cache estimates 256 MiB of storage and caps the number of retained frames at 180.
+
+| Project | Full | Half | Quarter |
+| --- | ---: | ---: | ---: |
+| 1920 × 1080 | 16 frames | 64 frames | 180 frames |
+| 3840 × 2160 | 4 frames | 16 frames | 64 frames |
+
+Actual memory use varies by graphics backend. A change in resolution, a picture edit, undo, refresh or a backend change clears the cache. Reduced previews approximate fine detail, masks, effects and caption layout. Check **Full** before approving the picture. The editor still decodes original media. Export always renders from the original project.
+
+### Measure playback on desktop
+
+Set `VIDEO_EDITOR_TIMINGS=1` in the launching environment and capture standard error. During playback the editor reports roughly once per second. Compare a cold pass with a cached pass over the same marked range.
+
+- `ui_hz` counts workspace updates. `preview_fps` counts frames received by the workspace.
+- `build_ui_ms` averages workspace construction time per update. Layout, painting and presentation happen separately.
+- `render_ms` averages elapsed work per completed native preview job, including session setup when needed. `jobs` and `hits` count completed jobs and cached frames.
+
+The counters measure application throughput. A monitor may display fewer frames. An empty job interval reports zero render time.

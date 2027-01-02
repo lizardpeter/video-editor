@@ -114,6 +114,7 @@ impl FrameLayers {
     }
 }
 pub struct Session{
+    preview_divisor:u32,
     project:Project,root:PathBuf,compositor:Compositor,mode:Acceleration,sources:BTreeMap<String,Source>,animations:BTreeMap<String,Option<crate::animated_image::Animation>>,
     captions:Vec<CaptionRaster>,generated:BTreeMap<String,RgbaImage>,titles:BTreeMap<String,crate::title::TitleRaster>,
 }
@@ -134,7 +135,12 @@ impl Session{
             Some(old) if old.mode==mode=>old.compositor,
             _=>Compositor::new(mode)?,
         };
-        Ok(Self{project,root:project_root(path).canonicalize()?,compositor,mode,sources:BTreeMap::new(),animations:BTreeMap::new(),captions,generated:BTreeMap::new(),titles:BTreeMap::new()})
+        Ok(Self{preview_divisor:1,project,root:project_root(path).canonicalize()?,compositor,mode,sources:BTreeMap::new(),animations:BTreeMap::new(),captions,generated:BTreeMap::new(),titles:BTreeMap::new()})
+    }
+    #[cfg(feature="desktop")]
+    pub(crate) fn with_preview_divisor(mut self, divisor:u32)->Self{
+        self.preview_divisor=divisor;
+        self
     }
     pub fn backend(&self)->&Backend{self.compositor.backend()}
     pub fn frame(&mut self,frame:u64)->Result<RgbaImage>{
@@ -222,12 +228,14 @@ impl Session{
                 RgbaImage::from_raw(f.width(),f.height(),f.rgba().to_vec()).context("Invalid frame buffer")?
                 }
             };
-            let img=c.filter_source(img,local)?;
+            let (sw,sh)=img.dimensions();
+            let img=crate::draft_size::filtered(c,img,local,self.preview_divisor)?;
             let img=if let Some(pin)=&c.surface {
                 crate::surface::project(img,p.width,p.height,pin,local,c.sampling)?
             }else{img};
             let sample=crate::frame_plan::Sample::from_clip(c,tick);
-            if let Some(g)=sample.geometry(p.width,p.height,img.width(),img.height())?{images.push(img,g)?;}
+            let (sw,sh)=if c.surface.is_some(){img.dimensions()}else{(sw,sh)};
+            if let Some(g)=sample.geometry(p.width,p.height,sw,sh)?{images.push(img,g)?;}
         }
         for (cap,raster) in p.captions.iter().zip(&self.captions){
             if tick<cap.words[0].start||tick>=cap.words.last().unwrap().end{continue}

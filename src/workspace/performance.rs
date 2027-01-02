@@ -9,8 +9,28 @@ pub(super) struct Metrics {
     ui_rate: f64,
     preview_rate: f64,
     latency_ms: f64,
+    timings: Breakdown,
+}
+/// Optional wall-clock trace. The remainder includes event dispatch, layout,
+/// drawing, presentation and idle time. It is not a GPU timestamp.
+#[derive(Default)]
+struct Breakdown {
+    render_ms: f64,
+    worker_jobs: u32,
+    workspace_ms: f64,
+    cache_hits: u32,
 }
 impl Metrics {
+    pub fn workspace(&mut self, start: Instant) {
+        self.timings.workspace_ms += start.elapsed().as_secs_f64() * 1000.;
+    }
+    pub fn worker(&mut self, elapsed: std::time::Duration) {
+        self.timings.worker_jobs += 1;
+        self.timings.render_ms += elapsed.as_secs_f64() * 1000.;
+    }
+    pub fn hit(&mut self) {
+        self.timings.cache_hits += 1;
+    }
     pub fn request(&mut self) {
         self.request = Some(Instant::now());
     }
@@ -36,12 +56,19 @@ impl Metrics {
             if elapsed >= 1. {
                 self.ui_rate = self.updates as f64 / elapsed;
                 self.preview_rate = self.frames as f64 / elapsed;
+                if super::tracing() {
+                    let t = std::mem::take(&mut self.timings);
+                    super::log_timings(format_args!("playback ui_hz={:.2} preview_fps={:.2} build_ui_ms={:.2} render_ms={:.2} jobs={} hits={}",
+                        self.ui_rate, self.preview_rate, t.workspace_ms / self.updates.max(1) as f64,
+                        t.render_ms / t.worker_jobs.max(1) as f64, t.worker_jobs, t.cache_hits));
+                }
                 self.updates = 0;
                 self.frames = 0;
                 self.start = Some(now);
             }
         } else {
             self.start = Some(now);
+            self.timings = Breakdown::default();
             self.ui_rate = 0.;
             self.preview_rate = 0.;
         }
@@ -60,6 +87,43 @@ impl Metrics {
         } else {
             "Preview  —".into()
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Quality {
+    #[default]
+    Full,
+    Half,
+    Quarter,
+}
+impl Quality {
+    fn next(self) -> Self {
+        match self {
+            Self::Full => Self::Half,
+            Self::Half => Self::Quarter,
+            Self::Quarter => Self::Full,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Full => "Full",
+            Self::Half => "Half",
+            Self::Quarter => "Quarter",
+        }
+    }
+    fn divisor(self) -> u32 {
+        match self {
+            Self::Full => 1,
+            Self::Half => 2,
+            Self::Quarter => 4,
+        }
+    }
+    fn size(self, w: u32, h: u32) -> (u32, u32) {
+        let divisor = self.divisor();
+        // Round to an even canvas for the native media and fallback renderers.
+        let dim = |n: u32| ((n + divisor) / (2 * divisor)).max(1) * 2;
+        (dim(w), dim(h))
     }
 }
 
@@ -102,7 +166,39 @@ impl Cache {
     }
 }
 impl super::Editor {
+    fn effective_quality(&self) -> Quality {
+        if self.media_tab == 3 {
+            Quality::Full
+        } else {
+            self.quality
+        }
+    }
+    pub(super) fn preview_divisor(&self) -> u32 {
+        self.effective_quality().divisor()
+    }
+    pub(super) fn preview_size(&self) -> (u32, u32) {
+        self.effective_quality().size(self.p.width, self.p.height)
+    }
+    pub(super) fn cache_capacity(&self) -> usize {
+        let (w, h) = self.preview_size();
+        capacity(w, h)
+    }
+    pub(super) fn cycle_quality(&mut self) {
+        if self.media_tab == 3 {
+            self.status = "Color scopes always use full resolution".into();
+            return;
+        }
+        self.quality = self.quality.next();
+        self.clear_previews();
+        let (w, h) = self.preview_size();
+        self.status = format!(
+            "{} preview · {w} × {h} · Cache up to {} frames",
+            self.quality.label(),
+            self.cache_capacity()
+        );
+    }
     pub(super) fn clear_previews(&mut self) {
+        self.reset_renderer();
         self.cache.clear();
         self.requested = None;
         self.displayed = None;
@@ -129,7 +225,7 @@ impl super::Editor {
         };
         let frame = |t| crate::timeline_tools::frame_at(self.p.fps, t, u64::MAX);
         let (start, end) = (frame(range.start), frame(range.end));
-        let cap = capacity(self.p.width, self.p.height);
+        let cap = self.cache_capacity();
         if cap == 0 {
             self.status = "Canvas exceeds the cache budget".into();
             return;
@@ -163,6 +259,13 @@ impl super::Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn even_preview_sizes_are_bounded() {
+        assert_eq!(Quality::Quarter.size(2, 2), (2, 2));
+        assert_eq!(Quality::Quarter.size(1080, 1920), (270, 480));
+        assert_eq!(Quality::Half.size(382, 214), (192, 108));
+        assert_eq!(Quality::Quarter.size(3840, 2160), (960, 540));
+    }
     #[test]
     fn cache_budget() {
         assert_eq!(capacity(1920, 1080), 16);

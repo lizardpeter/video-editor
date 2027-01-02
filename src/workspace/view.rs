@@ -37,8 +37,8 @@ impl Texture {
     }
 }
 pub(super) fn texture(mut rgba: image::RgbaImage, wake: &Wake) -> Texture {
-    for p in rgba.pixels_mut() {
-        p.0.swap(0, 2);
+    for p in rgba.as_mut().chunks_exact_mut(4) {
+        p.swap(0, 2);
     }
     Texture(Arc::new(Picture(
         Arc::new(RenderImage::new([image::Frame::new(rgba)])),
@@ -360,6 +360,7 @@ impl Workspace {
                 e.stop_playback();
                 e.audio_enabled = !e.audio_enabled
             }
+            "quality" => e.cycle_quality(),
             "cache-range" => e.cache_range(),
             "play-range" => {
                 if let Some(range) = e.p.timeline_range {
@@ -375,7 +376,7 @@ impl Workspace {
                 }
             }
             "media" | "create" | "project" | "scopes" => {
-                if cmd == "scopes" && e.media_tab != 3 {
+                if (cmd == "scopes") != (e.media_tab == 3) {
                     e.clear_previews();
                 }
                 e.media_tab = match cmd {
@@ -620,6 +621,7 @@ impl Workspace {
             (false, ",") => "trim-left",
             (false, ".") => "trim-right",
             (false, "space") if ks.modifiers.shift => "play-range",
+            (false, "q") => "quality",
             (false, "r") if ks.modifiers.shift => "cache-range",
             (false, "space") => "play",
             (false, "left") => "prev",
@@ -1159,10 +1161,23 @@ impl Workspace {
                                 0xe7f4ff,
                             )),
                     )
+                    .when(e.media_tab != 3, |d| {
+                        d.child(
+                            self.tool(
+                                cx,
+                                "quality",
+                                e.quality.label(),
+                                false,
+                                e.quality != super::performance::Quality::Full,
+                            )
+                            .px_2(),
+                        )
+                    })
                     .child(self.tool(cx, "backend", format!("{:?}", e.acceleration), false, false))
-                    .when(self.width >= 720., |d| {
-                        d.child(self.tool(cx, "refresh", "Refresh", false, false))
-                    }),
+                    .when(
+                        self.width - self.left - self.right >= 520. || self.cinema,
+                        |d| d.child(self.tool(cx, "refresh", "Refresh", false, false)),
+                    ),
             )
             .child(surface)
             .child(transport)
@@ -1218,6 +1233,7 @@ impl Workspace {
 }
 impl Render for Workspace {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let start = super::tracing().then(web_time::Instant::now);
         for old in self.wake.retired.lock().unwrap().drain(..) {
             let _ = w.drop_image(old);
         }
@@ -1245,38 +1261,12 @@ impl Render for Workspace {
             .text_color(rgb(0xeaf2ff))
             .bg(linear_gradient(
                 165.,
-                linear_color_stop(rgb(0x0e2658), 0.),
+                linear_color_stop(rgb(0x173a82), 0.),
                 linear_color_stop(rgb(0x090e26), 0.92),
             ))
             .relative()
             .px(px(if width < 720. { 6. } else { 14. }))
             .overflow_hidden()
-            .child(
-                div()
-                    .absolute()
-                    .size(px(380.))
-                    .left(px(30.))
-                    .top(px(-320.))
-                    .rounded_full()
-                    .shadow(vec![glow(0x1959f6a0, 245.)]),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .size(px(310.))
-                    .right(px(0.))
-                    .top(px(-275.))
-                    .rounded_full()
-                    .shadow(vec![glow(0x1489b480, 180.)]),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .w_full()
-                    .h(px(40.))
-                    .bottom(px(-38.))
-                    .shadow(vec![glow(0x4e35c481, 180.)]),
-            )
             .track_focus(&self.focus)
             .on_mouse_move(cx.listener(Self::motion))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
@@ -1349,6 +1339,9 @@ impl Render for Workspace {
         }
         self.editor.scrub_revision = None;
         self.editor.preview(&self.wake);
+        if let Some(start) = start {
+            self.editor.metrics.workspace(start);
+        }
         root
     }
 }

@@ -372,20 +372,20 @@ async function framePixels(f,generation,signal){
   const p=model(),ticks=JSON.parse(engine.frame_ticks(f));
   return sampledPixels(ticks,generation,p,signal);
 }
-async function sampledPixels(ticks,generation,p,signal,captionEngine=engine){
-  if(ticks.length===1)return framePixelsAt(ticks[0],generation,p,signal,captionEngine);
+async function sampledPixels(ticks,generation,p,signal,captionEngine=engine,divisor=1){
+  if(ticks.length===1)return framePixelsAt(ticks[0],generation,p,signal,captionEngine,divisor);
   const acc=p.transparent?BrowserAccumulator.with_alpha(p.width,p.height,ticks.length):new BrowserAccumulator(p.width,p.height,ticks.length);
   try{
     let previous=null,previousTick=null;
     for(const tick of ticks){
       signal?.throwIfAborted();if(generation!==projectGeneration)throw Error("Project changed during temporal rendering");
-      if(previousTick!==tick){previous=await framePixelsAt(tick,generation,p,signal,captionEngine);previousTick=tick;}
+      if(previousTick!==tick){previous=await framePixelsAt(tick,generation,p,signal,captionEngine,divisor);previousTick=tick;}
       acc.add(previous.rgba);
     }
     return {rgba:acc.finish(),width:p.width,height:p.height};
   }finally{acc.free();}
 }
-async function framePixelsAt(tick,generation,p,signal,captionEngine=engine){
+async function framePixelsAt(tick,generation,p,signal,captionEngine=engine,divisor=1){
   signal?.throwIfAborted();if(generation!==projectGeneration)throw Error("Project changed during frame rendering");
   const plan=JSON.parse(engine.plan_at(tick)),layers=[];
   for(const clip of plan){
@@ -401,13 +401,18 @@ async function framePixelsAt(tick,generation,p,signal,captionEngine=engine){
     }else{if(!media.has(clip.asset))throw Error("Relink "+asset.path+" before preview");pixels=await read(media.get(clip.asset),clip.source_tick);}
     if(generation!==projectGeneration)throw Error("Project changed during frame rendering");
     signal?.throwIfAborted();
-    if(clip.filtered)pixels={...pixels,rgba:captionEngine.process_source(clip.clip,tick,pixels.src_width,pixels.src_height,pixels.rgba)};
+    const sw=pixels.src_width,sh=pixels.src_height;
+    if(clip.filtered&&divisor>1){
+      const bytes=captionEngine.draft_source(clip.clip,tick,sw,sh,pixels.rgba,divisor);
+      const view=new DataView(bytes.buffer,bytes.byteOffset,8);
+      pixels={src_width:view.getUint32(0,true),src_height:view.getUint32(4,true),rgba:bytes.subarray(8)};
+    }else if(clip.filtered)pixels={...pixels,rgba:captionEngine.process_source(clip.clip,tick,pixels.src_width,pixels.src_height,pixels.rgba)};
     if(clip.pinned){
       const rgba=captionEngine.project_surface(clip.clip,tick,pixels.src_width,pixels.src_height,pixels.rgba);
       pixels={src_width:p.width,src_height:p.height,rgba};
     }
     const generator=clip.pinned?null:asset.generator;
-    const geometry=JSON.parse(engine.geometry_at_size(tick,clip.clip,generator?.width??pixels.src_width,generator?.height??pixels.src_height,p.width,p.height));
+    const geometry=JSON.parse(engine.geometry_at_size(tick,clip.clip,generator?.width??(clip.pinned?p.width:sw),generator?.height??(clip.pinned?p.height:sh),p.width,p.height));
     if(geometry)layers.push({...pixels,...geometry});
   }
   for(let i=0;i<p.captions.length;i++){
@@ -761,6 +766,13 @@ async function startShared(){
   comp=new BrowserCompositor(composite_cpu_with_alpha,compositor_shader());
   await comp.init();
   const {installHost}=await import("./platform.js");
+  // Keep the render variant separate from the editable project and export.
+  // The workspace serializes requests. Reuse glyphs across matching frames.
+  let draft=null;
+  function dropDraft(){
+    draft?.renderer.free();
+    draft=null;
+  }
   installHost({
     library,media,fonts,fontMetadata,audio,bind,read,imageType,model,download,
     draft:()=>engine.json(),
@@ -773,10 +785,24 @@ async function startShared(){
       }
     },
     reset(){generatedCache.clear();},
-    async frame(f,mode,range){
+    async frame(f,mode,range,size){
       if(comp.mode!==mode)await comp.init(mode);
       const p=model();
-      if(!range)return framePixels(f,projectGeneration);
+      if(!range){
+        const [[width,height],divisor]=size??[[p.width,p.height],1];
+        if(width===p.width&&height===p.height){
+          dropDraft();
+          return framePixels(f,projectGeneration);
+        }
+        if(draft?.engine!==engine||draft.width!==width||draft.height!==height){
+          dropDraft();
+          const variant=engine.delivery_variant(width,height);
+          draft={engine,width,height,renderer:variant};
+        }
+        const ticks=JSON.parse(engine.frame_ticks(f));
+        return sampledPixels(ticks,projectGeneration,{...p,width,height},undefined,draft.renderer,divisor);
+      }
+      dropDraft();
       const ticks=JSON.parse(engine.delivery_ticks(f,p.fps.num,p.fps.den,range.start,range.end));
       return sampledPixels(ticks,projectGeneration,p);
     },
