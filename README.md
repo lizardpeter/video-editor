@@ -25,7 +25,7 @@ bash scripts/build-ffmpeg.sh target/release/media
 target/release/video-editor-gui project.json
 ```
 
-The initial backend uses application-local FFmpeg 9.1 and ffprobe executables, not PATH. Native libav linking is the next step. The desktop uses wgpu; a dedicated Vulkan video compositor, real-time playback, CSS/Three.js rendering, and TTS integration remain planned. Release packaging must include external library dependencies and appropriate GPL source/license notices.
+Desktop and web share a [GPUI workspace](docs/architecture.md). The desktop UI uses D3D11 on Windows, wgpu 31 on Linux and the Apple backend on macOS. The video compositor uses wgpu 31 or CPU. Packaged desktop builds include the native libav integration and application-local FFmpeg 9.1 tools. See [distribution](docs/distribution.md) for dependencies and licenses.
 
 ```sh
 target/release/video-editor new project.json --seconds 10

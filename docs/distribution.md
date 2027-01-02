@@ -5,6 +5,8 @@ The Build downloadable editor workflow creates x86-64 Windows ZIP, Linux tar.gz 
 ## Windows
 Extract the ZIP and start video-editor-gui.exe. The video-editor.exe is the agent CLI. Keep the DLLs and media/ folder beside them. Do not move the EXE by itself. No system FFmpeg or font installation needed. Windows GPU drivers are required for GPU preview. The package is unsigned; Windows may display a SmartScreen warning.
 
+For a UCRT64 build, use the stable-x86_64-pc-windows-gnu Rust host and target together, with GCC and windres on PATH. GPUI compiles its application manifest in a host build script. An MSVC host with a GNU target can emit an incompatible resource. A pure MSVC build can use the MSVC host and target together.
+
 ## Linux
 Extract the tar.gz and start ./video-editor-gui. The CLI is ./video-editor. Keep the media/ folder alongside them. Built on Ubuntu 24.04 x86-64; the host needs compatible glibc, graphics/display libraries and GPU drivers. This is a portable directory, not an AppImage. No system FFmpeg installation needed.
 
