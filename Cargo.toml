@@ -17,10 +17,11 @@ crate-type = ["rlib"]
 default = ["gpu"]
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 native-media = []
-web = ["dep:wasm-bindgen", "dep:gpui", "dep:gpui_platform", "dep:async-channel", "dep:web-sys", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-time"]
-desktop = ["dep:gpui", "dep:gpui_platform", "dep:async-channel", "dep:web-time", "dep:cpal", "dep:rfd"]
+web = ["dep:unicode-segmentation", "dep:wasm-bindgen", "dep:gpui", "dep:gpui_platform", "dep:async-channel", "dep:web-sys", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-time"]
+desktop = ["dep:unicode-segmentation", "dep:gpui", "dep:gpui_platform", "dep:async-channel", "dep:web-time", "dep:cpal", "dep:rfd"]
 
 [dependencies]
+unicode-segmentation = { version = "1", optional = true }
 gpui = { version = "=0.3.0", default-features = false, optional = true }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["x11", "wayland"], optional = true }
 async-channel = { version = "2", optional = true }

@@ -38,11 +38,26 @@ impl Bin {
     }
 }
 impl Editor {
+    pub(super) fn request_thumbnail(&mut self, ctx: &Wake, id: String) {
+        if self.exporting || self.is_playing() || self.bin.pending.is_some() {
+            return;
+        }
+        let Some(asset) = self.p.assets.get(&id) else {
+            return;
+        };
+        let key = (id, asset.path.clone(), asset.duration);
+        if self.bin.entries.iter().any(|(k, _)| *k == key) {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        source_frame(ctx, self, &key.0, true, 0, tx);
+        self.bin.pending = Some((key, rx));
+    }
     pub(super) fn media_rows(&mut self, ui: &mut Form, idle: bool, ctx: &Wake) {
         self.bin.poll(ctx);
         let search = self.media_search.to_lowercase();
         let mut insert = None;
-        let mut request = None;
+        let queued = std::rc::Rc::new(std::cell::Cell::new(false));
         let mut relink = None;
         for (id, a) in &self.p.assets {
             let path = a.path.to_string_lossy();
@@ -51,16 +66,12 @@ impl Editor {
             }
             let key = (id.clone(), a.path.clone(), a.duration);
             let found = self.bin.entries.iter().find(|(k, _)| *k == key);
-            if found.is_none()
+            let missing = found.is_none()
                 && self.bin.pending.is_none()
-                && request.is_none()
                 && a.generator.is_none()
                 && a.kind != MediaKind::Audio
                 && !self.is_playing()
-                && idle
-            {
-                request = Some(key);
-            }
+                && idle;
             let name = a
                 .path
                 .file_name()
@@ -72,6 +83,7 @@ impl Editor {
                 name,
                 format!("{:?}   ·   {:.2} s", a.kind, super::seconds(a.duration)),
                 found.and_then(|(_, t)| t.as_ref()),
+                missing.then(|| queued.clone()),
             );
             if idle && add {
                 insert = Some((id.clone(), a.duration))
@@ -79,11 +91,6 @@ impl Editor {
             if idle && replace && a.generator.is_none() {
                 relink = Some(id.clone())
             }
-        }
-        if let Some(key) = request {
-            let (tx, rx) = std::sync::mpsc::channel();
-            source_frame(&ctx, self, &key.0, true, 0, tx);
-            self.bin.pending = Some((key, rx));
         }
         if let Some(id) = relink {
             self.pick_media(&ctx, Some(&id));
@@ -116,4 +123,12 @@ impl Editor {
             }
         }
     }
+}
+
+pub(super) fn queue_visible(
+    tile: gpui::Bounds<gpui::Pixels>,
+    viewport: gpui::Bounds<gpui::Pixels>,
+    queued: &std::cell::Cell<bool>,
+) -> bool {
+    tile.intersects(&viewport) && !queued.replace(true)
 }

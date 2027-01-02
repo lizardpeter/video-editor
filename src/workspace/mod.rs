@@ -14,6 +14,7 @@ use crate::compositor::Acceleration;
 use crate::{seconds, Clip, Edit, MediaKind, Project, Rate, TICKS_PER_SECOND};
 #[cfg(target_arch = "wasm32")]
 use browser::*;
+mod field;
 mod form;
 mod timeline;
 mod view;
@@ -1992,5 +1993,25 @@ impl Editor {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod bin_tests {
+    use gpui::{point, px, size, Bounds};
+    #[test]
+    fn only_one_visible_thumbnail_per_frame() {
+        let queued = std::cell::Cell::new(false);
+        let row = |y| Bounds::new(point(px(0.), px(y)), size(px(70.), px(50.)));
+        let viewport = row(300.);
+        for i in 0..150 {
+            assert!(!super::bin::queue_visible(
+                row(500. + i as f32 * 64.),
+                viewport,
+                &queued
+            ));
+        }
+        assert!(super::bin::queue_visible(row(272.), viewport, &queued));
+        assert!(!super::bin::queue_visible(row(336.), viewport, &queued));
     }
 }

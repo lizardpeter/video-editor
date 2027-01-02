@@ -7,7 +7,7 @@ use std::{collections::HashSet, ops::RangeInclusive};
 pub struct State {
     pub click: Option<String>,
     pub input: Option<(String, String)>,
-    pub focus: Option<(String, String, bool)>,
+    pub focus: Option<super::field::Field>,
     expanded: HashSet<String>,
     menu: Option<String>,
     pub scrub: Option<(String, f32, f64, f64)>,
@@ -251,6 +251,7 @@ impl<'a, 'b> Form<'a, 'b> {
         title: String,
         caption: String,
         tex: Option<&Texture>,
+        queued: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     ) -> (bool, bool) {
         let key = format!("{}/asset/{id}", self.path);
         let right = format!("{key}/relink");
@@ -265,6 +266,25 @@ impl<'a, 'b> Form<'a, 'b> {
             .bg(rgb(0x080c15));
         if let Some(t) = tex {
             tile = tile.child(img(t.image()).size_full().object_fit(ObjectFit::Contain));
+        } else if let Some(queued) = queued {
+            // Layout determines visibility, so defer the single decode until after layout.
+            let workspace = self.cx.weak_entity();
+            let id = id.to_owned();
+            tile = tile.child(
+                canvas(
+                    move |bounds, window, cx| {
+                        if super::bin::queue_visible(bounds, window.content_mask().bounds, &queued)
+                        {
+                            cx.defer(move |cx| {
+                                let _ = workspace
+                                    .update(cx, |s, _| s.editor.request_thumbnail(&s.wake, id));
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .size_full(),
+            );
         }
         let mut d = row()
             .id(SharedString::from(key.clone()))
@@ -524,7 +544,7 @@ impl Control for TextEdit<'_> {
             *self.value = val.chars().take(self.limit).collect();
             changed = true;
         }
-        let focus = u.state.focus.as_ref().is_some_and(|i| i.0 == key);
+        let focus = u.state.focus.as_ref().filter(|i| i.id == key);
         let text = self.value.to_owned();
         let mut d = div()
             .id(SharedString::from(key.clone()))
@@ -536,17 +556,23 @@ impl Control for TextEdit<'_> {
             .cursor_text()
             .bg(rgb(0x0a1120))
             .border_1()
-            .border_color(rgb(if focus { 0x498fff } else { 0x263550 }))
-            .child(if focus {
-                format!("{text}│")
+            .border_color(rgb(if focus.is_some() { 0x498fff } else { 0x263550 }))
+            .child(if let Some(f) = focus {
+                f.label()
             } else if text.is_empty() {
-                self.hint
+                StyledText::new(self.hint)
             } else {
-                text.clone()
+                StyledText::new(text.clone())
             });
         if u.enabled {
             d = d.on_click(u.cx.listener(move |s, _, _, cx| {
-                s.controls.focus = Some((key.clone(), text.clone(), false));
+                s.controls.focus = Some(super::field::Field::new(
+                    key.clone(),
+                    text.clone(),
+                    false,
+                    self.rows > 1,
+                    self.limit,
+                ));
                 cx.notify()
             }))
         }
@@ -652,10 +678,10 @@ impl<T: Numeric> Control for DragValue<'_, T> {
                 .trim_end_matches('.')
                 .to_owned()
         };
-        let label = if let Some((_, draft, _)) = ui.state.focus.as_ref().filter(|e| e.0 == key) {
-            format!("{draft}│")
+        let label = if let Some(f) = ui.state.focus.as_ref().filter(|e| e.id == key) {
+            f.label()
         } else {
-            format!("{}{}{}", self.pre, text, self.post)
+            StyledText::new(format!("{}{}{}", self.pre, text, self.post))
         };
         let mut d = row()
             .id(SharedString::from(key.clone()))

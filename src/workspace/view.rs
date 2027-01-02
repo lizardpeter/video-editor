@@ -366,38 +366,49 @@ impl Workspace {
         let ks = &event.keystroke;
         let k = ks.key.as_str();
         let ctrl = ks.modifiers.control || ks.modifiers.platform;
-        if let Some((id, mut text, numeric)) = self.controls.focus.take() {
-            if k == "escape" {
-                cx.notify();
-                return;
-            }
-            if k == "enter" || k == "tab" {
-                self.controls.input = Some((id, text));
-                cx.notify();
-                return;
-            }
-            if k == "backspace" {
-                text.pop();
-            } else if ctrl && k == "v" {
-                if let Some(v) = cx.read_from_clipboard().and_then(|x| x.text()) {
-                    text.push_str(&v);
-                }
-            } else if ctrl && k == "a" {
-                text.clear()
-            } else if !ctrl {
-                if let Some(c) = ks.key_char.as_deref() {
-                    text.push_str(c)
-                } else if k == "space" {
-                    text.push(' ')
-                } else if k.chars().count() == 1 {
-                    text.push_str(k)
-                }
-            }
-            if !numeric {
-                self.controls.input = Some((id.clone(), text.clone()));
-            }
-            self.controls.focus = Some((id, text, numeric));
+        if let Some(mut f) = self.controls.focus.take() {
             cx.notify();
+            if k == "escape" {
+                return;
+            }
+            if k == "tab" || (k == "enter" && !(f.multiline && ks.modifiers.shift)) {
+                if f.numeric {
+                    self.controls.input = Some((f.id, f.text))
+                }
+                return;
+            }
+            let before = f.text.clone();
+            match (ctrl, k) {
+                (true, "a") => f.select_all(),
+                (true, "c" | "x") if !f.selected().is_empty() => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(f.selected().to_owned()));
+                    if k == "x" {
+                        f.replace("")
+                    }
+                }
+                (true, "v") => {
+                    if let Some(s) = cx.read_from_clipboard().and_then(|x| x.text()) {
+                        f.replace(&s)
+                    }
+                }
+                (_, "left" | "right" | "home" | "end") => f.navigate(k, ks.modifiers.shift),
+                (_, "backspace" | "delete") => f.remove(k == "backspace"),
+                (false, "enter") => f.replace("\n"),
+                (false, _) => {
+                    if let Some(c) = ks.key_char.as_deref() {
+                        f.replace(c)
+                    } else if k == "space" {
+                        f.replace(" ")
+                    } else if k.chars().count() == 1 {
+                        f.replace(k)
+                    }
+                }
+                _ => (),
+            }
+            if !f.numeric && f.text != before {
+                self.controls.input = Some((f.id.clone(), f.text.clone()))
+            }
+            self.controls.focus = Some(f);
             return;
         }
         let id = match (ctrl, k) {
@@ -468,7 +479,13 @@ impl Workspace {
     fn release(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         if let Some((key, _, v, _)) = self.controls.scrub.take() {
             if self.drag_start.take().is_none() {
-                self.controls.focus = Some((key, v.to_string(), true));
+                self.controls.focus = Some(super::field::Field::new(
+                    key,
+                    v.to_string(),
+                    true,
+                    false,
+                    64,
+                ));
             }
         }
         if self.drag.is_some() || self.ruler {
@@ -787,6 +804,7 @@ impl Render for Workspace {
             let _ = w.drop_image(old);
         }
         self.editor.tick(&self.wake);
+        let form_event = self.controls.click.is_some() || self.controls.input.is_some();
         let size = w.viewport_size();
         let width = f32::from(size.width);
         let height = f32::from(size.height);
@@ -853,7 +871,8 @@ impl Render for Workspace {
                 .child(self.timeline(cx, width - 44.))
                 .child(self.footer(cx));
         }
-        if self.controls.click.take().is_some() || self.controls.input.is_some() {
+        self.controls.click = None;
+        if form_event {
             cx.notify();
         }
         self.controls.input = None;

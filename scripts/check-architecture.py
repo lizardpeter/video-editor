@@ -52,7 +52,13 @@ for pkg in packages.values():
 import tomllib
 lock = root / "Cargo.lock"
 if lock.exists():
-    for p in tomllib.loads(lock.read_text())["package"]:
+    locked = tomllib.loads(lock.read_text())["package"]
+    # The D3D12 backend passes COM types between these crates.
+    bindings = {p["name"]: {dep for dep in p["dependencies"] if dep.split()[0] == "windows"}
+                for p in locked if p["name"] in ("wgpu-hal", "gpu-allocator")}
+    if bindings.get("wgpu-hal") != bindings.get("gpu-allocator"):
+        raise SystemExit("wgpu-hal and gpu-allocator need matching Windows bindings")
+    for p in locked:
         if p["name"] in ("eframe", "egui") or (p["name"] == "wgpu" and not p["version"].startswith("31.")):
             raise SystemExit(f'Unexpected graphics dependency {p["name"]} {p["version"]}')
 require("src/workspace/mod.rs", "self.open_paint(ctx,")
