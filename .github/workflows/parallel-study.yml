@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       max-parallel: 16
       matrix:
-        worker: [9]
+        worker: [20, 21, 22, 23, 24, 25, 26, 27]
     steps:
       - uses: actions/checkout@v4
         with:
