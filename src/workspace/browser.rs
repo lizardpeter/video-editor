@@ -86,7 +86,9 @@ pub(super) struct BrowserHost {
 enum Event {
     Open {
         name: String,
-        project: Project,
+        // Decode the original JSON separately. Serde's tagged event buffer
+        // loses JSON map-key parsing for integer track IDs.
+        project: String,
     },
     Import {
         id: String,
@@ -118,6 +120,7 @@ impl Editor {
         let result = (|| -> anyhow::Result<()> {
             match serde_json::from_str(&event)? {
                 Event::Open { name, project } => {
+                    let project: Project = serde_json::from_str(&project)?;
                     project.validate()?;
                     let mut next = Self::new(name.into())?;
                     next.p = project;

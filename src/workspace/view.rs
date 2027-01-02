@@ -152,6 +152,7 @@ pub(super) struct Workspace {
     pub mask_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     pub painting: bool,
     pub drag_start: Option<f32>,
+    preferred: [f32; 3],
     pub left: f32,
     pub right: f32,
     pub bottom: f32,
@@ -256,6 +257,7 @@ impl Workspace {
             mask_bounds: Default::default(),
             painting: false,
             drag_start: None,
+            preferred: [272., 322., 250.],
             left: 272.,
             right: 322.,
             bottom: 250.,
@@ -494,27 +496,19 @@ impl Workspace {
         let x = f32::from(e.position.x);
         let y = f32::from(e.position.y);
         if let Some((i, start, old)) = self.resize {
-            match i {
-                0 => {
-                    self.left = (old + x - start).clamp(
-                        250.,
-                        (f32::from(w.viewport_size().width) - self.right - 325.)
-                            .max(250.)
-                            .min(475.),
-                    )
-                }
-                1 => {
-                    self.right = (old + start - x).clamp(
-                        275.,
-                        (f32::from(w.viewport_size().width) - self.left - 325.)
-                            .max(275.)
-                            .min(490.),
-                    )
-                }
-                _ => {
-                    self.bottom = (old + start - y)
-                        .clamp(158., (f32::from(w.viewport_size().height) - 386.).max(158.))
-                }
+            let width = f32::from(w.viewport_size().width);
+            let height = f32::from(w.viewport_size().height);
+            let paired = width >= 1020.;
+            self.preferred[i as usize] = match i {
+                0 => (old + x - start).clamp(
+                    246.,
+                    (width - 408. - if paired { self.right } else { 0. }).clamp(246., 475.),
+                ),
+                1 => (old + start - x).clamp(
+                    275.,
+                    (width - 408. - if paired { self.left } else { 0. }).clamp(275., 490.),
+                ),
+                _ => (old + start - y).clamp(143., (height - 419.).max(143.)),
             };
             cx.notify();
         } else if let Some((key, from, value, step)) = &self.controls.scrub {
@@ -1002,9 +996,7 @@ impl Render for Workspace {
         let width = f32::from(size.width);
         let height = f32::from(size.height);
         self.width = width;
-        self.bottom = self.bottom.min((height - 419.).max(143.));
-        self.left = self.left.min((width - 680.).max(246.));
-        self.right = self.right.min((width - self.left - 408.).max(275.));
+        [self.left, self.right, self.bottom] = fitted_panels(self.preferred, width, height);
         let mut root = column()
             .size_full()
             .font_family("Geist")
@@ -1112,5 +1104,27 @@ impl Render for Workspace {
         }
         self.editor.preview(&self.wake);
         root
+    }
+}
+
+// A temporary narrow viewport must not overwrite the user's splitter positions.
+fn fitted_panels(preferred: [f32; 3], width: f32, height: f32) -> [f32; 3] {
+    let paired = width >= 1020.;
+    let left = preferred[0].min((width - 408. - if paired { 275. } else { 0. }).max(246.));
+    let right = preferred[1].min((width - 408. - if paired { left } else { 0. }).max(275.));
+    [left, right, preferred[2].min((height - 419.).max(143.))]
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::fitted_panels;
+    #[test]
+    fn resize_preserves_dock_preferences_and_monitor_space() {
+        let pref = [355., 415., 305.];
+        assert_eq!(fitted_panels(pref, 390., 560.)[2], 143.);
+        assert_eq!(fitted_panels(pref, 820., 760.), [355., 412., 305.]);
+        let [l, r, _] = fitted_panels(pref, 1024., 768.);
+        assert!(l + r <= 1024. - 408.);
+        assert_eq!(fitted_panels(pref, 1440., 900.), pref);
     }
 }

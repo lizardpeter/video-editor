@@ -34,7 +34,7 @@ export function installHost(api){
       try{
         if(file.name.toLowerCase().endsWith(".json")&&!relink){
           if(dirty&&!confirm("Discard changes and open another project?"))return;
-          const project=JSON.parse(await file.text());
+          const project=await file.text();
           if(generation===version)enqueue({action:"open",project,name:file.name});
           return;
         }

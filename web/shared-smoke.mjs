@@ -64,6 +64,14 @@ try {
   await pick(1305,34,{name:"saved.json",mimeType:"application/json",buffer:saved});
   await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===2);
   assert.deepEqual(await project(),p);
+  // The desktop example has integer track IDs serialized as JSON object keys.
+  const studio=await fs.readFile(new URL("../examples/studio-motion.json",import.meta.url));
+  await pick(1305,34,{name:"studio-motion.json",mimeType:"application/json",buffer:studio});
+  await waitFor(()=>JSON.parse(window.editorHost("draft","null")).clips.length===5);
+  const opened=await project();
+  assert.equal(opened.tracks["3"].name,"Headline");
+  assert.equal(opened.width,960);
+  assert.equal(opened.fps.num,30);
   assert.deepEqual(errors,[]);
   console.log("Shared workspace import, source painting, undo, redo and project download passed.");
 } finally {await browser.close();}

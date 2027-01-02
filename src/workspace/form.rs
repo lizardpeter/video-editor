@@ -168,10 +168,30 @@ impl<'a, 'b> Form<'a, 'b> {
         self.add(Button::new(label))
     }
     fn choice(&mut self, label: String, selected: bool, primary: bool) -> bool {
+        self.icon_choice(label, selected, primary, None)
+    }
+    fn icon_choice(
+        &mut self,
+        label: String,
+        selected: bool,
+        primary: bool,
+        icon: Option<&'static str>,
+    ) -> bool {
         let key = self.id();
         let hit = self.hit(&key);
         let enabled = self.enabled;
+        let icon_only = label.is_empty() && icon.is_some();
         let mut d = button(key.clone(), label, primary, selected);
+        if let Some(name) = icon {
+            if icon_only {
+                d = d.w(px(30.)).px_0();
+            }
+            d = d.child(super::design::symbol(
+                name,
+                15.,
+                if name == "key-on" { 0xffcb62 } else { 0xbfd9ff },
+            ));
+        }
         if enabled {
             d = d.on_click(self.cx.listener(move |s, _, _, cx| s.control(&key, cx)))
         } else {
@@ -197,11 +217,20 @@ impl<'a, 'b> Form<'a, 'b> {
         }
         Response(changed)
     }
+    pub fn keyframe(&mut self, active: bool) -> Response {
+        Response(self.icon_choice(
+            String::new(),
+            active,
+            false,
+            Some(if active { "key-on" } else { "key-off" }),
+        ))
+    }
     pub fn checkbox(&mut self, t: &mut bool, label: impl ToString) -> Response {
-        let hit = self.choice(
-            format!("{}  {}", if *t { "●" } else { "○" }, label.to_string()),
+        let hit = self.icon_choice(
+            label.to_string(),
             *t,
             false,
+            Some(if *t { "checked" } else { "unchecked" }),
         );
         if hit {
             *t = !*t
@@ -528,7 +557,7 @@ impl ComboBox {
     }
     pub fn show_ui(self, ui: &mut Form, f: impl FnOnce(&mut Form)) {
         let id = format!("{}/menu/{}", ui.path, self.0);
-        if ui.choice(format!("{}   ▾", self.1), false, false) {
+        if ui.icon_choice(self.1, false, false, Some("expand")) {
             ui.state.menu = if ui.state.menu.as_ref() == Some(&id) {
                 None
             } else {

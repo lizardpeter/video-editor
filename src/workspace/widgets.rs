@@ -119,7 +119,7 @@ pub fn properties(ui: &mut form::Form, c: &Clip, local: i64) -> Vec<Edit> {
                                 });
                             }
                         }
-                        if ui.button(if key.is_some() { "◆" } else { "◇" }).clicked() {
+                        if ui.keyframe(key.is_some()).clicked() {
                             ops.push(if key.is_some() {
                                 Edit::RemoveKeyframe {
                                     id: c.id.clone(),
